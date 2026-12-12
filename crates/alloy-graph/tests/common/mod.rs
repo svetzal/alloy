@@ -1,12 +1,15 @@
 //! Fixed effects and fixture paths shared by the integration tests.
 #![allow(dead_code)]
 use alloy_graph::{
-    Environment, GraphStore, Inputs, Revision, Scope, TreeEntry,
+    DomainModel, Environment, GraphStore, Inputs, Revision, Scope, TreeEntry,
+    domain::check::{Location, Report, Run, Verdict},
     env::{Clock, IdSource, RevisionGateway},
     repository::FOLDER,
     store::{ExportFormat, QueryOutcome},
+    vocab::{self, Kind},
 };
 use chrono::{DateTime, TimeZone, Utc};
+use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
@@ -252,4 +255,107 @@ pub fn quads(store: &GraphStore) -> Vec<String> {
         String::from_utf8(out).unwrap().lines().map(str::to_owned).collect();
     lines.sort();
     lines
+}
+
+/// A run of checks on the given day of December 2026.
+pub fn run(day: u32) -> Run {
+    Run {
+        by: "assay 1.2.0".into(),
+        at: Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap(),
+    }
+}
+
+/// What a check found, with nothing said about it.
+pub fn found(key: &str, verdict: Verdict, signals: Value) -> Report {
+    Report {
+        intent: vocab::instance(Kind::Intent, &[key]),
+        answers: None,
+        required: Some(true),
+        verdict,
+        evidence: vec![],
+        signals: signals.as_object().cloned().unwrap_or_default(),
+        locations: vec![],
+    }
+}
+
+/// What five checks found: two intents held that the fixture atlas does not
+/// have, the Rust intent not held, one that does not apply and one the check
+/// could not tell.
+pub fn reports(model: &DomainModel) -> Vec<Report> {
+    let place = |path: &str, line| Location {
+        path: path.into(),
+        line,
+    };
+    let rust = "craftsperson/rust/isolate-functional-core";
+    let rust_intent = vocab::instance(Kind::Intent, &[rust]);
+    vec![
+        found(
+            "craftsperson/rust/centralize-curated-lint-policy",
+            Verdict::Held,
+            json!({
+                "cargo_lint_tables": ["clippy", "rust"],
+                "cargo_lints": {"clippy": ["all"], "rust": ["unsafe_code"]},
+                "crate_level_lint_attributes": ["allow (dead_code)"],
+                "members_without_lint_inheritance": []
+            }),
+        ),
+        Report {
+            locations: vec![place("tests/common/mod.rs", Some(23))],
+            ..found(
+                "craftsperson/rust/prefer-fakes-at-boundaries",
+                Verdict::Held,
+                json!({
+                    "owned_traits": ["Clock", "IdSource", "RevisionGateway"],
+                    "test_fakes": [
+                        {"trait": "Clock", "type": "FixedClock", "where": "tests/common/mod.rs:23"},
+                        {"trait": "IdSource", "type": "CountingIds", "where": "tests/common/mod.rs:35"},
+                        {"trait": "RevisionGateway", "type": "FixedRevision", "where": "tests/common/mod.rs:51"}
+                    ]
+                }),
+            )
+        },
+        Report {
+            answers: model.intent(&rust_intent).map(|intent| intent.evidence[0].iri.clone()),
+            evidence: vec![
+                "1 core crate depends on an I/O crate".into(),
+                "2 crates read.".into(),
+            ],
+            locations: vec![
+                place("crates/pricing/Cargo.toml", Some(14)),
+                place("crates/tax/Cargo.toml", None),
+            ],
+            ..found(
+                rust,
+                Verdict::NotHeld,
+                json!({
+                    "core_crates": ["pricing", "tax"],
+                    "core_crates_with_io_dependencies": [{
+                        "crate": "pricing",
+                        "dependency": "reqwest",
+                        "where": "crates/pricing/Cargo.toml:14"
+                    }]
+                }),
+            )
+        },
+        Report {
+            required: Some(false),
+            ..found("craftsperson/rust/sparse", Verdict::DoesNotApply, json!({}))
+        },
+        found(
+            "craftsperson/isolate-functional-core",
+            Verdict::CouldNotTell("KeyError: 'business_rule_pattern'".into()),
+            json!({}),
+        ),
+    ]
+}
+
+/// The same five, with every intent that was not held now held.
+pub fn passing(model: &DomainModel) -> Vec<Report> {
+    let mut reports = reports(model);
+    for report in &mut reports {
+        if report.verdict == Verdict::NotHeld {
+            report.verdict = Verdict::Held;
+        }
+    }
+    reports
 }

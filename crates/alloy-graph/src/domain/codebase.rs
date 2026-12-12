@@ -5,7 +5,7 @@
 //! the stance of the codebase's own intent, and the observation of the
 //! intent. A codebase keeps one observation of each intent: the latest.
 use super::{
-    ClaimKind, ClaimRef, DomainModel, T, Text, cmv,
+    ClaimKind, ClaimRef, DomainModel, T, Text, check,
     resolve::{Tree, Verdict},
 };
 use crate::{
@@ -344,7 +344,7 @@ impl ObservationView {
     pub fn verifier(&self) -> Option<(&str, Option<&str>)> {
         let by = self.by.as_deref()?;
         Some(if self.method == Some(Method::ToolRun) {
-            cmv::name_and_version(by)
+            check::name_and_version(by)
         } else {
             (by, None)
         })
@@ -363,8 +363,8 @@ impl ObservationView {
     /// are only places have no kind to match, so for them it is the count
     /// that is the same as the number of those places.
     fn counts_findings(&self, measure: &Measure) -> bool {
-        let places = self.findings.iter().filter(|finding| finding.kind == cmv::LOCATION).count();
-        let kind = cmv::kind_words(&measure.name);
+        let places = self.findings.iter().filter(|finding| finding.kind == check::LOCATION).count();
+        let kind = check::kind_words(&measure.name);
         self.findings.iter().any(|finding| finding.kind == kind)
             || (places > 0 && measure.value == MeasureValue::Count(places as u64))
     }
@@ -459,6 +459,17 @@ impl StandingGroup {
             Self::DoesNotApply => "Does not apply here",
         }
     }
+}
+
+/// Why a run of every check leaves an intent out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LeftOut {
+    /// The codebase decided against it.
+    Declined,
+    /// The codebase put it off for later.
+    Deferred,
+    /// A person looked and said that it has no bearing on the codebase.
+    DoesNotApply,
 }
 
 /// How one intent stands in the open codebase, with what that rests on.
@@ -560,6 +571,22 @@ impl Standing {
             StandingKind::NotObserved | StandingKind::NoRecord => StandingGroup::Planned,
             StandingKind::Deferred | StandingKind::Declined => StandingGroup::SetAside,
             StandingKind::DoesNotApply => StandingGroup::DoesNotApply,
+        }
+    }
+
+    /// Why a run of every check leaves the intent out, when it does. What a
+    /// tool found is never a reason: the code a check had nothing to say about
+    /// can change, so the check runs again.
+    pub fn left_out(&self) -> Option<LeftOut> {
+        match self.kind {
+            StandingKind::Declined => Some(LeftOut::Declined),
+            StandingKind::Deferred => Some(LeftOut::Deferred),
+            StandingKind::DoesNotApply => self
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.method != Some(Method::ToolRun))
+                .then_some(LeftOut::DoesNotApply),
+            _ => None,
         }
     }
 

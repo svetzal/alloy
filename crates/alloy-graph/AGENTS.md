@@ -3,9 +3,9 @@
 The graph of engineering intent, and the rules that work out how an intent
 stands in a codebase. It is an RDF graph in an embedded Oxigraph store, in
 memory. The web app calls it as `Alloy.Graph.Native`, through
-`apps/web/native/alloy_graph_nif/`. The command line does not use it yet. When
-it does, "held", "out of date" and "changed since it was checked" must mean the
-same thing in both, so the rules stay here.
+`apps/web/native/alloy_graph_nif/`. The `assay` command line in `apps/assay/`
+calls it directly. "Held", "out of date" and "changed since it was checked" must
+mean the same thing in both, so the rules stay here.
 
 **Suggested subagent:** `rust-craftsperson`.
 
@@ -104,11 +104,17 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   check read from a catalogue with uncommitted changes is in doubt until one
   later commit is known to be what was read.
 - A codebase keeps one observation of each intent: the latest. Git is the
-  history of `.intent/observations.ttl`. Record every observation through
-  `commands::Recorder`, which removes the one it replaces with its measures and
-  findings and keeps `prov:wasDerivedFrom` links good. Name an observation with
+  history of `.intent/observations.ttl`. Record what checks found with
+  `check::draft`, from a model of the codebase and the catalogue as they were
+  when the checks ran. Record every observation through `commands::Recorder`,
+  which removes the one it replaces with its measures and findings and keeps
+  `prov:wasDerivedFrom` links good. Name an observation with
   `commands::observation_name`, for its codebase and intent only. Do not add a
   list of earlier observations to the read model.
+- `Standing::left_out` says which intents a run of every check leaves out. What
+  a tool found is never a reason to leave an intent out.
+- This library runs no checks and knows nothing of processes, caches or command
+  lines. That is the work of `apps/assay/`.
 
 ### The intent model
 
@@ -161,13 +167,14 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still
   counts, `cases` for broader threats, `arrange` for sorting threats from a
-  file, `cmv` for reading a verifier's report, and `resolve` for settling "next
+  file, `check` for recording what checks found, and `resolve` for settling "next
   after" pointers.
 - `tests/fixtures/atlas/` is a small catalogue with one broken record.
   `tests/fixtures/repo/` is a repository with an intent that changed after it
   was checked, a drifted intent that is scoped to one path, one held and not
   recorded, one declined with the codebase's own expectation, and one adopted
-  and unchecked. `tests/fixtures/cmv/` holds verifier reports.
+  and unchecked. Its observations were made by `cmv`, the tool before `assay`, and
+  must stay readable.
 
 ## Quality gate
 

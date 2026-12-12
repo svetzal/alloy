@@ -8,7 +8,7 @@ use alloy_graph::{
     Draft, GraphStore, Revision, TreeEntry,
     domain::{
         ClaimKind, Decision, DomainModel, Outcome, Standing, StandingGroup, StandingKind, Status,
-        cmv::{self, AtlasStood, Options},
+        check,
         commands::{BackingInput, Command, IntentField, Stance, stage},
         resolve::Verdict,
     },
@@ -17,7 +17,7 @@ use alloy_graph::{
     vocab::{self, Kind},
 };
 use chrono::{DateTime, TimeZone, Utc};
-use common::{CountingIds, FixedRevision, build_from, copy_atlas, repo_with};
+use common::{CountingIds, FixedRevision, build_from, copy_atlas, repo_with, reports, run};
 use std::path::PathBuf;
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
@@ -114,9 +114,10 @@ impl World {
         std::fs::write(path, after).unwrap();
     }
 
-    fn observe(&mut self, options: &Options) {
-        let report = std::fs::read_to_string(common::atlas().join("../cmv/check.json")).unwrap();
-        let (draft, _) = cmv::draft(&report, &self.model(), options).unwrap();
+    /// Record what the five checks of the fixture found.
+    fn observe(&mut self) {
+        let model = self.model();
+        let (draft, _) = check::draft(&reports(&model), &model, &run(4)).unwrap();
         self.store.commit(&draft).unwrap();
     }
 }
@@ -790,45 +791,24 @@ fn an_observation_without_the_fingerprint_makes_no_claim_about_the_intent() {
 }
 
 #[test]
-fn a_report_of_another_atlas_commit_keeps_no_fingerprint_of_the_intent_loaded_now() {
-    let options = |atlas| Options {
-        revision: Some(Revision::At("3333333ccccc".into())),
-        at: noon(4),
-        atlas,
-        assessor: None,
-    };
-    // The report names the atlas commit f7f3ad0. The loaded atlas is at
-    // abc123, so what it holds now is no evidence of what the verifier read.
+fn a_run_of_checks_keeps_what_each_intent_asked_so_a_later_edit_shows() {
     let mut world = World::new();
-    world.observe(&options(AtlasStood::AsReported));
+    world.observe();
     assert_eq!(world.observations().matches(" a o:Observation ;").count(), 5);
-    assert!(
-        !world.observations().contains("o:intentFingerprint"),
-        "{}",
-        world.observations()
-    );
-    reword_rust(&world);
-    world.reopen();
-    assert_eq!(world.standing(RUST).kind, StandingKind::NotHeld { drifted: false });
-
-    // The loaded atlas is on the commit the report names: it stands for the
-    // run. Two of the five intents the report covers are not in this atlas.
-    let on_it = FixedRevision::at(Some("f7f3ad0064b250ca2072f9a259756cd11ac35bc7"));
-    let mut world = World::standing_as(on_it.clone());
-    world.observe(&options(AtlasStood::AsReported));
+    // Two of the five intents are not in this atlas, so what they asked is
+    // not known.
     assert_eq!(world.observations().matches("o:intentFingerprint \"sha256:").count(), 3);
     reword_rust(&world);
-    world.reopen_as(on_it.clone());
+    world.reopen();
     assert_eq!(
         world.standing(RUST).kind,
         StandingKind::IntentChanged {
             earlier: Some(Outcome::NotBorneOut)
         }
     );
-    // The caller says the atlas was in another state for an earlier run.
-    let mut world = World::standing_as(on_it);
-    world.observe(&options(AtlasStood::NextAfter));
-    assert!(!world.observations().contains("o:intentFingerprint"));
+    // The check runs again on the intent as it is now.
+    world.observe();
+    assert_eq!(world.standing(RUST).kind, StandingKind::NotHeld { drifted: false });
 }
 
 // 5. A fresh observation clears it, and a failure then is not drift.

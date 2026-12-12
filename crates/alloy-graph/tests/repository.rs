@@ -1,14 +1,14 @@
 //! A repository's own records: reading them, how each intent stands in the
 //! codebase, the commands that change them, where each edit is written, and
-//! reading a verifier's report.
+//! recording what checks found.
 mod common;
 
 use alloy_graph::{
     Draft, Error, GraphStore, Revision, TreeEntry,
     domain::{
-        ClaimKind, Decision, DomainModel, Doubt, Measure, MeasureValue, Outcome, Standing,
+        ClaimKind, Decision, DomainModel, Doubt, LeftOut, Measure, MeasureValue, Outcome, Standing,
         StandingGroup, StandingKind,
-        cmv::{self, AtlasStood, Options},
+        check::{self, Report, Run, Summary, Verdict as Found},
         commands::{Command, FindingInput, IntentField, stage},
         resolve::{Tree, Verdict},
     },
@@ -20,9 +20,10 @@ use alloy_graph::{
 use chrono::{DateTime, TimeZone, Utc};
 use common::{
     CountingIds, FixedRevision, ask, build, build_standing, build_with_repo, column, copy_repo,
-    repo_with,
+    found, passing, repo_with, reports, run,
 };
-use std::path::{Path, PathBuf};
+use serde_json::json;
+use std::path::PathBuf;
 
 const PREFIXES: &str = "
 @prefix k: <https://vetzal.com/ns/knowledge#> .
@@ -154,12 +155,25 @@ impl World {
         std::fs::read_to_string(self.root.join(FOLDER).join(name)).unwrap_or_default()
     }
 
-    fn observe(&mut self, report: &str, options: &Options) -> Result<cmv::Summary, Error> {
-        let (draft, summary) = cmv::draft(report, &self.model(), options)?;
-        if !draft.is_empty() {
-            self.store.commit(&draft)?;
-        }
-        Ok(summary)
+    /// Record what checks found in the codebase as it is open now.
+    fn observe(&mut self, reports: &[Report]) -> Summary {
+        self.observe_by(reports, &run(4))
+    }
+
+    fn observe_by(&mut self, reports: &[Report], run: &Run) -> Summary {
+        let (draft, summary) = check::draft(reports, &self.model(), run).unwrap();
+        self.store.commit(&draft).unwrap();
+        summary
+    }
+
+    /// Record what the five checks of the fixture found.
+    fn observe_fixture(&mut self) -> Summary {
+        self.observe(&reports(&self.model()))
+    }
+
+    /// Open the repository again with its code at another commit.
+    fn move_to(&mut self, commit: &str) {
+        self.reopen_as(code_at(commit));
     }
 }
 
@@ -189,30 +203,18 @@ fn looked(intent: NamedNode, outcome: Outcome, day: u32) -> Command {
     }
 }
 
-fn report_named(name: &str) -> String {
-    std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cmv").join(name),
-    )
-    .unwrap()
-}
-
-fn report() -> String {
-    report_named("check.json")
+/// The code of the repository at a clean commit, and the atlas at abc123.
+fn code_at(commit: &str) -> FixedRevision {
+    FixedRevision {
+        code: Some(Revision::At(commit.into())),
+        ..FixedRevision::at(Some("abc123"))
+    }
 }
 
 fn count(name: &str, count: u64) -> Measure {
     Measure {
         name: name.into(),
         value: MeasureValue::Count(count),
-    }
-}
-
-fn options(revision: &str) -> Options {
-    Options {
-        revision: Some(Revision::At(revision.into())),
-        at: noon(4),
-        atlas: AtlasStood::AsReported,
-        assessor: None,
     }
 }
 
@@ -1063,53 +1065,34 @@ fn a_rewritten_file_keeps_its_header_and_changes_only_the_blocks_that_changed() 
     assert!(before.lines().all(|line| after.lines().any(|l| l == line)));
 }
 
-// Reading a verifier's report.
+// Recording what checks found.
 
 #[test]
-fn a_verifier_report_becomes_one_observation_for_each_intent_it_checked() {
-    let mut world = World::with(&[]);
+fn a_run_of_checks_becomes_one_observation_for_each_intent_it_looked_at() {
     let revision = "fc16afe7a56ec0da3bed2e2bae20588415c45165";
-    let summary = world
-        .observe(
-            &report(),
-            &Options {
-                atlas: AtlasStood::NextAfter,
-                ..options(revision)
-            },
-        )
-        .unwrap();
-    assert_eq!(summary.observations, 5);
-    assert_eq!(summary.replaced, 0);
-    assert_eq!(summary.unguided, ["craftsperson/odd-relation"]);
-    assert_eq!(
-        summary.unknown,
-        [
-            "craftsperson/rust/centralize-curated-lint-policy",
-            "craftsperson/rust/prefer-fakes-at-boundaries"
-        ]
-    );
+    let mut world = World::standing_as("", code_at(revision));
+    let summary = world.observe_fixture();
+    assert_eq!((summary.observations, summary.replaced), (5, 0));
     assert!(!world.journal().exists());
 
-    // fail, not applicable and unchecked.
     let failed = world.standing(&rust());
     assert_eq!(failed.kind, StandingKind::NotHeld { drifted: false });
     let observation = &failed.observation.as_ref().unwrap();
     assert_eq!(
         observation.sentence(),
-        "Not held. Checked by cmv on 4 Dec 2026 at revision fc16afe."
+        "Not held. Checked by assay 1.2.0 on 4 Dec 2026 at revision fc16afe."
     );
+    assert_eq!(observation.verifier(), Some(("assay", Some("1.2.0"))));
     assert_eq!(observation.revision, Some(Revision::At(revision.into())));
-    // The caller said the atlas was not yet committed. The report cannot.
-    assert_eq!(
-        observation.atlas_revision,
-        Some(Revision::NextAfter("f7f3ad0064b250ca2072f9a259756cd11ac35bc7".into()))
-    );
-    assert!(observation.stale, "the loaded atlas is at abc123");
+    assert_eq!(observation.atlas_revision, Some(Revision::At("abc123".into())));
+    assert_eq!(observation.doubts(), []);
     assert_eq!(observation.required, Some(true));
-    // The report's description is the intent's evidence requirement.
     assert_eq!(observation.answers.as_deref(), Some("Core crates do not depend on I/O crates."));
-    assert_eq!(observation.note, None);
-    // Every signal is one measure, named as the verifier names it.
+    assert_eq!(
+        observation.note.as_deref(),
+        Some("1 core crate depends on an I/O crate. 2 crates read.")
+    );
+    // Every signal is one measure, named as the check names it.
     assert_eq!(
         observation.measures,
         [
@@ -1117,8 +1100,8 @@ fn a_verifier_report_becomes_one_observation_for_each_intent_it_checked() {
             count("core crates with io dependencies", 1)
         ]
     );
-    // It is not held, so each place the verifier points at is a finding.
-    // The first is named by a signal item. The second is only a place.
+    // It is not held, so each place the check points at is a finding. The
+    // first is named by a signal item. The second is only a place.
     let found: Vec<_> = observation
         .findings
         .iter()
@@ -1140,12 +1123,14 @@ fn a_verifier_report_becomes_one_observation_for_each_intent_it_checked() {
     let apart = world.standing(&sparse());
     assert_eq!(apart.kind, StandingKind::DoesNotApply);
     assert_eq!(apart.observation.as_ref().unwrap().required, Some(false));
+    // A check that could not tell keeps its reason and nothing else.
+    let unknown = world.standing(&general());
+    assert_eq!(unknown.kind, StandingKind::Undetermined);
     assert_eq!(
-        apart.observation.as_ref().unwrap().note.as_deref(),
-        Some("Nothing to check in a codebase with one record type.")
+        unknown.observation.unwrap().note.as_deref(),
+        Some("KeyError: 'business_rule_pattern'.")
     );
-    assert_eq!(world.standing(&general()).kind, StandingKind::Undetermined);
-    // Nobody looked at the unguided intent.
+    // Nobody looked at this one.
     assert_eq!(world.standing(&odd()).kind, StandingKind::NoRecord);
 
     let text = world.file("observations.ttl");
@@ -1154,19 +1139,16 @@ fn a_verifier_report_becomes_one_observation_for_each_intent_it_checked() {
     ));
     assert!(text.contains("    o:found o:borneOut ;\n"));
     assert!(text.contains("    o:method o:toolRun ;\n"));
+    assert!(world.file("records.ttl").contains("Sample service"));
     assert!(
         world
             .file("codebase.ttl")
-            .contains("agent:cmv a prov:SoftwareAgent ;\n    rdfs:label \"cmv\" .\n")
+            .contains("agent:assay a prov:SoftwareAgent ;\n    rdfs:label \"assay 1.2.0\" .\n")
     );
-    assert_eq!(
-        text.matches("o:nextAfterAtlasRevision \"f7f3ad0064b250ca2072f9a259756cd11ac35bc7\" ;")
-            .count(),
-        5
-    );
-    assert!(!text.contains("o:atAtlasRevision"));
+    assert_eq!(text.matches("o:atAtlasRevision \"abc123\" ;").count(), 5);
     assert_eq!(text.matches(&format!("o:atRevision \"{revision}\" ;")).count(), 5);
-    assert!(!text.contains("o:nextAfterRevision"));
+    // What an intent asked is kept for each intent the atlas has.
+    assert_eq!(text.matches("o:intentFingerprint \"sha256:").count(), 3);
     // A held intent keeps what was counted and no places.
     assert!(text.contains("    o:name \"test fakes\" ;\n    o:value 3 .\n"));
     assert!(text.contains("    o:name \"members without lint inheritance\" ;\n    o:value 0 .\n"));
@@ -1176,38 +1158,50 @@ fn a_verifier_report_becomes_one_observation_for_each_intent_it_checked() {
 }
 
 #[test]
-fn a_real_report_keeps_counts_as_measures_and_places_only_for_what_is_not_held() {
-    // One real run of cmv 3.4.0 on context-mixer2: four intents held, three
-    // not held and one the verifier could not check.
-    let mut world = World::with(&[]);
-    let summary = world
-        .observe(&report_named("context-mixer2-check.json"), &options("aaaaaaaaaaaaaaaa"))
-        .unwrap();
-    assert_eq!(summary.observations, 8);
-    assert_eq!(summary.measures, 25);
-    // 8 undocumented items, 248 unwraps and panics, 88 print macros.
-    assert_eq!(summary.findings, 8 + 248 + 88);
+fn what_a_commit_would_write_is_known_before_it_and_writing_nothing_new_names_no_file() {
+    let mut world = World::with(&[("codebase.ttl", PREFIXES)]);
+    let draft =
+        |world: &World| check::draft(&reports(&world.model()), &world.model(), &run(4)).unwrap().0;
+    let first = draft(&world);
+    let before = world.file("codebase.ttl");
+    let planned = world.store.would_write(&first).unwrap();
+    assert_eq!(planned, [".intent/codebase.ttl", ".intent/observations.ttl"]);
+    assert_eq!(
+        (world.file("codebase.ttl"), world.file("observations.ttl")),
+        (before, "".into())
+    );
+    assert_eq!(world.store.commit(&first).unwrap().written, planned);
+    // The same run again would change no file.
+    let again = draft(&world);
+    assert_eq!(world.store.would_write(&again).unwrap(), Vec::<String>::new());
 
-    let text = world.file("observations.ttl");
-    assert_eq!(text.matches(" a o:Finding ;").count(), 344);
-    assert_eq!(text.matches(" a o:Measure ;").count(), 25);
-    for measure in [
-        "    o:name \"public items\" ;\n    o:value 717 .\n",
-        "    o:name \"undocumented public items\" ;\n    o:value 8 .\n",
-        "    o:name \"tracing declared\" ;\n    o:value false .\n",
-    ] {
-        assert!(text.contains(measure), "missing {measure}");
-    }
-    // A place a signal item names keeps that item's kind and name.
-    assert!(text.contains(
-        "    o:kind \"print macro\" ;\n    o:value \"eprintln\" ;\n    o:path \"cmf/src/main.rs\" ;\n    o:line 63 ;\n"
-    ));
-    // The verifier's reason for not checking, and its evidence sentences.
-    assert!(text.contains("KeyError: 'business_rule_pattern'."), "{text}");
-    assert!(text.contains(
-        "o:note \"246 unwrap/expect outside test code. 2 panicking macro(s) outside test code."
-    ));
-    assert!(no_angle_brackets(&text));
+    // It fails where the commit would.
+    let broken = World::with(&[
+        ("codebase.ttl", PREFIXES),
+        ("observations.ttl", "not turtle"),
+    ]);
+    let error = broken.store.would_write(&draft(&broken)).unwrap_err();
+    assert!(error.to_string().contains("could not be read"), "{error}");
+}
+
+#[test]
+fn a_run_of_every_check_leaves_out_what_was_set_aside_and_never_for_what_a_tool_found() {
+    let mut world = World::with(&[]);
+    world.observe_fixture();
+    // A check found that this does not apply. The code can change, so the
+    // check runs again.
+    assert_eq!(world.standing(&sparse()).kind, StandingKind::DoesNotApply);
+    assert_eq!(world.standing(&sparse()).left_out(), None);
+    // A person said it.
+    world.apply(looked(sparse(), Outcome::DoesNotApply, 5));
+    assert_eq!(world.standing(&sparse()).left_out(), Some(LeftOut::DoesNotApply));
+
+    world.apply(decide(rust(), Decision::Declined, Some("One crate.")));
+    world.apply(decide(general(), Decision::Deferred, Some("After the move.")));
+    assert_eq!(world.standing(&rust()).left_out(), Some(LeftOut::Declined));
+    assert_eq!(world.standing(&general()).left_out(), Some(LeftOut::Deferred));
+    world.apply(adopt(odd()));
+    assert_eq!(world.standing(&odd()).left_out(), None);
 }
 
 /// How many resources of a class the store holds.
@@ -1228,35 +1222,34 @@ fn orphans(world: &World) -> String {
 }
 
 #[test]
-fn reading_the_same_report_twice_replaces_and_does_not_duplicate() {
+fn recording_the_same_run_twice_replaces_and_does_not_duplicate() {
     let mut world = World::with(&[]);
-    let first_run = world.observe(&report(), &options("aaaaaaaaaaaaaaaa")).unwrap();
+    let first_run = world.observe_fixture();
     assert_eq!((first_run.replaced, first_run.dropped), (0, 0));
     let first = world.file("observations.ttl");
     assert_eq!(held(&world, "Observation"), "5");
 
-    let again = world.observe(&report(), &options("aaaaaaaaaaaaaaaa")).unwrap();
+    let again = world.observe_fixture();
     assert_eq!((again.replaced, again.dropped), (5, 0));
     assert_eq!(world.file("observations.ttl"), first);
     assert_eq!(held(&world, "Observation"), "5");
 
     // A changed result replaces the earlier one.
-    let changed = report().replacen("\"state\": \"fail\"", "\"state\": \"pass\"", 1);
-    world.observe(&changed, &options("aaaaaaaaaaaaaaaa")).unwrap();
+    world.observe(&passing(&world.model()));
     assert_eq!(held(&world, "Observation"), "5");
     assert_eq!(world.standing(&rust()).kind, StandingKind::HeldUnrecorded);
 }
 
 #[test]
 fn observing_again_at_another_commit_leaves_one_observation_of_each_intent() {
-    let mut world = World::with(&[]);
-    let passing = report().replacen("\"state\": \"fail\"", "\"state\": \"pass\"", 1);
-    let first = world.observe(&passing, &options("aaaaaaaaaaaaaaaa")).unwrap();
+    let mut world = World::standing_as("", code_at("aaaaaaaaaaaaaaaa"));
+    let first = world.observe(&passing(&world.model()));
     assert_eq!((first.observations, first.measures, first.findings), (5, 8, 0));
     assert_eq!(world.standing(&rust()).kind, StandingKind::HeldUnrecorded);
 
     // The same intents at a later commit, where one is no longer held.
-    let second = world.observe(&report(), &options("bbbbbbbbbbbbbbbb")).unwrap();
+    world.move_to("bbbbbbbbbbbbbbbb");
+    let second = world.observe_fixture();
     assert_eq!((second.observations, second.replaced, second.dropped), (5, 5, 0));
     let text = world.file("observations.ttl");
     assert_eq!(text.matches("o:atRevision \"bbbbbbbbbbbbbbbb\" ;").count(), 5);
@@ -1286,14 +1279,17 @@ fn observing_again_at_another_commit_leaves_one_observation_of_each_intent() {
     let standing = world.standing(&rust());
     assert_eq!(standing.kind, StandingKind::NotHeld { drifted: true });
     let latest = standing.observation.unwrap();
-    assert_eq!(latest.sentence(), "Not held. Checked by cmv on 4 Dec 2026 at revision bbbbbbb.");
+    assert_eq!(
+        latest.sentence(),
+        "Not held. Checked by assay 1.2.0 on 4 Dec 2026 at revision bbbbbbb."
+    );
     assert_eq!(text.matches("o:heldBefore true ;").count(), 1);
 }
 
 #[test]
 fn a_review_and_a_tool_run_of_one_intent_replace_each_other() {
     let mut world = World::with(&[]);
-    world.observe(&report(), &options("aaaaaaaaaaaaaaaa")).unwrap();
+    world.observe_fixture();
     assert_eq!(held(&world, "Finding"), "2");
 
     // A person looks after the tool. Their review is now the observation.
@@ -1308,7 +1304,7 @@ fn a_review_and_a_tool_run_of_one_intent_replace_each_other() {
     assert!(reviewed.measures.is_empty());
 
     // The tool looks again, and its run replaces the review.
-    let rerun = world.observe(&report(), &options("bbbbbbbbbbbbbbbb")).unwrap();
+    let rerun = world.observe_fixture();
     assert_eq!(rerun.replaced, 5);
     assert_eq!(held(&world, "Observation"), "5");
     assert_eq!(orphans(&world), "0");
@@ -1318,8 +1314,7 @@ fn a_review_and_a_tool_run_of_one_intent_replace_each_other() {
 #[test]
 fn an_adoption_read_from_a_check_still_says_so_after_the_check_is_replaced() {
     let mut world = World::with(&[]);
-    let passing = report().replacen("\"state\": \"fail\"", "\"state\": \"pass\"", 1);
-    world.observe(&passing, &options("aaaaaaaaaaaaaaaa")).unwrap();
+    world.observe(&passing(&world.model()));
     world.apply(adopt(rust()));
     let read_from =
         "    prov:wasDerivedFrom observation:sample.craftsperson.rust.isolate-functional-core .\n";
@@ -1330,7 +1325,8 @@ fn an_adoption_read_from_a_check_still_says_so_after_the_check_is_replaced() {
     assert_eq!(world.standing(&rust()).decided.as_deref(), Some(decided));
 
     // The check is replaced by one at a later commit that finds otherwise.
-    world.observe(&report(), &options("bbbbbbbbbbbbbbbb")).unwrap();
+    world.move_to("bbbbbbbbbbbbbbbb");
+    world.observe_fixture();
     // The adoption did not change, and what it names is still a record.
     assert_eq!(world.file("intents.ttl"), adopted);
     assert!(ask(
@@ -1459,55 +1455,31 @@ fn the_next_observation_recorded_reduces_every_intent_to_its_latest() {
 }
 
 #[test]
-fn a_report_that_covers_other_intents_says_how_many_older_observations_it_removed() {
+fn a_run_that_looked_at_other_intents_says_how_many_older_observations_it_removed() {
     let mut world = World::records(SEVERAL);
-    let only_sparse = r#"{"intents": [{"key": "craftsperson/rust/sparse", "state": "pass"}]}"#;
-    let summary = world.observe(only_sparse, &options("cccccccccccccccc")).unwrap();
+    let only_sparse = found("craftsperson/rust/sparse", Found::Held, json!({}));
+    let summary = world.observe(&[only_sparse]);
     assert_eq!((summary.observations, summary.replaced, summary.dropped), (1, 0, 2));
     assert_eq!(held(&world, "Observation"), "3");
     assert_eq!(orphans(&world), "0");
+    // A run that looked at nothing changes nothing.
+    let (draft, summary) = check::draft(&[], &world.model(), &run(5)).unwrap();
+    assert!(draft.is_empty() && summary == Summary::default());
 }
 
 #[test]
-fn a_report_without_a_revision_is_recorded_at_the_revision_the_repository_is_at() {
-    let mut world = World::with(&[]);
-    let named = Options {
-        revision: None,
-        assessor: Some("cmv 3.4.0".into()),
-        ..options("")
-    };
-    world.observe(&report(), &named).unwrap();
-    let observation = world.standing(&rust()).observation.clone().unwrap();
-    assert_eq!(observation.revision, Some(Revision::At("abc123".into())));
-    assert_eq!(
-        observation.atlas_revision,
-        Some(Revision::At("f7f3ad0064b250ca2072f9a259756cd11ac35bc7".into()))
-    );
-    assert_eq!(observation.by.as_deref(), Some("cmv 3.4.0"));
-    assert!(
-        world
-            .file("codebase.ttl")
-            .contains("agent:cmv a prov:SoftwareAgent ;\n    rdfs:label \"cmv 3.4.0\" .\n")
-    );
-}
-
-#[test]
-fn a_report_read_in_a_repository_not_yet_committed_is_recorded_as_next_after_the_commit() {
+fn a_run_on_code_not_yet_committed_is_recorded_as_next_after_the_commit() {
     let unsaved = FixedRevision {
         code: Some(Revision::NextAfter("abc123".into())),
         ..FixedRevision::at(Some("abc123"))
     };
     let mut world = World::standing_as("", unsaved);
-    let run = Options {
-        revision: None,
-        ..options("")
-    };
-    world.observe(&report(), &run).unwrap();
+    world.observe_fixture();
     let observation = world.standing(&rust()).observation.clone().unwrap();
     assert_eq!(observation.revision, Some(Revision::NextAfter("abc123".into())));
     assert_eq!(
         observation.sentence(),
-        "Not held. Checked by cmv on 4 Dec 2026 on the next commit after abc123, not yet committed."
+        "Not held. Checked by assay 1.2.0 on 4 Dec 2026 on the next commit after abc123, not yet committed."
     );
     let text = world.file("observations.ttl");
     assert_eq!(text.matches("o:nextAfterRevision \"abc123\" ;").count(), 5);
@@ -1515,9 +1487,10 @@ fn a_report_read_in_a_repository_not_yet_committed_is_recorded_as_next_after_the
 
     // The same run again changes nothing. A run at the clean commit replaces
     // the run made before the commit existed.
-    assert_eq!(world.observe(&report(), &run).unwrap().replaced, 5);
+    assert_eq!(world.observe_fixture().replaced, 5);
     assert_eq!(world.file("observations.ttl"), text);
-    assert_eq!(world.observe(&report(), &options("abc123")).unwrap().replaced, 5);
+    world.reopen();
+    assert_eq!(world.observe_fixture().replaced, 5);
     let text = world.file("observations.ttl");
     assert!(!text.contains("o:nextAfterRevision"), "{text}");
     assert_eq!(text.matches("o:atRevision \"abc123\" ;").count(), 5);
@@ -1537,7 +1510,7 @@ fn files(code: &str) -> Vec<TreeEntry> {
 }
 
 /// A repository whose code is on the next commit after abc123, with a
-/// verifier report read into it.
+/// run of checks recorded in it.
 fn observed_before_its_commit() -> (World, FixedRevision) {
     let pending = FixedRevision {
         code: Some(Revision::NextAfter("abc123".into())),
@@ -1545,21 +1518,13 @@ fn observed_before_its_commit() -> (World, FixedRevision) {
         ..FixedRevision::at(Some("abc123"))
     };
     let mut world = World::standing_as("", pending.clone());
-    world
-        .observe(
-            &report(),
-            &Options {
-                revision: None,
-                ..options("")
-            },
-        )
-        .unwrap();
+    world.observe_fixture();
     (world, pending)
 }
 
 #[test]
 fn a_check_on_the_next_commit_keeps_a_fingerprint_and_a_check_at_a_commit_keeps_none() {
-    let (mut world, _) = observed_before_its_commit();
+    let (world, _) = observed_before_its_commit();
     let text = world.file("observations.ttl");
     assert_eq!(
         text.matches("    o:nextAfterRevision \"abc123\" ;\n    o:treeFingerprint \"sha256:")
@@ -1575,25 +1540,6 @@ fn a_check_on_the_next_commit_keeps_a_fingerprint_and_a_check_at_a_commit_keeps_
     assert!(world.store.resolutions().iter().all(|r| r.verdict == Verdict::Pending));
     assert_eq!(world.store.resolutions().len(), 5);
     assert!(world.store.resolve_draft().unwrap().is_empty());
-
-    // A run the caller names is about the past: no fingerprint of today's tree.
-    let named = Options {
-        revision: Some(Revision::NextAfter("older999".into())),
-        ..options("")
-    };
-    world.observe(&report(), &named).unwrap();
-    let text = world.file("observations.ttl");
-    assert_eq!(text.matches("o:nextAfterRevision \"older999\"").count(), 5);
-    // It replaced the run that had one.
-    assert!(!text.contains("o:treeFingerprint"), "{text}");
-    let unmatched: Vec<_> = world
-        .store
-        .resolutions()
-        .iter()
-        .filter(|r| r.next_after == "older999")
-        .map(|r| r.verdict.clone())
-        .collect();
-    assert_eq!(unmatched, vec![Verdict::NoFingerprint; 5]);
 }
 
 #[test]
@@ -1712,49 +1658,14 @@ fn atlas_files(check: &str, page: &str) -> Vec<TreeEntry> {
 }
 
 #[test]
-fn the_atlas_pointer_keeps_a_fingerprint_only_when_the_loaded_atlas_stands_for_the_run() {
+fn a_check_read_from_an_atlas_not_yet_committed_keeps_its_fingerprint_until_a_commit_matches() {
     let unsaved_atlas = FixedRevision {
         atlas: Some(Revision::NextAfter(ATLAS_COMMIT.into())),
         on_disk: Some(atlas_files("c4ec", "d0c5")),
         ..FixedRevision::at(Some("abc123"))
     };
-    // The caller only says the atlas was not yet committed: nothing is kept.
     let mut world = World::standing_as("", unsaved_atlas.clone());
-    world
-        .observe(
-            &report(),
-            &Options {
-                atlas: AtlasStood::NextAfter,
-                ..options("aaaa")
-            },
-        )
-        .unwrap();
-    let text = world.file("observations.ttl");
-    assert_eq!(text.matches("o:nextAfterAtlasRevision").count(), 5);
-    assert!(!text.contains("Fingerprint"), "{text}");
-    let resolutions = world.store.resolutions().to_vec();
-    assert_eq!(resolutions.len(), 5);
-    assert!(resolutions.iter().all(|r| r.tree == Tree::Atlas));
-    assert!(resolutions.iter().all(|r| r.verdict == Verdict::NoFingerprint));
-    assert_eq!(resolutions[0].verdict.words(), "cannot be resolved: no fingerprint recorded");
-    assert_eq!(
-        world.standing(&rust()).observation.as_ref().unwrap().pointer_notes,
-        [
-            "Weaker evidence: the atlas had uncommitted changes after f7f3ad0, and this check cannot be matched to a commit."
-        ]
-    );
-
-    // The caller says the loaded atlas is what the verifier read.
-    let mut world = World::standing_as("", unsaved_atlas.clone());
-    world
-        .observe(
-            &report(),
-            &Options {
-                atlas: AtlasStood::AsLoaded,
-                ..options("aaaa")
-            },
-        )
-        .unwrap();
+    world.observe_fixture();
     let text = world.file("observations.ttl");
     assert_eq!(
         text.matches(&format!(
@@ -1764,6 +1675,7 @@ fn the_atlas_pointer_keeps_a_fingerprint_only_when_the_loaded_atlas_stands_for_t
         5
     );
     assert!(!text.contains("o:treeFingerprint"), "the codebase was at a commit");
+    assert!(world.store.resolutions().iter().all(|r| r.tree == Tree::Atlas));
     // A commit whose validator differs from the one that ran does not match.
     world.reopen_as(FixedRevision {
         atlas: Some(Revision::At("ccc333".into())),
@@ -1791,20 +1703,6 @@ fn the_atlas_pointer_keeps_a_fingerprint_only_when_the_loaded_atlas_stands_for_t
     );
     let observation = world.standing(&rust()).observation.clone().unwrap();
     assert!(!observation.stale && observation.exact);
-
-    // A loaded atlas on another commit cannot stand for the run.
-    let mut world = World::with(&[]);
-    let error = world
-        .observe(
-            &report(),
-            &Options {
-                atlas: AtlasStood::AsLoaded,
-                ..options("aaaa")
-            },
-        )
-        .unwrap_err();
-    assert!(error.to_string().contains("not on the commit the report names"), "{error}");
-    assert_eq!(world.file("observations.ttl"), "");
 }
 
 #[test]
@@ -1832,40 +1730,30 @@ fn an_observation_made_by_hand_on_the_next_commit_keeps_both_fingerprints() {
 fn a_tool_that_reports_under_a_new_name_keeps_one_name() {
     let mut world = World::fixture();
     assert!(world.file("codebase.ttl").contains("rdfs:label \"cmv\" ."));
-    let named = Options {
-        assessor: Some("cmv 3.4.0".into()),
-        ..options("3333333ccccc")
+    let named = |by: &str| Run {
+        by: by.into(),
+        ..run(4)
     };
-    world.observe(&report(), &named).unwrap();
+    let reports = reports(&world.model());
+    world.observe_by(&reports, &named("cmv 3.4.0"));
     let written = world.file("codebase.ttl");
     assert!(written.contains("agent:cmv a prov:SoftwareAgent ;\n    rdfs:label \"cmv 3.4.0\" .\n"));
     assert!(!written.contains("\"cmv\""), "{written}");
+    // Another tool has a name of its own, and the records of the first stay.
+    world.observe_by(&reports[..1], &named("assay 1.2.0"));
+    let written = world.file("codebase.ttl");
+    assert!(
+        written.contains("\"assay 1.2.0\"") && written.contains("\"cmv 3.4.0\""),
+        "{written}"
+    );
 }
 
 #[test]
-fn a_malformed_report_is_refused_and_nothing_is_written() {
-    let mut world = World::with(&[]);
-    for (bad, says) in [
-        ("not json", "not a report from cmv check --json"),
-        ("{}", "no list of intents"),
-        (r#"{"intents":[{"state":"pass"}]}"#, "has no key"),
-        (r#"{"intents":[{"key":"a/b"}]}"#, "has no state"),
-        (r#"{"intents":[{"key":"a/b","state":"maybe"}]}"#, "'maybe'"),
-        (r#"{"intents":[{"key":"a b","state":"pass"}]}"#, "cannot be an identifier"),
-    ] {
-        let error = world.observe(bad, &options("aaaa")).unwrap_err();
-        assert!(matches!(error, Error::Command(_)), "{bad}");
-        assert!(error.to_string().contains(says), "{bad}: {error}");
-    }
-    assert_eq!(world.file("observations.ttl"), "");
-    assert!(world.model().codebase().unwrap().standings.is_empty());
-}
-
-#[test]
-fn a_report_cannot_be_read_with_no_repository_open() {
+fn a_run_cannot_be_recorded_with_no_repository_open() {
     let dir = tempfile::tempdir().unwrap();
     let store = build(&dir.path().join("journal.jsonl"), 1);
-    let error = cmv::draft(&report(), &store.domain().unwrap(), &options("aaaa")).unwrap_err();
+    let model = store.domain().unwrap();
+    let error = check::draft(&reports(&model), &model, &run(4)).unwrap_err();
     assert!(error.to_string().contains("No repository is open"), "{error}");
 }
 
@@ -1874,7 +1762,7 @@ fn a_report_cannot_be_read_with_no_repository_open() {
 #[test]
 fn everything_written_out_reads_back_whole_with_no_identifier_in_angle_brackets() {
     let mut world = World::fixture();
-    world.observe(&report(), &options("aaaaaaaaaaaaaaaa")).unwrap();
+    world.observe_fixture();
     world.apply(Command::SetIntentText {
         intent: general(),
         field: IntentField::Strategy,

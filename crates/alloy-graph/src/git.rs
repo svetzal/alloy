@@ -11,11 +11,27 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// What git sets for the commands a hook runs. It names the repository the
+/// hook belongs to, which is not always the one that is read here.
+const SET_FOR_HOOKS: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+];
+
 /// Run git in a checkout, give it `input`, and return what it printed when
-/// it succeeds. Every use below only reads: `--no-optional-locks` keeps git
-/// from refreshing the index, and nothing is ever added to the object store.
-fn read(tree: &Path, arguments: &[&str], input: &[u8]) -> Option<Vec<u8>> {
-    let mut child = Command::new("git")
+/// it succeeds. Give it only commands that read: `--no-optional-locks` keeps
+/// git from refreshing the index, and nothing may be added to the object
+/// store.
+pub fn read(tree: &Path, arguments: &[&str], input: &[u8]) -> Option<Vec<u8>> {
+    let mut command = Command::new("git");
+    for variable in SET_FOR_HOOKS {
+        command.env_remove(variable);
+    }
+    let mut child = command
         .arg("--no-optional-locks")
         .arg("-C")
         .arg(tree)

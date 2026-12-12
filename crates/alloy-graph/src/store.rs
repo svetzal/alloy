@@ -293,6 +293,22 @@ struct OpenRepository {
     files: Vec<RecordFile>,
 }
 
+/// What edits do to the open repository's record files.
+struct RecordPlan {
+    /// Statements taken out of a record graph.
+    lost: Vec<Quad>,
+    /// Statements put into one.
+    gained: Vec<Quad>,
+    /// Record files that do not exist yet.
+    new_files: Vec<RecordFile>,
+    /// The files whose text changes, by stem, with the text.
+    files: Vec<(String, String)>,
+}
+
+fn relative_path(stem: &str) -> String {
+    format!("{}/{stem}.ttl", repository::FOLDER)
+}
+
 /// The derived store with the journal it replays.
 pub struct GraphStore {
     store: Store,
@@ -581,13 +597,10 @@ impl GraphStore {
             return Err(Error::EmptyChangeSet);
         }
         let local = self.local_subjects(draft);
-        let is_local = |statement: &&Statement| local.contains(&statement.subject);
-        let local_adds: Vec<Statement> = draft.adds().iter().filter(is_local).cloned().collect();
-        let local_removes: Vec<Statement> =
-            draft.removes().iter().filter(is_local).cloned().collect();
-        let adds: Vec<Statement> = draft.adds().iter().filter(|s| !is_local(s)).cloned().collect();
-        let removes: Vec<Statement> =
-            draft.removes().iter().filter(|s| !is_local(s)).cloned().collect();
+        let ours = |statement: &Statement| local.contains(&statement.subject);
+        let (local_adds, adds): (Vec<_>, Vec<_>) = draft.adds().iter().cloned().partition(ours);
+        let (local_removes, removes): (Vec<_>, Vec<_>) =
+            draft.removes().iter().cloned().partition(ours);
 
         let for_journal = !(adds.is_empty() && removes.is_empty());
         if for_journal && self.journal_path.is_none() {
@@ -625,6 +638,22 @@ impl GraphStore {
             stale,
             written,
         })
+    }
+
+    /// The record files of the open repository that committing a draft would
+    /// change, relative to its root. Nothing is written. It fails where the
+    /// commit would, such as on a record file that could not be read.
+    pub fn would_write(&self, draft: &Draft) -> Result<Vec<String>, Error> {
+        let local = self.local_subjects(draft);
+        let ours = |statements: &[Statement]| -> Vec<Statement> {
+            statements.iter().filter(|s| local.contains(&s.subject)).cloned().collect()
+        };
+        let (adds, removes) = (ours(draft.adds()), ours(draft.removes()));
+        if adds.is_empty() && removes.is_empty() {
+            return Ok(vec![]);
+        }
+        let plan = self.plan_records(adds, &removes)?;
+        Ok(plan.files.iter().map(|(stem, _)| relative_path(stem)).collect())
     }
 
     fn repository_graphs(&self) -> Vec<&NamedNode> {
@@ -717,15 +746,15 @@ impl GraphStore {
         })
     }
 
-    /// Write edits to the repository's record files and bring the store in
-    /// line. A statement about a resource goes to the file that already
-    /// describes the resource, or to the file for its kind. Every file is
-    /// rendered and checked before the first one is replaced.
-    fn write_records(
-        &mut self,
+    /// Work out what edits do to the repository's record files. A statement
+    /// about a resource goes to the file that already describes the resource,
+    /// or to the file for its kind. Every file is rendered and checked here,
+    /// so nothing is replaced when one of them cannot be.
+    fn plan_records(
+        &self,
         mut adds: Vec<Statement>,
         removes: &[Statement],
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<RecordPlan, Error> {
         // The first write also records the codebase itself.
         if let Some((codebase, false)) = self.codebase()
             && let Some(open) = &self.repository
@@ -741,7 +770,7 @@ impl GraphStore {
             }
         }
         let graphs: Vec<NamedNode> = self.repository_graphs().into_iter().cloned().collect();
-        let Some(open) = &mut self.repository else {
+        let Some(open) = &self.repository else {
             return Err(Error::Command(
                 "No repository is open, so there is nowhere to write this.".into(),
             ));
@@ -807,8 +836,7 @@ impl GraphStore {
             gained.push(Quad::new(statement.subject, statement.predicate, statement.object, graph));
         }
 
-        // Render every touched file before any is replaced.
-        let mut rendered: Vec<(String, String)> = vec![];
+        let mut files: Vec<(String, String)> = vec![];
         for graph in &touched {
             let Some(file) = open.files.iter().chain(&new_files).find(|file| file.graph == *graph)
             else {
@@ -831,20 +859,41 @@ impl GraphStore {
                     quads.push(quad.clone());
                 }
             }
-            rendered.push((file.stem.clone(), repository::render_checked(file, &quads)?));
-        }
-        for (stem, _) in &rendered {
-            repository::path_of(&open.root, stem)?;
-        }
-        let mut written = vec![];
-        for (stem, text) in &rendered {
+            let text = repository::render_checked(file, &quads)?;
             // A file that would come out the same is left alone.
-            let path = repository::path_of(&open.root, stem)?;
-            if std::fs::read_to_string(&path).is_ok_and(|current| current == *text) {
-                continue;
+            let path = repository::path_of(&open.root, &file.stem)?;
+            if !std::fs::read_to_string(&path).is_ok_and(|current| current == text) {
+                files.push((file.stem.clone(), text));
             }
+        }
+        Ok(RecordPlan {
+            lost,
+            gained,
+            new_files,
+            files,
+        })
+    }
+
+    /// Write edits to the repository's record files and bring the store in
+    /// line.
+    fn write_records(
+        &mut self,
+        adds: Vec<Statement>,
+        removes: &[Statement],
+    ) -> Result<Vec<String>, Error> {
+        let RecordPlan {
+            lost,
+            gained,
+            new_files,
+            files,
+        } = self.plan_records(adds, removes)?;
+        let Some(open) = &mut self.repository else {
+            return Ok(vec![]);
+        };
+        let mut written = vec![];
+        for (stem, text) in &files {
             repository::write(&open.root, stem, text)?;
-            written.push(format!("{}/{stem}.ttl", repository::FOLDER));
+            written.push(relative_path(stem));
         }
 
         let mut transaction = self.store.start_transaction().map_err(Error::store)?;

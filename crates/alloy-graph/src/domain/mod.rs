@@ -9,7 +9,7 @@
 pub mod arrange;
 mod asked;
 pub mod cases;
-pub mod cmv;
+pub mod check;
 pub mod codebase;
 pub mod commands;
 pub mod describe;
@@ -24,8 +24,8 @@ use crate::{
 pub use cases::{CaseView, StandingCounts, ThreatView};
 use chrono::{DateTime, Utc};
 pub use codebase::{
-    CodebaseView, Decision, Doubt, FindingView, Measure, MeasureValue, Method, ObservationView,
-    Outcome, Standing, StandingGroup, StandingKind,
+    CodebaseView, Decision, Doubt, FindingView, LeftOut, Measure, MeasureValue, Method,
+    ObservationView, Outcome, Standing, StandingGroup, StandingKind,
 };
 use describe::Sentence;
 use oxigraph::model::{NamedNode, Term};
