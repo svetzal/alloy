@@ -6,7 +6,11 @@
 //! a check reported becomes a measure: a count, a number, or a yes or no. An
 //! intent that is not held also gets one finding for each place the check
 //! points at. The sentences the check gave as evidence are kept as the note.
-//! When a check could not tell, the note is the reason and nothing else.
+//! When a check gave no verdict, the note is the reason and nothing else.
+//!
+//! A check that finds nothing wrong cannot always show that the intent is held.
+//! What it found is then recorded as "could not tell", with its measures and
+//! its sentences, as a check that gave a verdict.
 //!
 //! Nothing here runs a check.
 use super::{
@@ -28,8 +32,11 @@ pub enum Verdict {
     NotHeld,
     /// What the intent is about never came up in the code.
     DoesNotApply,
-    /// The check gave no answer, and why.
-    CouldNotTell(String),
+    /// The check found nothing wrong, and cannot show that the code holds the
+    /// intent. What it did see is its evidence.
+    FoundNoFault,
+    /// The check gave no verdict, and why.
+    NoVerdict(String),
 }
 
 impl Verdict {
@@ -39,7 +46,7 @@ impl Verdict {
             Self::Held => Outcome::BorneOut,
             Self::NotHeld => Outcome::NotBorneOut,
             Self::DoesNotApply => Outcome::DoesNotApply,
-            Self::CouldNotTell(_) => Outcome::Undetermined,
+            Self::FoundNoFault | Self::NoVerdict(_) => Outcome::Undetermined,
         }
     }
 }
@@ -75,13 +82,15 @@ pub struct Report {
 
 impl Report {
     /// What two checks of one intent found, as one report. The intent is held
-    /// only when no check says otherwise: one that is not held decides, then
-    /// one that could not tell, then one that is held.
+    /// only when every check that applies shows it: one that is not held
+    /// decides, then one with no verdict, then one that found no fault, then
+    /// one that is held.
     #[must_use]
     pub fn and(self, other: Self) -> Self {
         let weight = |report: &Self| match report.verdict {
-            Verdict::NotHeld => 3,
-            Verdict::CouldNotTell(_) => 2,
+            Verdict::NotHeld => 4,
+            Verdict::NoVerdict(_) => 3,
+            Verdict::FoundNoFault => 2,
             Verdict::Held => 1,
             Verdict::DoesNotApply => 0,
         };
@@ -93,7 +102,7 @@ impl Report {
         // What the other check saw belongs with the verdict only when it
         // reached the same one.
         if weight(&deciding) == weight(&also) {
-            if let (Verdict::CouldNotTell(reason), Verdict::CouldNotTell(more)) =
+            if let (Verdict::NoVerdict(reason), Verdict::NoVerdict(more)) =
                 (&mut deciding.verdict, &also.verdict)
             {
                 *reason = [reason.as_str(), more]
@@ -112,7 +121,7 @@ impl Report {
     /// What is worth reading about the verdict, as sentences.
     fn note(&self) -> Option<String> {
         let sentences: Vec<String> = match &self.verdict {
-            Verdict::CouldNotTell(reason) => sentence(reason).into_iter().collect(),
+            Verdict::NoVerdict(reason) => sentence(reason).into_iter().collect(),
             _ => self.evidence.iter().filter_map(|text| sentence(text)).collect(),
         };
         (!sentences.is_empty()).then(|| sentences.join(" "))
@@ -544,11 +553,15 @@ mod tests {
 
     #[test]
     fn an_intent_with_two_checks_is_held_only_when_no_check_says_otherwise() {
-        let unknown = || Verdict::CouldNotTell("No parser".into());
+        let unknown = || Verdict::NoVerdict("No parser".into());
         for (one, other, together) in [
             (Verdict::Held, Verdict::NotHeld, Verdict::NotHeld),
             (unknown(), Verdict::NotHeld, Verdict::NotHeld),
             (Verdict::Held, unknown(), unknown()),
+            (Verdict::FoundNoFault, unknown(), unknown()),
+            (Verdict::FoundNoFault, Verdict::NotHeld, Verdict::NotHeld),
+            (Verdict::FoundNoFault, Verdict::Held, Verdict::FoundNoFault),
+            (Verdict::FoundNoFault, Verdict::DoesNotApply, Verdict::FoundNoFault),
             (Verdict::DoesNotApply, Verdict::Held, Verdict::Held),
             (Verdict::DoesNotApply, Verdict::DoesNotApply, Verdict::DoesNotApply),
         ] {
@@ -570,10 +583,20 @@ mod tests {
     }
 
     #[test]
-    fn the_note_of_a_check_that_could_not_tell_is_its_reason_alone() {
+    fn a_check_that_found_no_fault_could_not_tell_and_its_note_is_what_it_saw() {
+        let told = Report {
+            evidence: vec!["No print macro is used".into(), "12 files read.".into()],
+            ..report(Verdict::FoundNoFault)
+        };
+        assert_eq!(told.verdict.outcome(), Outcome::Undetermined);
+        assert_eq!(told.note().as_deref(), Some("No print macro is used. 12 files read."));
+    }
+
+    #[test]
+    fn the_note_of_a_check_with_no_verdict_is_its_reason_alone() {
         let told = Report {
             evidence: vec!["12 files read".into()],
-            ..report(Verdict::CouldNotTell("KeyError: 'business_rule_pattern'".into()))
+            ..report(Verdict::NoVerdict("KeyError: 'business_rule_pattern'".into()))
         };
         assert_eq!(told.note().as_deref(), Some("KeyError: 'business_rule_pattern'."));
     }

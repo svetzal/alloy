@@ -1,12 +1,11 @@
 //! `assay init`: describe the codebase, which starts its records.
 use super::Answer;
-use crate::{
-    cli::{Common, InitArgs},
-    json,
-    session::{Edit, codebase, codebase_root, records_alone, save},
-    words::files,
-};
+use crate::{cli::InitArgs, json, words::files};
 use alloy_graph::domain::commands::Command;
+use alloy_workbench::{
+    Common, Edit,
+    session::{codebase, codebase_root, records_alone, save},
+};
 use anyhow::Result;
 use serde_json::json;
 

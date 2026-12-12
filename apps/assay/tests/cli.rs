@@ -102,6 +102,29 @@ impl World {
         self.folder.path().join("rate-card")
     }
 
+    /// Add intents to the catalogue, each with more lines for its record, and
+    /// commit them.
+    fn teach(&self, intents: &[(&str, &str)]) {
+        for (key, more) in intents {
+            let file = self.catalogue().join("intents").join(format!("{key}.toml"));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, format!("title = \"The {key} intent\"\n{more}\n")).unwrap();
+        }
+        commit(&self.catalogue(), "Add intents");
+    }
+
+    /// Add an intent for Rust whose check prints this answer.
+    fn teach_check(&self, name: &str, answer: &str) {
+        let script = self.catalogue().join(format!("checks/{name}.sh"));
+        // A copy, so it can be run.
+        fs::copy(self.catalogue().join("checks/pass.sh"), &script).unwrap();
+        fs::write(script, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
+        let evidence = format!(
+            "evidence = [{{ type = \"static-check\", language = \"rust\", run = \"checks/{name}.sh\" }}]"
+        );
+        self.teach(&[(&format!("team/rust/{name}"), &evidence)]);
+    }
+
     fn write(&self, path: &str, text: &str) {
         fs::write(self.codebase().join(path), text).unwrap();
     }
@@ -167,6 +190,11 @@ fn groups(report: &Value, list: &str) -> Vec<String> {
             format!("{}: {}", entry["key"].as_str().unwrap(), what.as_str().unwrap())
         })
         .collect()
+}
+
+/// The intents that nothing is recorded about, as "key: why".
+fn no_record(report: &Value) -> Vec<String> {
+    groups(report, "no_record")
 }
 
 fn entry<'a>(report: &'a Value, key: &str) -> &'a Value {
@@ -235,6 +263,200 @@ fn only_what_the_codebase_adopted_decides_the_exit_code() {
         };
         assert_eq!(world.run(&["check"]).status.code(), Some(code), "{adopted:?}");
     }
+}
+
+/// The answer of a check that found nothing wrong and cannot show more.
+const NO_FAULT: &str = r#"{"applicable": true, "followed": null, "signals": {"files_read": 12}, "evidence": ["No print macro is used, and that does not show tracing"], "locations": []}"#;
+
+#[test]
+fn a_check_that_finds_no_fault_could_not_tell_and_does_not_fail_the_run() {
+    let world = World::described();
+    world.teach_check("no-fault", NO_FAULT);
+    world.ok(&["adopt", "no-fault", "--apply"]);
+    let (code, report) = world.json(&["check", "--apply"]);
+    assert_eq!((code, &report["exit_code"]), (0, &0.into()));
+    let found = entry(&report, "team/rust/no-fault");
+    assert_eq!(found["group"], "adopted_could_not_tell");
+    assert_eq!(found["gave_verdict"], true);
+
+    let (_, status) = world.json(&["status"]);
+    let recorded = entry(&status, "team/rust/no-fault");
+    assert_eq!(recorded["standing"], "could_not_tell");
+    assert_eq!(recorded["group"], "needs_attention");
+    assert_eq!(recorded["observation"]["found"], "could_not_tell");
+    assert_eq!(
+        recorded["observation"]["measures"],
+        serde_json::json!([{"name": "files read", "value": 12}])
+    );
+    let note = "No print macro is used, and that does not show tracing.";
+    assert_eq!(recorded["observation"]["note"], note);
+
+    let text = world.ok(&["check", "no-fault"]);
+    assert!(
+        text.contains(&format!(
+            "Adopted, and the check could not tell (1)\n  The team/rust/no-fault intent\n    team/rust/no-fault\n    {note}\n    Counted files read: 12.\n"
+        )),
+        "{text}"
+    );
+    let text = world.ok(&["status"]);
+    assert!(
+        text.contains("    The latest check could not tell whether this is held here.\n")
+            && text.contains(&format!("    Counted files read: 12.\n    {note}\n")),
+        "{text}"
+    );
+
+    // A check that gave no verdict still decides the exit code.
+    world.ok(&["adopt", "crashes", "--apply"]);
+    let (code, report) = world.json(&["check"]);
+    assert_eq!(code, 2);
+    assert_eq!(entry(&report, "team/rust/crashes")["gave_verdict"], false);
+    let text = said(&world.run(&["check"]).stdout);
+    assert!(text.contains("    No verdict. KeyError: no pattern"), "{text}");
+}
+
+#[test]
+fn a_null_verdict_that_does_not_say_why_is_no_verdict() {
+    let world = World::described();
+    world.teach_check("silent", r#"{"applicable": true, "followed": null, "evidence": []}"#);
+    world.ok(&["adopt", "silent", "--apply"]);
+    let (code, report) = world.json(&["check", "silent"]);
+    assert_eq!(code, 2);
+    assert_eq!(entry(&report, "team/rust/silent")["gave_verdict"], false);
+    assert_eq!(
+        note(&report, "team/rust/silent"),
+        "The check could not tell, and did not say why."
+    );
+}
+
+/// The first line of a count of the intents nothing is recorded about.
+const NO_CHECK_COUNT: &str = "more intents for this codebase have no check and no decision. List them with `assay status --all`.";
+
+#[test]
+fn what_nothing_checks_and_nobody_decided_about_is_counted_and_listed() {
+    let world = World::described();
+    world.teach(&[
+        ("team/broad", "category = \"delivery\""),
+        ("team/narrowed", ""),
+        (
+            "team/rust/narrow",
+            "relations = [{ type = \"specializes\", target = \"team/narrowed\" }]",
+        ),
+        (
+            "team/python/other",
+            "relations = [{ type = \"specializes\", target = \"team/broad\" }]",
+        ),
+    ]);
+    world.ok(&["check", "--apply"]);
+
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(
+        status["no_record"],
+        serde_json::json!([
+            {"key": "team/broad", "title": "The team/broad intent", "category": "delivery", "why": "no_check"},
+            {"key": "team/unchecked", "title": "Have no check", "category": "testing", "why": "no_check"},
+            {"key": "team/rust/narrow", "title": "The team/rust/narrow intent", "category": null, "why": "no_check"},
+        ])
+    );
+    assert_eq!(status["version"], 1);
+    assert_eq!(world.json(&["check"]).1["no_record"], status["no_record"]);
+
+    for command in ["status", "check"] {
+        let text = world.ok(&[command]);
+        assert!(text.ends_with(&format!("\n\n3 {NO_CHECK_COUNT}\n")), "{text}");
+        assert!(!text.contains("team/broad"), "{text}");
+    }
+    let text = world.ok(&["status", "--all"]);
+    assert!(
+        text.ends_with(
+            "\n\nNo check and no decision (3)
+  Delivery
+    The team/broad intent
+      team/broad
+  Testing
+    Have no check
+      team/unchecked
+  No category
+    The team/rust/narrow intent
+      team/rust/narrow
+"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("status --all"), "{text}");
+
+    // A decision is a record.
+    world.ok(&["adopt", "broad", "narrow", "--apply"]);
+    world.ok(&["defer", "unchecked", "--reason", "Next year.", "--apply"]);
+    assert!(no_record(&world.json(&["status"]).1).is_empty());
+    assert!(!world.ok(&["status"]).contains("no decision"));
+}
+
+#[test]
+fn a_check_with_no_result_recorded_is_said_until_one_is() {
+    let world = World::described();
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(
+        no_record(&status),
+        [
+            "team/unchecked: no_check",
+            "team/rust/crashes: no_result",
+            "team/rust/fails: no_result",
+            "team/rust/leaves-the-catalogue: no_result",
+            "team/rust/never-applies: no_result",
+            "team/rust/passes: no_result",
+            "team/rust/prints-garbage: no_result",
+            "team/general: no_result",
+            "team/rust/shows-settings: no_result",
+        ]
+    );
+    let text = world.ok(&["status"]);
+    assert!(
+        text.ends_with(
+            "\n1 more intent for this codebase has no check and no decision. List it with `assay status --all`.
+8 more intents have a check, with no result recorded here and no decision. Record what the checks find with `assay check --apply`.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        world
+            .ok(&["status", "--all"])
+            .contains("A check with no result recorded here, and no decision (8)\n  Testing\n")
+    );
+
+    // A run says it only of what it did not look at.
+    let (_, report) = world.json(&["check", "rust/passes"]);
+    assert!(!no_record(&report).contains(&"team/rust/passes: no_result".into()));
+    assert_eq!(no_record(&report).len(), 8);
+    assert_eq!(no_record(&world.json(&["check"]).1), ["team/unchecked: no_check"]);
+
+    world.ok(&["check", "--apply"]);
+    assert_eq!(no_record(&world.json(&["status"]).1), ["team/unchecked: no_check"]);
+}
+
+#[test]
+fn status_is_told_whatever_the_codebase_is_written_in() {
+    let world = World::adopting(&["fails"]);
+    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    let output = world.run(&["status", "--all"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(said(&output.stdout).contains("team/rust/fails"));
+    let notice = said(&output.stderr);
+    assert!(
+        notice.contains("Which other intents are for this codebase is not known")
+            && notice.contains("ecosystems = [\"rust\"]"),
+        "{notice}"
+    );
+    assert_eq!(world.json(&["status"]).1["no_record"], Value::Null);
+
+    world.write("assay.toml", "ecosystems = [\"python\"]\n");
+    assert_eq!(
+        no_record(&world.json(&["status"]).1),
+        [
+            "team/unchecked: no_check",
+            "team/python/passes: no_result",
+            "team/general: no_result"
+        ]
+    );
 }
 
 #[test]

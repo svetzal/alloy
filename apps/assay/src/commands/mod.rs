@@ -51,7 +51,7 @@ pub fn run(cli: &Cli) -> Result<Answer> {
     let common = &cli.common;
     match &cli.command {
         Command::Check(args) => check::run(common, args),
-        Command::Status => status::run(common),
+        Command::Status { all } => status::run(common, *all),
         Command::Show { intent } => show::run(common, intent),
         Command::Adopt(args) => decide::run(
             common,

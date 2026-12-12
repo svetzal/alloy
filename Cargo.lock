@@ -27,6 +27,7 @@ name = "alloy-graph"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "glob",
  "oxigraph",
  "serde",
  "serde_json",
@@ -35,6 +36,20 @@ dependencies = [
  "thiserror",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "alloy-workbench"
+version = "0.1.0"
+dependencies = [
+ "alloy-graph",
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "strsim",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -115,17 +130,15 @@ name = "assay"
 version = "0.1.0"
 dependencies = [
  "alloy-graph",
+ "alloy-workbench",
  "anyhow",
  "chrono",
  "clap",
  "clap_complete",
- "glob",
  "rustix",
  "serde",
  "serde_json",
- "strsim",
  "tempfile",
- "toml",
 ]
 
 [[package]]

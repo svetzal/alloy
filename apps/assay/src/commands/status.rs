@@ -1,17 +1,17 @@
 //! `assay status`: how each intent stands, from the records alone.
 use super::Answer;
 use crate::{
-    cli::Common,
     json,
-    session::{NO_RECORDS, Session},
     words::{self, count, line},
 };
 use alloy_graph::domain::{CodebaseView, Standing, StandingGroup};
+use alloy_workbench::{Common, Session, session::NO_RECORDS};
 use anyhow::Result;
 use serde_json::{Value, json};
 
-/// Show every intent with a record here.
-pub fn run(common: &Common) -> Result<Answer> {
+/// Show every intent with a record here, and how many more are for this
+/// codebase. With `all`, those are listed too.
+pub fn run(common: &Common, all: bool) -> Result<Answer> {
     let session = Session::open(common)?;
     let codebase = session.codebase()?;
     let [about, catalogue] =
@@ -32,15 +32,36 @@ pub fn run(common: &Common) -> Result<Answer> {
             value
         })
         .collect();
+    let mut notices = session.notices();
+    // How each intent stands can be read whatever the codebase is written in.
+    let without_record = match session.ecosystems() {
+        Ok(ecosystems) => Some(session.model.without_record(&ecosystems)),
+        Err(error) => {
+            notices
+                .push(format!("Which other intents are for this codebase is not known: {error:#}"));
+            None
+        }
+    };
     let json = json::report(
         "status",
-        json!({"codebase": about, "catalogue": catalogue, "intents": intents}),
+        json!({
+            "codebase": about,
+            "catalogue": catalogue,
+            "intents": intents,
+            "no_record": without_record.as_deref().map(json::all_without_record),
+        }),
     );
-    let mut notices = session.notices();
     if !codebase.declared {
         notices.push(format!("Nothing is recorded: {NO_RECORDS}"));
     }
-    Ok(Answer::new(common.json, text(codebase), &json, notices))
+    let mut text = text(codebase);
+    let without_record = without_record.unwrap_or_default();
+    text.push_str(&if all {
+        words::list_without_record(&without_record)
+    } else {
+        words::count_without_record(&without_record)
+    });
+    Ok(Answer::new(common.json, text, &json, notices))
 }
 
 fn text(codebase: &CodebaseView) -> String {

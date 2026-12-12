@@ -1,12 +1,11 @@
 //! `assay resolve`: settle checks that were made before their commit existed.
 use super::Answer;
 use crate::{
-    cli::Common,
     json,
-    session::Session,
     words::{self, count},
 };
 use alloy_graph::domain::resolve::Verdict;
+use alloy_workbench::{Common, Session};
 use anyhow::Result;
 use serde_json::json;
 

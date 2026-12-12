@@ -2,8 +2,8 @@
 
 Alloy is a product for capturing and refining **engineering intent**. It
 sits above the Rust "Foundry" execution engine and integrates with it
-through versioned artifacts. This is a **monorepo** with three apps, the Rust
-library behind two of them and a documentation site.
+through versioned artifacts. This is a **monorepo** with three apps, two Rust
+libraries behind them and a documentation site.
 
 > **The product spec lives in `docs/`.** It is the authoritative source
 > of truth for the domain. Start at `docs/index.md`, then
@@ -28,6 +28,7 @@ context:**
 | `apps/cli/`  | `apps/cli/AGENTS.md`  | `rust-craftsperson`            |
 | `apps/assay/` | `apps/assay/AGENTS.md` | `rust-craftsperson`            |
 | `crates/alloy-graph/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
+| `crates/alloy-workbench/` | `crates/alloy-workbench/AGENTS.md` | `rust-craftsperson` |
 | `apps/web/native/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 
 - **`apps/web/`** — the Phoenix 1.8 / LiveView 1.1 application and its
@@ -40,7 +41,11 @@ context:**
   no server.
 - **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
   built from the catalogue and a repository's `.intent/` records, and the read
-  model.
+  model. It also says which ecosystems a codebase has and which intents are for
+  it.
+- **`crates/alloy-workbench/`** is what the command lines that work beside the
+  code share: the common options, the catalogue at a commit, the settings file
+  and finding an intent by name. `assay` uses it.
 - **`apps/web/native/alloy_graph_nif/`** lets the web app call that library as
   `Alloy.Graph.Native`. It copies fields and decides nothing.
 
@@ -66,7 +71,7 @@ alloy/
 │   │   ├── usage-rules.md  # Phoenix/Elixir framework guidance
 │   │   └── AGENTS.md       # Elixir/Phoenix gate + guidance
 │   ├── assay/              # Rust CLI (`assay` command): checks code, keeps .intent/
-│   │   ├── src/            # catalogue, checks, commands
+│   │   ├── src/            # checks, commands, output
 │   │   ├── tests/          # the program run against a small catalogue
 │   │   └── AGENTS.md       # rules of the tool
 │   └── cli/                # Rust CLI (`alloy` command)
@@ -74,11 +79,14 @@ alloy/
 │       ├── skills/         # embedded agent-skill files (include_str!'d)
 │       └── AGENTS.md       # Rust gate + guidance
 ├── crates/
-│   └── alloy-graph/        # the intent graph library (Rust), used by the web app and assay
-│       ├── ontology/       # knowledge, intent and observation vocabularies
-│       ├── shapes/         # SHACL proposal; nothing loads it yet
-│       ├── tests/fixtures/ # a small catalogue and a repository with records
-│       └── AGENTS.md       # rules of the graph
+│   ├── alloy-graph/        # the intent graph library (Rust), used by the web app and assay
+│   │   ├── ontology/       # knowledge, intent and observation vocabularies
+│   │   ├── shapes/         # SHACL proposal; nothing loads it yet
+│   │   ├── tests/fixtures/ # a small catalogue and a repository with records
+│   │   └── AGENTS.md       # rules of the graph
+│   └── alloy-workbench/    # what command lines that work beside the code share
+│       ├── src/            # options, catalogue, session, settings, names
+│       └── AGENTS.md       # what belongs there
 ├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
 │   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar
 ├── .github/workflows/      # ci.yml (per-app gates + docs check), docs.yml, release.yml

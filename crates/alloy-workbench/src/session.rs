@@ -1,9 +1,7 @@
 //! A codebase and a catalogue, read together.
 use crate::{
+    Common,
     catalogue::{Catalogue, State, user_cache},
-    cli::Common,
-    ecosystems::Ecosystems,
-    settings::{self, Settings},
 };
 use alloy_graph::{
     DomainModel, Draft, Environment, GraphStore, Inputs,
@@ -11,6 +9,7 @@ use alloy_graph::{
         CodebaseView,
         commands::{self, Command},
     },
+    ecosystems,
     env::{RandomIds, SystemClock},
     git,
 };
@@ -107,33 +106,10 @@ impl Session {
         bail!("{NO_RECORDS}")
     }
 
-    /// The ecosystems of the codebase, and what the settings say.
-    pub fn ecosystems(&self, settings: &Settings) -> Result<BTreeSet<String>> {
-        let declared = Ecosystems::read(&self.catalogue.folder)?;
-        if let Some(named) = &settings.ecosystems {
-            let mut known: Vec<&str> = declared.names().collect();
-            let checked: BTreeSet<String> = self
-                .model
-                .intent_rows()
-                .iter()
-                .filter_map(|row| self.model.intent(&row.iri))
-                .flat_map(|intent| intent.evidence)
-                .filter_map(|evidence| evidence.language)
-                .collect();
-            known.extend(checked.iter().map(String::as_str));
-            known.sort_unstable();
-            known.dedup();
-            settings::known(named, &known)?;
-            return Ok(declared.with_implied(named.clone()));
-        }
-        let found = declared.detect(&self.root)?;
-        if found.is_empty() {
-            bail!(
-                "the catalogue does not recognize what this codebase is written in, so there is no telling which checks to run. Name it in {} at the root of the codebase, such as: ecosystems = [\"rust\"]",
-                settings::FILE
-            );
-        }
-        Ok(found)
+    /// The ecosystems of the codebase: those its settings name, or those the
+    /// catalogue recognizes.
+    pub fn ecosystems(&self) -> Result<BTreeSet<String>> {
+        Ok(ecosystems::of_codebase(&self.catalogue.folder, &self.root, &self.model)?)
     }
 
     /// Things to tell the person about what was read.
@@ -182,7 +158,8 @@ fn build(root: &Path, catalogue: &Catalogue) -> Result<GraphStore> {
             clock: Box::new(SystemClock),
             ids: Box::new(RandomIds),
             revisions: catalogue.revisions(),
-            agent: "assay".into(),
+            // Names who saved an edit in the journal, and no journal is open.
+            agent: "alloy-workbench".into(),
         },
     )?;
     if let Some(failure) = store.report().repository_failures.first() {

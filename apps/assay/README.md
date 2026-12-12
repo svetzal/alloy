@@ -28,7 +28,7 @@ Commit the `.intent/` folder, and do not edit it by hand.
 | Command | What it does | Writes with `--apply` |
 | --- | --- | --- |
 | `assay check [INTENT...]` | Runs the checks and shows what they found | Yes |
-| `assay status` | Shows how each intent stands, from the records alone | No |
+| `assay status [--all]` | Shows how each intent stands, from the records alone. `--all` also lists the intents that nothing is recorded about | No |
 | `assay show INTENT` | Shows why an intent matters, how it stands here, and what checks it with which settings | No |
 | `assay adopt INTENT... [--reason TEXT]` | Records that this codebase adopts intents | Yes |
 | `assay adopt --held` | Adopts every intent that a recorded check found held, with no decision yet | Yes |
@@ -68,8 +68,18 @@ what was adopted and could not be told, then what was adopted and has no check
 for this codebase. Nobody looked at those last ones, and the report says so.
 
 Checks run side by side. One that takes longer than `--timeout` seconds (120
-when you do not say) is stopped with everything it started. A check that gives
-no verdict is reported as "could not tell", with its reason.
+when you do not say) is stopped with everything it started.
+
+"Could not tell" has two meanings, and `check` shows which it is:
+
+- The check did its work, found nothing wrong, and cannot show that the code
+  holds the intent. The note is what it saw. Its measures are kept.
+- The check gave no verdict: it failed, ran out of time, needs a setting, or
+  printed something that is not an answer. The report says "No verdict" and the
+  reason. Only this one changes the exit code.
+
+The records keep both in the same way, so `assay status` shows both under "Needs
+attention".
 
 Full paths on your computer are taken out of what a check says before it is
 shown or recorded.
@@ -77,17 +87,33 @@ shown or recorded.
 `check --apply` records what was found in place of what was found before. It
 records nothing when the code or the catalogue changed while the checks ran.
 
+### What nothing checks
+
+Most intents have no check. `check` and `status` end with how many intents for
+this codebase have no check and no decision, so that a short report does not
+look like a complete one. `assay status --all` lists them by category. When there
+are intents with a check and no recorded result, both commands say so too, and
+`--all` lists them apart.
+
+The intents for a codebase are the general ones and those of its ecosystems. A
+general intent is left out when an intent for one of the ecosystems specializes
+it, because that one stands for it. An intent in a nested ecosystem, such as
+`craftsperson/elixir/phoenix/`, needs both ecosystems.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Every adopted intent that was checked is held, or does not apply |
+| 0 | No adopted intent was found not held, and each check of one gave a verdict |
 | 1 | An adopted intent is not held |
-| 2 | The check of an adopted intent could not tell, or the command failed |
+| 2 | The check of an adopted intent gave no verdict, or the command failed |
 
-When one adopted intent is not held and another could not be told, the code
-is 1. An intent that the codebase has not adopted never changes the code. Every
-other command ends with 0, or with 2 when it fails.
+A check that found nothing wrong, and cannot show that the intent is held, gave
+a verdict, so the code is 0. Read the report to see which intents are held.
+
+When one adopted intent is not held and the check of another gave no verdict,
+the code is 1. An intent that the codebase has not adopted never changes the
+code. Every other command ends with 0, or with 2 when it fails.
 
 ## Settings
 
@@ -152,6 +178,7 @@ that breaks a reader raises the version.
 | `intents` | Each intent that was checked, with how it stands now |
 | `not_checked` | Each adopted intent that nothing here checks, with `why` |
 | `left_out` | `key`, `title` and `why`: `declined`, `deferred` or `does_not_apply` |
+| `no_record` | Each intent for this codebase with no decision and nothing found, with `key`, `title`, `category` (or `null`) and `why`: `no_check` or `no_result` |
 | `applied`, `files` | Whether it wrote, and the record files it wrote or would write |
 | `exit_code` | The exit code |
 
@@ -169,15 +196,18 @@ Each intent has:
 | `decision` | `choice`, `by` and `on`, or `null` |
 | `expectations`, `paths` | This codebase's own terms |
 | `observation` | `found`, `by`, `at`, `revision`, `catalogue_revision`, `required`, `note`, `measures`, `findings`, `doubts` and `pointer_notes`, or `null` |
-| `replaces` | The earlier observation in a sentence, or `null` |
+| `gave_verdict` | In `check` only. False when the check failed, ran out of time, needs a setting or gave no valid answer |
+| `replaces` | In `check` only. The earlier observation in a sentence, or `null` |
 
 `standing` is `held`, `held_undecided`, `not_held`, `drifted`, `could_not_tell`,
 `not_checked`, `intent_changed`, `deferred`, `declined`, `does_not_apply` or
 `no_record`. `found` is `held`, `not_held`, `could_not_tell` or
 `does_not_apply`.
 
-`status` gives `codebase`, `catalogue` and `intents`. There, `group` is
-`needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`.
+`status` gives `codebase`, `catalogue`, `intents` and `no_record`. There, `group`
+is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`.
+`no_record` is the whole list with or without `--all`, and `null` when it is not
+known what the codebase is written in.
 `show` gives one `intent` with its reasons, its `evidence` and the `settings` of
 its check. The commands that write give what changed, with `applied` and
 `files`.

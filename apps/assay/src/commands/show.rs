@@ -1,15 +1,11 @@
 //! `assay show`: one intent, why it matters, how it stands and what checks it.
 use super::Answer;
 use crate::{
-    checks::runs_here,
-    cli::Common,
     json,
-    names::{Names, key},
-    session::Session,
-    settings::{FILE, Settings},
     words::{self, line},
 };
 use alloy_graph::domain::{ClaimKind, IntentView, Standing, close};
+use alloy_workbench::{Common, Names, Session, Settings, key, settings::FILE};
 use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -21,7 +17,7 @@ pub fn run(common: &Common, intent: &str) -> Result<Answer> {
     let settings = Settings::read(&session.root, &session.model)?;
     let mut notices = session.notices();
     // Why an intent matters can be read whatever the codebase is written in.
-    let ecosystems = session.ecosystems(&settings).unwrap_or_else(|error| {
+    let ecosystems = session.ecosystems().unwrap_or_else(|error| {
         notices.push(format!("Which checks would run is not known: {error:#}"));
         BTreeSet::new()
     });
@@ -60,7 +56,7 @@ pub fn run(common: &Common, intent: &str) -> Result<Answer> {
                 "required": evidence.required,
                 "language": evidence.language,
                 "run": evidence.run,
-                "runs_here": runs_here(evidence, &ecosystems),
+                "runs_here": evidence.runs_in(&ecosystems),
             })
         })
         .collect();
@@ -160,7 +156,7 @@ fn text(
                 "Checked by {run}, for {language}. {}",
                 if ecosystems.is_empty() {
                     "Whether it runs here is not known."
-                } else if runs_here(item, ecosystems) {
+                } else if item.runs_in(ecosystems) {
                     "It runs here."
                 } else {
                     "It does not run here."

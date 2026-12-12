@@ -15,22 +15,23 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 - **Records are written only through the library.** What checks found goes
   through `domain::check::draft`, decisions through `domain::commands`, and every
   write through `GraphStore::commit`.
-- Running programs, the cache, settings and arguments stay here, out of the
-  library.
-- Recognizing ecosystems is here (`src/ecosystems.rs`) because only `assay`
-  needs it, and because it reads the code that is checked, which the library
-  never does. Move it to a library when a second tool needs it.
+- Running checks, the commands, and what they print stay here. What another
+  command line beside the code needs too is in `crates/alloy-workbench/`: the
+  common options, the catalogue and its cache, `assay.toml`, and finding an
+  intent by name.
+- Which ecosystems a codebase has, and which intents are for it, is for
+  `crates/alloy-graph/` to say, because the web app needs the same answer.
+- **The exit code is decided here**, from the verdicts of the run. A check that
+  found no fault gave a verdict. One that failed did not. The records hold both
+  as "could not tell", so only the run itself can tell them apart.
 
 ## Layout
 
 | Path | What it holds |
 | --- | --- |
 | `src/cli.rs` | Commands, options and help |
-| `src/catalogue.rs` | Which catalogue is read, and the copy of its commit in the cache |
-| `src/session.rs` | A codebase and a catalogue read together, and edits to the records |
 | `src/checks.rs` | Which checks run, and what their answers mean |
 | `src/process.rs` | One program, its time limit and its output |
-| `src/ecosystems.rs`, `src/settings.rs`, `src/names.rs` | `ecosystems.toml`, `assay.toml` and finding an intent by name |
 | `src/commands/` | One module for each command, or for a few of one kind |
 | `src/json.rs`, `src/words.rs` | What every command prints |
 | `tests/cli.rs` | What the program does, run as a person runs it |

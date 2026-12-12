@@ -13,8 +13,8 @@ this repo — stack, commands, the quality gate, and conventions — see
 
 ## Layout
 
-This is a monorepo with three apps, the Rust library behind two of them and a
-docs site:
+This is a monorepo with three apps, two Rust libraries behind them and a docs
+site:
 
 - [`apps/web/`](apps/web/) — the Phoenix/LiveView app and PostgreSQL data
   layer ([`apps/web/AGENTS.md`](apps/web/AGENTS.md)).
@@ -27,6 +27,9 @@ docs site:
   for how an intent stands in a codebase
   ([`crates/alloy-graph/AGENTS.md`](crates/alloy-graph/AGENTS.md)).
   The web app calls it through `apps/web/native/alloy_graph_nif`.
+- [`crates/alloy-workbench/`](crates/alloy-workbench/): what the command lines
+  that work beside the code share, such as reading the catalogue at a commit
+  ([`crates/alloy-workbench/AGENTS.md`](crates/alloy-workbench/AGENTS.md)).
 - [`docs/`](docs/index.md) — the product spec and the VitePress site.
 
 ## Quick start

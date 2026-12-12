@@ -1,6 +1,9 @@
 //! The text every command shares.
-use crate::names::key;
-use alloy_graph::domain::{FindingView, ObservationView, Standing, check::LOCATION, close};
+use alloy_graph::domain::{
+    FindingView, NoRecordReason, ObservationView, Standing, WithoutRecord, check::LOCATION, close,
+    humanise,
+};
+use alloy_workbench::key;
 
 /// How many findings of one intent a list shows before it says how many more
 /// there are.
@@ -84,6 +87,64 @@ pub fn own_terms(standing: &Standing) -> String {
         .collect();
     if !standing.paths.is_empty() {
         text.push_str(&line(&format!("Applies to {}.", standing.paths.join(", "))));
+    }
+    text
+}
+
+fn because(intents: &[WithoutRecord], why: NoRecordReason) -> Vec<&WithoutRecord> {
+    intents.iter().filter(|intent| intent.why == why).collect()
+}
+
+/// How many intents for the codebase nothing is recorded about, as the last
+/// lines of a report. Empty when there are none.
+pub fn count_without_record(intents: &[WithoutRecord]) -> String {
+    let mut text = String::new();
+    match because(intents, NoRecordReason::NoCheck).len() {
+        0 => {}
+        1 => text.push_str(
+            "1 more intent for this codebase has no check and no decision. List it with `assay status --all`.\n",
+        ),
+        more => text.push_str(&format!(
+            "{more} more intents for this codebase have no check and no decision. List them with `assay status --all`.\n"
+        )),
+    }
+    match because(intents, NoRecordReason::NoResult).len() {
+        0 => {}
+        more => text.push_str(&format!(
+            "{} a check, with no result recorded here and no decision. Record what the checks find with `assay check --apply`.\n",
+            count(more, "more intent has", "more intents have")
+        )),
+    }
+    if text.is_empty() {
+        text
+    } else {
+        format!("\n{text}")
+    }
+}
+
+/// The intents for the codebase that nothing is recorded about, by reason and
+/// then by category.
+pub fn list_without_record(intents: &[WithoutRecord]) -> String {
+    let mut text = String::new();
+    for (why, heading) in [
+        (NoRecordReason::NoCheck, "No check and no decision"),
+        (
+            NoRecordReason::NoResult,
+            "A check with no result recorded here, and no decision",
+        ),
+    ] {
+        let listed = because(intents, why);
+        if listed.is_empty() {
+            continue;
+        }
+        text.push_str(&format!("\n{heading} ({})\n", listed.len()));
+        for category in listed.chunk_by(|a, b| a.category == b.category) {
+            let name = category[0].category.as_deref().map_or("No category".into(), humanise);
+            text.push_str(&format!("  {name}\n"));
+            for intent in category {
+                text.push_str(&format!("    {}\n      {}\n", intent.title, key(&intent.intent)));
+            }
+        }
     }
     text
 }

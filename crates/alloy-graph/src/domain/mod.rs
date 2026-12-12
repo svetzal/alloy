@@ -14,6 +14,7 @@ pub mod codebase;
 pub mod commands;
 pub mod describe;
 pub mod resolve;
+mod without_record;
 
 use crate::{
     Revision,
@@ -34,6 +35,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 use uuid::Uuid;
+pub use without_record::{NoRecordReason, WithoutRecord};
 
 /// The terms the domain layer reads and writes, built once.
 pub(crate) struct Terms {
@@ -962,12 +964,10 @@ fn intent_key(iri: &NamedNode) -> Option<String> {
 /// The ecosystem of a record key: the folder under the collection, or
 /// [`GENERAL`] when the record sits directly in the collection.
 pub fn ecosystem_of_key(key: &str) -> String {
-    let segments: Vec<&str> = key.split('/').collect();
-    if segments.len() >= 3 {
-        segments[1].to_owned()
-    } else {
-        GENERAL.to_owned()
-    }
+    without_record::folders_of_key(key)
+        .first()
+        .map_or(GENERAL, |folder| *folder)
+        .to_owned()
 }
 
 const UNTITLED: &str = "Untitled intent";
@@ -1503,6 +1503,22 @@ impl DomainModel {
         issues
     }
 
+    /// The evidence an intent asks for.
+    fn evidence(&self, intent: &NamedNode) -> Vec<EvidenceView> {
+        self.nodes(intent, &T.requires_evidence)
+            .map(|node| EvidenceView {
+                iri: node.clone(),
+                description: self.text(node, &T.evidence_description),
+                kind: self.string(node, &T.evidence_type).map(|kind| humanise(&kind)),
+                required: self
+                    .literal(node, &T.evidence_required)
+                    .and_then(|(value, _)| value.parse().ok()),
+                language: self.string(node, &T.evidence_language),
+                run: self.string(node, &T.evidence_run),
+            })
+            .collect()
+    }
+
     /// Everything the page of one intent shows, or `None` when the resource
     /// is not an intent.
     pub fn intent(&self, iri: &NamedNode) -> Option<IntentView> {
@@ -1518,19 +1534,6 @@ impl DomainModel {
             cards.sort_by_key(|card| card.kind);
             cards
         };
-        let evidence = self
-            .nodes(iri, &T.requires_evidence)
-            .map(|node| EvidenceView {
-                iri: node.clone(),
-                description: self.text(node, &T.evidence_description),
-                kind: self.string(node, &T.evidence_type).map(|kind| humanise(&kind)),
-                required: self
-                    .literal(node, &T.evidence_required)
-                    .and_then(|(value, _)| value.parse().ok()),
-                language: self.string(node, &T.evidence_language),
-                run: self.string(node, &T.evidence_run),
-            })
-            .collect();
         let mut examples: Vec<ExampleView> = self
             .nodes(iri, &T.has_example)
             .map(|node| ExampleView {
@@ -1573,7 +1576,7 @@ impl DomainModel {
                 .find_map(|capability| self.text(capability, &T.description)),
             reasons: cards(&T.rests_on),
             costs: cards(&T.accepts),
-            evidence,
+            evidence: self.evidence(iri),
             examples,
             status: self.text(iri, &T.status),
             confidence: self.literal(iri, &T.confidence).and_then(|(value, origin)| {

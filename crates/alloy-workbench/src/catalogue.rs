@@ -1,6 +1,6 @@
 //! The catalogue: where its intents and its checks are read from.
 //!
-//! Unless it is told otherwise, assay reads a commit of the catalogue and not
+//! Unless it is told otherwise, a command line reads a commit of the catalogue and not
 //! the files in the checkout. The commit's files are written to a folder in the
 //! user's cache, named for what they hold. Each run compares the folder with
 //! the commit first, and writes it again when they differ. Git is only read.
@@ -18,6 +18,11 @@ use std::{
 
 /// The parts of a catalogue that decide what a run does.
 const READ: [&str; 3] = ["intents", "checks", "ecosystems.toml"];
+
+/// The folder in the user's cache that holds the copies. It has the name of the
+/// first command line that wrote there. A copy is named for what it holds, so
+/// every command line can read the same one.
+const CACHE: &str = "assay/catalogues";
 
 /// Which state of a checkout to read.
 #[derive(Debug, Clone)]
@@ -76,7 +81,7 @@ impl Catalogue {
         let (tree, files) = files.ok_or_else(|| {
             anyhow!("the files of '{named}' in {} cannot be read from git", checkout.display())
         })?;
-        let folder = write_once(&cache()?.join("assay").join("catalogues"), &tree, &files)?;
+        let folder = write_once(&cache()?.join(CACHE), &tree, &files)?;
         Ok(Self {
             folder,
             commit: Some((commit, checkout)),

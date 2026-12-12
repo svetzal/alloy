@@ -1,13 +1,8 @@
 //! `assay specialize`: what this codebase says of its own about an intent.
 use super::Answer;
-use crate::{
-    cli::{Common, SpecializeArgs},
-    json,
-    names::{Names, key},
-    session::{Edit, Session},
-    words,
-};
+use crate::{cli::SpecializeArgs, json, words};
 use alloy_graph::domain::{ClaimKind, commands::Command};
+use alloy_workbench::{Common, Edit, Names, Session, key};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
 

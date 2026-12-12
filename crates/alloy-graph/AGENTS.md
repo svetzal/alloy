@@ -4,7 +4,7 @@ The graph of engineering intent, and the rules that work out how an intent
 stands in a codebase. It is an RDF graph in an embedded Oxigraph store, in
 memory. The web app calls it as `Alloy.Graph.Native`, through
 `apps/web/native/alloy_graph_nif/`. The `assay` command line in `apps/assay/`
-calls it directly. "Held", "out of date" and "changed since it was checked" must
+calls it directly and through `crates/alloy-workbench/`. "Held", "out of date" and "changed since it was checked" must
 mean the same thing in both, so the rules stay here.
 
 **Suggested subagent:** `rust-craftsperson`.
@@ -114,8 +114,29 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   list of earlier observations to the read model.
 - `Standing::left_out` says which intents a run of every check leaves out. What
   a tool found is never a reason to leave an intent out.
+- A check that finds nothing wrong and cannot show that the intent is held
+  (`Verdict::FoundNoFault`) is recorded as "could not tell", with its measures
+  and its note, like a check that gave no verdict (`Verdict::NoVerdict`). The
+  records do not say which of the two it was, so a standing cannot either. Do
+  not guess it from the measures or from the words of a note.
 - This library runs no checks and knows nothing of processes, caches or command
-  lines. That is the work of `apps/assay/`.
+  lines. That is the work of `apps/assay/` and `crates/alloy-workbench/`.
+
+### Which intents are for a codebase
+
+- `ecosystems::of_codebase` says which ecosystems a codebase has. It reads the
+  catalogue's `ecosystems.toml`, the root of the codebase, and the `ecosystems`
+  of its `assay.toml`, which a person wrote and which wins. It is here so that
+  the web app and the command lines give one answer. It only reads.
+- `DomainModel::intents_for` is the one rule for "for this codebase": the general
+  intents and those of its ecosystems. A general intent is left out when one for
+  the codebase specializes it, because that one stands for it. An intent in a
+  nested ecosystem needs each ecosystem it is nested in.
+- `DomainModel::without_record` lists the intents that have neither a decision
+  nor an observation: those that nothing checks, and those with a check and no
+  recorded result. An intent with a check for the codebase is listed even when
+  another stands for it, because a run of every check runs it. The list is
+  worked out when it is asked for. Do not store it.
 
 ### The intent model
 
@@ -162,14 +183,15 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   `journal`, `edit` (the pending change set), `store` (build, apply, query,
   views), `repository` (reading and writing a repository's Turtle records),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
-  that reads them), `env` (injected effects), `domain` and `report` (one
-  codebase as plain data for a page; it copies from the read model and decides
-  nothing).
+  that reads them), `env` (injected effects), `ecosystems` (what a codebase is
+  written in), `domain` and `report` (one codebase as plain data for a page; it
+  copies from the read model and decides nothing).
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still
   counts, `cases` for broader threats, `arrange` for sorting threats from a
-  file, `check` for recording what checks found, and `resolve` for settling "next
-  after" pointers.
+  file, `check` for recording what checks found, `resolve` for settling "next
+  after" pointers, and `without_record` for the intents that are for a codebase
+  and that nothing is recorded about.
 - `tests/fixtures/atlas/` is a small catalogue with one broken record.
   `tests/fixtures/repo/` is a repository with an intent that changed after it
   was checked, a drifted intent that is scoped to one path, one held and not

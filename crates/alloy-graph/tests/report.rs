@@ -3,13 +3,15 @@ mod common;
 
 use alloy_graph::{
     Environment, Error, Revision,
-    domain::{Decision, Doubt, Measure, MeasureValue, Outcome, StandingGroup},
-    read_codebase,
-    report::{CodebaseReport, FINDINGS_LISTED, IntentReport, OwnTerms, StandingState},
+    domain::{Decision, Doubt, Measure, MeasureValue, NoRecordReason, Outcome, StandingGroup},
+    ecosystems, read_codebase,
+    report::{
+        CodebaseReport, FINDINGS_LISTED, IntentReport, OwnTerms, StandingState, WithoutRecordReport,
+    },
     repository::FOLDER,
 };
 use chrono::{NaiveDate, TimeZone, Utc};
-use common::{FixedRevision, atlas, environment, fixture_repo, repo_with};
+use common::{FixedRevision, atlas, copy_atlas, copy_repo, environment, fixture_repo, repo_with};
 use std::path::Path;
 
 const CODEBASE: &str = "
@@ -242,6 +244,49 @@ fn a_codebase_with_no_decisions_and_no_observations_has_no_intents() {
     let report = read_records("");
     assert_eq!(report.name, "Sample service");
     assert!(report.intents.is_empty());
+}
+
+#[test]
+fn the_intents_for_the_codebase_that_nothing_is_recorded_about_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalogue, root) = (copy_atlas(dir.path()), copy_repo(dir.path()));
+    let add = |path: std::path::PathBuf, text: &str| std::fs::write(path, text).unwrap();
+    add(
+        catalogue.join(ecosystems::FILE),
+        "[rust]\nsignatures = [{ file = 'Cargo.toml' }]",
+    );
+    add(
+        catalogue.join("intents/craftsperson/new.toml"),
+        "title = 'Try something new'\ncategory = 'delivery'",
+    );
+    add(
+        catalogue.join("intents/craftsperson/rust/checked.toml"),
+        "title = 'Check it'\nevidence = [{ type = 'static-check', language = 'rust', run = 'checks/x' }]",
+    );
+    // Without a file that says what it is written in, the rest is still told.
+    let report = read(&catalogue, &root).unwrap();
+    assert_eq!(report.intents.len(), 5);
+    let why = report.without_record.unwrap_err();
+    assert!(why.contains("does not recognize what this codebase is written in"), "{why}");
+
+    add(root.join("Cargo.toml"), "");
+    assert_eq!(
+        read(&catalogue, &root).unwrap().without_record.unwrap(),
+        [
+            WithoutRecordReport {
+                key: "craftsperson/new".into(),
+                title: "Try something new".into(),
+                category: Some("delivery".into()),
+                why: NoRecordReason::NoCheck,
+            },
+            WithoutRecordReport {
+                key: "craftsperson/rust/checked".into(),
+                title: "Check it".into(),
+                category: None,
+                why: NoRecordReason::NoResult,
+            },
+        ]
+    );
 }
 
 #[test]

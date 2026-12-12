@@ -2,20 +2,18 @@
 use super::Answer;
 use crate::{
     checks::{self, Progress, Runner, Selection},
-    cli::{CheckArgs, Common},
+    cli::CheckArgs,
     json,
-    names::key,
-    session::{NO_RECORDS, Session},
-    settings::Settings,
     words::{self, count, line},
 };
 use alloy_graph::{
     DomainModel,
     domain::{
         Decision, LeftOut, Outcome, Standing,
-        check::{self, Report, Run},
+        check::{self, Report, Run, Verdict},
     },
 };
+use alloy_workbench::{Common, Session, Settings, key, session::NO_RECORDS};
 use anyhow::{Result, bail};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -92,26 +90,32 @@ impl Group {
             Self::SetAside => "set_aside",
         }
     }
-
-    /// What this group makes the exit code.
-    fn code(self) -> u8 {
-        match self {
-            Self::AdoptedNotHeld => 1,
-            Self::AdoptedCouldNotTell => 2,
-            _ => 0,
-        }
-    }
 }
 
 /// One intent in the report.
 struct Entry {
     group: Group,
+    /// False when the check could not do its work, so it says nothing.
+    gave_verdict: bool,
     /// How it stands with what was found recorded.
     after: Standing,
     /// The earlier observation, in a sentence.
     replaces: Option<String>,
     /// Why nobody looked, when nobody did.
     why: Option<String>,
+}
+
+impl Entry {
+    /// What this intent makes the exit code. A check that found nothing wrong
+    /// and cannot show that the intent is held did its work, so it is no reason
+    /// to fail a build.
+    fn code(&self) -> u8 {
+        match self.group {
+            Group::AdoptedNotHeld => 1,
+            Group::AdoptedCouldNotTell if !self.gave_verdict => 2,
+            _ => 0,
+        }
+    }
 }
 
 /// Run the checks a person asked for.
@@ -121,7 +125,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
         before.needs_records()?;
     }
     let settings = Settings::read(&before.root, &before.model)?;
-    let ecosystems = before.ecosystems(&settings)?;
+    let ecosystems = before.ecosystems()?;
     let selection = checks::select(&before.model, &ecosystems, &args.intents)?;
     let progress = Progress::new(selection.checks.len());
     let at = Utc::now();
@@ -152,7 +156,9 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
         at,
     };
     let (draft, summary) = check::draft(&reports, &session.model, &run)?;
-    let entries = entries(&session.model, &session.model.with_draft(&draft), &reports, &selection);
+    let after = session.model.with_draft(&draft);
+    let without_record = after.without_record(&ecosystems);
+    let entries = entries(&session.model, &after, &reports, &selection);
     let declared = session.codebase()?.declared;
     let files = if declared {
         session.save(&draft, args.apply.apply)?
@@ -160,9 +166,9 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
         vec![]
     };
 
-    let codes: BTreeSet<u8> = entries.iter().map(|entry| entry.group.code()).collect();
+    let codes: BTreeSet<u8> = entries.iter().map(Entry::code).collect();
     // An intent that is not held is known not to be. It decides before one
-    // that could not be told.
+    // whose check gave no verdict.
     let code = [1, 2].into_iter().find(|code| codes.contains(code)).unwrap_or(0);
 
     let [codebase, catalogue] =
@@ -180,6 +186,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
                 "title": session.model.title(intent),
                 "why": json::left_out(*why),
             })).collect::<Vec<_>>(),
+            "no_record": json::all_without_record(&without_record),
             "applied": args.apply.apply,
             "files": files,
             "exit_code": code,
@@ -188,7 +195,6 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     let mut text = heading(&session, &ecosystems, reports.len())?;
     text.push_str(&list(&entries));
     text.push_str(&left_out(&session.model, &selection));
-    text.push('\n');
     if !reports.is_empty() && declared {
         let what = format!(
             "{}, {} in place of an earlier one",
@@ -196,11 +202,12 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
             summary.replaced
         );
         text.push_str(&if args.apply.apply {
-            format!("Recorded {what}. Wrote {}.\n", files.join(", "))
+            format!("\nRecorded {what}. Wrote {}.\n", files.join(", "))
         } else {
-            format!("Would record {what}, in {}.\n", files.join(", "))
+            format!("\nWould record {what}, in {}.\n", files.join(", "))
         });
     }
+    text.push_str(&words::count_without_record(&without_record));
     let mut answer = Answer::new(common.json, text, &json, notices);
     if !declared {
         answer.notices.push(format!("Nothing can be recorded: {NO_RECORDS}"));
@@ -232,6 +239,7 @@ fn entries(
             let standing = after.standing(&report.intent)?;
             Some(Entry {
                 group: Group::of(&standing, report.verdict.outcome()),
+                gave_verdict: !matches!(report.verdict, Verdict::NoVerdict(_)),
                 after: standing,
                 replaces: before
                     .standing(&report.intent)
@@ -244,6 +252,7 @@ fn entries(
     entries.extend(selection.not_checked.iter().filter_map(|(intent, why)| {
         Some(Entry {
             group: Group::AdoptedNotChecked,
+            gave_verdict: false,
             after: after.standing(intent)?,
             replaces: None,
             why: Some(why.clone()),
@@ -259,7 +268,10 @@ fn entry_json(entry: &Entry) -> Value {
         fields.insert("group".into(), entry.group.name().into());
         match &entry.why {
             Some(why) => fields.insert("why".into(), why.as_str().into()),
-            None => fields.insert("replaces".into(), json!(entry.replaces)),
+            None => {
+                fields.insert("gave_verdict".into(), entry.gave_verdict.into());
+                fields.insert("replaces".into(), json!(entry.replaces))
+            }
         };
     }
     value
@@ -313,7 +325,11 @@ fn one(entry: &Entry) -> String {
     };
     let settled = matches!(entry.group, Group::AdoptedHeld | Group::UndecidedHeld);
     if let Some(note) = observation.note.as_ref().filter(|_| !settled) {
-        text.push_str(&line(note));
+        text.push_str(&line(&if entry.gave_verdict {
+            note.clone()
+        } else {
+            format!("No verdict. {note}")
+        }));
     }
     if let Some(measures) = observation.measures_brief().filter(|_| !settled) {
         text.push_str(&line(&format!("Counted {measures}.")));

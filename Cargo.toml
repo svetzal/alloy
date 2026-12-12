@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/alloy-graph",
+    "crates/alloy-workbench",
     "apps/assay",
     "apps/cli",
     "apps/web/native/alloy_graph_nif",

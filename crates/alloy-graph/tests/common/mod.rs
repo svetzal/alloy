@@ -343,7 +343,7 @@ pub fn reports(model: &DomainModel) -> Vec<Report> {
         },
         found(
             "craftsperson/isolate-functional-core",
-            Verdict::CouldNotTell("KeyError: 'business_rule_pattern'".into()),
+            Verdict::NoVerdict("KeyError: 'business_rule_pattern'".into()),
             json!({}),
         ),
     ]

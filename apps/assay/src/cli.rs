@@ -1,6 +1,6 @@
 //! The command line: its commands, options and help.
+use alloy_workbench::Common;
 use clap::{Args, Parser, Subcommand};
-use std::path::PathBuf;
 
 /// Check whether a codebase's code holds its engineering intents.
 ///
@@ -22,48 +22,15 @@ Examples:
   assay adopt prefer-fakes --apply    decide that this codebase adopts an intent
 
 Exit codes:
-  0  done; for check, every adopted intent that was checked is held or does not apply
+  0  done; for check, no adopted intent was found not held, and each check of one gave a verdict
   1  check found an adopted intent that is not held
-  2  check could not tell for an adopted intent, or the command failed"
+  2  the check of an adopted intent gave no verdict, or the command failed"
 )]
 pub struct Cli {
     #[command(flatten)]
     pub common: Common,
     #[command(subcommand)]
     pub command: Command,
-}
-
-/// Options every command takes.
-#[derive(Debug, Args)]
-pub struct Common {
-    /// The codebase [default: the git repository of the current folder]
-    #[arg(long, global = true, value_name = "DIR", help_heading = "Where")]
-    pub repo: Option<PathBuf>,
-    /// A git checkout of the catalogue of intents and their checks
-    #[arg(
-        long,
-        global = true,
-        value_name = "DIR",
-        env = "ALLOY_CATALOGUE_DIR",
-        hide_env_values = true,
-        help_heading = "Where"
-    )]
-    pub catalogue: Option<PathBuf>,
-    /// The commit of the catalogue to read [default: HEAD]
-    #[arg(
-        long,
-        global = true,
-        value_name = "REV",
-        conflicts_with = "working_files",
-        help_heading = "Where"
-    )]
-    pub catalogue_revision: Option<String>,
-    /// Read the catalogue's files as they are on disk, for people who write checks
-    #[arg(long, global = true, help_heading = "Where")]
-    pub working_files: bool,
-    /// Print JSON on standard output
-    #[arg(long, global = true)]
-    pub json: bool,
 }
 
 /// The option of every command that writes.
@@ -89,8 +56,13 @@ pub enum Command {
 
 Examples:
   assay status
+  assay status --all
   assay status --json | jq '.intents[] | select(.standing == \"drifted\")'")]
-    Status,
+    Status {
+        /// List the intents for this codebase that nothing is recorded about too
+        #[arg(long)]
+        all: bool,
+    },
     /// Show why an intent matters, how it stands here and how it is checked
     #[command(after_help = "Examples:
   assay show craftsperson/rust/prefer-fakes-at-boundaries
@@ -160,9 +132,11 @@ Examples:
   assay check --json | jq '.intents[] | select(.group == \"adopted_not_held\")'
 
 Exit codes:
-  0  every adopted intent that was checked is held, or does not apply
+  0  no adopted intent was found not held, and each check of one gave a verdict
   1  an adopted intent is not held
-  2  an adopted intent could not be told, or the run itself failed
+  2  the check of an adopted intent gave no verdict, or the run itself failed
+A check that finds nothing wrong, and cannot show that the intent is held, gave
+a verdict. The intent is shown as \"could not tell\" and the exit code stays 0.
 An intent that this codebase has not adopted never changes the exit code."
 )]
 pub struct CheckArgs {

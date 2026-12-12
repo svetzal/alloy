@@ -4,6 +4,7 @@
 //! stands the same way wherever it is looked at. Time, identifiers, the atlas
 //! revision and the author name are passed in through [`env::Environment`].
 pub mod domain;
+pub mod ecosystems;
 pub mod edit;
 pub mod env;
 pub mod error;

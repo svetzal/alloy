@@ -1,18 +1,14 @@
 //! `assay`: checks whether a codebase's code holds its engineering intents, and
 //! keeps the records of it in the repository's `.intent` folder.
 //!
-//! How an intent stands is decided in the `alloy-graph` library. This program
-//! finds the catalogue, runs its checks, and prints what the library says.
-mod catalogue;
+//! How an intent stands is decided in the `alloy-graph` library. The
+//! `alloy-workbench` library finds the codebase and the catalogue. This program
+//! runs the checks, and prints what the graph library says.
 mod checks;
 mod cli;
 mod commands;
-mod ecosystems;
 mod json;
-mod names;
 mod process;
-mod session;
-mod settings;
 mod words;
 
 use clap::Parser;

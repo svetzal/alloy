@@ -1,14 +1,14 @@
 //! The JSON of every command. README.md describes it. Fields are added to it,
 //! and a change that breaks a reader raises [`VERSION`].
-use crate::names::key;
 use alloy_graph::{
     DomainModel,
     domain::{
-        CodebaseView, Decision, Doubt, FindingView, LeftOut, Measure, MeasureValue,
-        ObservationView, Outcome, Standing,
+        CodebaseView, Decision, Doubt, FindingView, LeftOut, Measure, MeasureValue, NoRecordReason,
+        ObservationView, Outcome, Standing, WithoutRecord,
     },
     report::StandingState,
 };
+use alloy_workbench::key;
 use serde_json::{Map, Value, json};
 
 /// The version of the shape of these reports.
@@ -128,6 +128,24 @@ fn observation(view: &ObservationView) -> Value {
         "doubts": view.doubts().into_iter().map(doubt).collect::<Vec<_>>(),
         "pointer_notes": view.pointer_notes,
     })
+}
+
+/// An intent for the codebase that nothing is recorded about.
+fn without_record(intent: &WithoutRecord) -> Value {
+    json!({
+        "key": key(&intent.intent),
+        "title": intent.title,
+        "category": intent.category,
+        "why": match intent.why {
+            NoRecordReason::NoCheck => "no_check",
+            NoRecordReason::NoResult => "no_result",
+        },
+    })
+}
+
+/// The intents for the codebase that nothing is recorded about.
+pub fn all_without_record(intents: &[WithoutRecord]) -> Value {
+    intents.iter().map(without_record).collect()
 }
 
 /// How an intent stands.

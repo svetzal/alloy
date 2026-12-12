@@ -3,22 +3,19 @@
 //! A check is a program in the catalogue. It is run from the root of the
 //! catalogue as `<run> --workspace <codebase> --config <json file>`. It answers
 //! with one JSON document on standard output and the exit code 0. Anything else
-//! means that it could not tell, and the first line on standard error is why.
-use crate::{
-    names::{Names, key},
-    process::{self, Ending},
-    settings::Settings,
-};
+//! means that it gave no verdict, and the first line on standard error is why.
+use crate::process::{self, Ending};
 use alloy_graph::{
     DomainModel,
     domain::{
-        Decision, EvidenceView, LeftOut,
+        Decision, LeftOut,
         check::{Location, Report, Verdict},
     },
     model::NamedNode,
 };
+use alloy_workbench::{Names, Settings, key};
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
@@ -53,18 +50,12 @@ pub struct Selection {
     pub left_out: Vec<(NamedNode, LeftOut)>,
 }
 
-/// True when a piece of evidence is a check for one of these ecosystems.
-pub fn runs_here(evidence: &EvidenceView, ecosystems: &BTreeSet<String>) -> bool {
-    evidence.run.is_some()
-        && evidence.language.as_ref().is_some_and(|language| ecosystems.contains(language))
-}
-
 fn checks_of(model: &DomainModel, intent: &NamedNode, ecosystems: &BTreeSet<String>) -> Vec<Check> {
     model
         .intent(intent)
         .into_iter()
         .flat_map(|view| view.evidence)
-        .filter(|evidence| runs_here(evidence, ecosystems))
+        .filter(|evidence| evidence.runs_in(ecosystems))
         .filter_map(|evidence| {
             Some(Check {
                 intent: intent.clone(),
@@ -161,14 +152,38 @@ pub struct Runner<'a> {
 #[derive(Debug, Deserialize)]
 struct Answer {
     applicable: bool,
-    #[serde(default)]
-    followed: Option<bool>,
+    /// `None` when the check left it out. `Some(None)` when the check says that
+    /// it found nothing wrong and cannot show that the intent is held.
+    #[serde(default, deserialize_with = "stated")]
+    followed: Option<Option<bool>>,
     #[serde(default)]
     signals: Map<String, Value>,
     #[serde(default)]
     evidence: Vec<String>,
     #[serde(default)]
     locations: Vec<Location>,
+}
+
+fn stated<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<bool>>, D::Error> {
+    Option::deserialize(value).map(Some)
+}
+
+impl Answer {
+    /// What the check decided, or what is wrong with its answer.
+    fn verdict(&self) -> Result<Verdict, String> {
+        Ok(match (self.applicable, self.followed) {
+            (false, _) => Verdict::DoesNotApply,
+            (true, Some(Some(true))) => Verdict::Held,
+            (true, Some(Some(false))) => Verdict::NotHeld,
+            (true, Some(None)) if self.evidence.iter().all(|text| text.trim().is_empty()) => {
+                return Err("The check could not tell, and did not say why".into());
+            }
+            (true, Some(None)) => Verdict::FoundNoFault,
+            (true, None) => {
+                return Err("The check did not say whether the code holds the intent".into());
+            }
+        })
+    }
 }
 
 impl Runner<'_> {
@@ -229,26 +244,16 @@ impl Runner<'_> {
             signals: Map::new(),
             locations: vec![],
         };
-        match self.answer(check, settings) {
-            Ok(answer) => {
-                let verdict = match (answer.applicable, answer.followed) {
-                    (false, _) => Verdict::DoesNotApply,
-                    (true, Some(true)) => Verdict::Held,
-                    (true, Some(false)) => Verdict::NotHeld,
-                    (true, None) => {
-                        return report(Verdict::CouldNotTell(
-                            "The check did not say whether the code holds the intent".into(),
-                        ));
-                    }
-                };
-                Report {
-                    evidence: answer.evidence,
-                    signals: answer.signals,
-                    locations: answer.locations,
-                    ..report(verdict)
-                }
-            }
-            Err(reason) => report(Verdict::CouldNotTell(reason)),
+        let answer =
+            self.answer(check, settings).and_then(|answer| Ok((answer.verdict()?, answer)));
+        match answer {
+            Ok((verdict, answer)) => Report {
+                evidence: answer.evidence,
+                signals: answer.signals,
+                locations: answer.locations,
+                ..report(verdict)
+            },
+            Err(reason) => report(Verdict::NoVerdict(reason)),
         }
     }
 
@@ -416,6 +421,30 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_null_verdict_needs_a_sentence_and_one_left_out_is_not_null() {
+        let verdict = |answer: &str| serde_json::from_str::<Answer>(answer).unwrap().verdict();
+        for (answer, expected) in [
+            (r#"{"applicable": true, "followed": true}"#, Ok(Verdict::Held)),
+            (r#"{"applicable": true, "followed": false}"#, Ok(Verdict::NotHeld)),
+            (
+                r#"{"applicable": true, "followed": null, "evidence": ["No fault"]}"#,
+                Ok(Verdict::FoundNoFault),
+            ),
+            (r#"{"applicable": false, "followed": null}"#, Ok(Verdict::DoesNotApply)),
+            (
+                r#"{"applicable": true, "followed": null, "evidence": [" "]}"#,
+                Err("The check could not tell, and did not say why".to_owned()),
+            ),
+            (
+                r#"{"applicable": true, "evidence": ["No fault"]}"#,
+                Err("The check did not say whether the code holds the intent".to_owned()),
+            ),
+        ] {
+            assert_eq!(verdict(answer), expected, "{answer}");
+        }
+    }
 
     #[test]
     fn a_reason_is_the_first_line_without_the_key() {

@@ -2,16 +2,14 @@
 //! decided about intents.
 use super::Answer;
 use crate::{
-    cli::Common,
     json,
-    names::{Names, key},
-    session::{Edit, Session},
     words::{self, line},
 };
 use alloy_graph::{
     domain::{Decision, Standing, StandingKind, commands::Command},
     git,
 };
+use alloy_workbench::{Common, Edit, Names, Session, key};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde_json::{Value, json};

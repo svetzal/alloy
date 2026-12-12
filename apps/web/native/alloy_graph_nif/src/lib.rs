@@ -21,6 +21,7 @@ struct Codebase {
     description: Option<String>,
     revision: Option<Revision>,
     intents: Vec<Intent>,
+    without_record: Result<Vec<WithoutRecord>, String>,
     unreadable_catalogue_records: Vec<String>,
 }
 
@@ -46,6 +47,20 @@ struct Intent {
     group: Group,
     sentence: String,
     observation: Option<Observation>,
+}
+
+#[derive(NifMap)]
+struct WithoutRecord {
+    key: String,
+    title: String,
+    category: Option<String>,
+    why: NoRecordReason,
+}
+
+#[derive(NifUnitEnum)]
+enum NoRecordReason {
+    NoCheck,
+    NoResult,
 }
 
 #[derive(NifMap)]
@@ -166,6 +181,7 @@ impl From<report::CodebaseReport> for Codebase {
             description: from.description,
             revision: from.revision.map(Into::into),
             intents: all(from.intents),
+            without_record: from.without_record.map(all),
             unreadable_catalogue_records: from.unreadable_catalogue_records,
         }
     }
@@ -197,6 +213,20 @@ impl From<report::IntentReport> for Intent {
             group: from.group.into(),
             sentence: from.sentence,
             observation: from.observation.map(Into::into),
+        }
+    }
+}
+
+impl From<report::WithoutRecordReport> for WithoutRecord {
+    fn from(from: report::WithoutRecordReport) -> Self {
+        Self {
+            key: from.key,
+            title: from.title,
+            category: from.category,
+            why: match from.why {
+                domain::NoRecordReason::NoCheck => NoRecordReason::NoCheck,
+                domain::NoRecordReason::NoResult => NoRecordReason::NoResult,
+            },
         }
     }
 }

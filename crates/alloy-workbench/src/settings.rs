@@ -1,8 +1,9 @@
 //! `assay.toml`: what only a person can say about a codebase. People write it
-//! and assay reads it.
+//! and the command lines read it. The ecosystems it can name are read by
+//! [`alloy_graph::ecosystems`], which the web app asks too.
 use crate::names::Names;
 use alloy_graph::{DomainModel, model::NamedNode};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
@@ -12,12 +13,14 @@ use std::{
 };
 
 /// The file, at the root of the codebase.
-pub const FILE: &str = "assay.toml";
+pub const FILE: &str = alloy_graph::ecosystems::SETTINGS;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
-    ecosystems: Option<Vec<String>>,
+    /// Named here so that it is not refused as a word the file does not have.
+    #[serde(rename = "ecosystems")]
+    _ecosystems: Option<Vec<String>>,
     #[serde(default)]
     check: BTreeMap<String, toml::Table>,
 }
@@ -25,8 +28,6 @@ struct Written {
 /// The settings of a codebase.
 #[derive(Debug, Default)]
 pub struct Settings {
-    /// The ecosystems, when the person named them.
-    pub ecosystems: Option<Vec<String>>,
     /// What each check is given, by intent.
     checks: HashMap<NamedNode, Map<String, Value>>,
 }
@@ -51,10 +52,7 @@ impl Settings {
                     .with_context(problem);
             }
         }
-        Ok(Self {
-            ecosystems: written.ecosystems,
-            checks,
-        })
+        Ok(Self { checks })
     }
 
     /// What the check of an intent is given. Empty when nothing is written.
@@ -77,15 +75,4 @@ fn json(value: toml::Value) -> Value {
             Value::Object(table.into_iter().map(|(key, value)| (key, json(value))).collect())
         }
     }
-}
-
-/// Refuse an ecosystem no one knows.
-pub fn known(named: &[String], known: &[&str]) -> Result<()> {
-    if let Some(unknown) = named.iter().find(|name| !known.contains(&name.as_str())) {
-        bail!(
-            "{FILE} names the ecosystem '{unknown}', which the catalogue does not have. It has: {}",
-            known.join(", ")
-        );
-    }
-    Ok(())
 }

@@ -1,6 +1,7 @@
 //! What a page about one codebase shows, as plain data: each intent the
 //! codebase has a decision or an observation about, what was decided, what was
-//! found, and how the intent stands.
+//! found, and how the intent stands. The intents for the codebase that nothing
+//! is recorded about are listed apart.
 //!
 //! Nothing here decides how an intent stands. It copies what the read model
 //! worked out and drops the identifiers, which a page never shows.
@@ -8,8 +9,11 @@ use crate::{
     Environment, Error, GraphStore, Inputs, Revision,
     domain::{
         ClaimKind, ClaimRef, Decision, DomainModel, Doubt, FindingView, IntentView, Measure,
-        ObservationView, Outcome, Standing, StandingGroup, StandingKind,
+        NoRecordReason, ObservationView, Outcome, Standing, StandingGroup, StandingKind,
+        WithoutRecord,
     },
+    ecosystems,
+    model::NamedNode,
     projection::ParseFailure,
     repository,
     vocab::{self, Kind},
@@ -32,6 +36,10 @@ pub struct CodebaseReport {
     /// Every intent with a decision or an observation here, by group and then
     /// by title.
     pub intents: Vec<IntentReport>,
+    /// The intents for this codebase that nothing is recorded about, by reason,
+    /// then category, then title. When the ecosystems of the codebase are not
+    /// known, this is why, for the person who asked.
+    pub without_record: Result<Vec<WithoutRecordReport>, String>,
     /// Catalogue records that could not be read, so nothing is known of them.
     pub unreadable_catalogue_records: Vec<String>,
 }
@@ -69,6 +77,19 @@ pub struct IntentReport {
     pub sentence: String,
     /// What was found the last time someone or something looked.
     pub observation: Option<ObservationReport>,
+}
+
+/// One intent for the codebase that nothing is recorded about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithoutRecordReport {
+    /// The record key.
+    pub key: String,
+    /// The title.
+    pub title: String,
+    /// The category, as the catalogue spells it.
+    pub category: Option<String>,
+    /// Why nothing is recorded.
+    pub why: NoRecordReason,
 }
 
 /// What a codebase states for itself about a shared intent. The reason for a
@@ -227,6 +248,11 @@ pub fn read_codebase(
         description: codebase.description.clone(),
         revision: codebase.revision.clone(),
         intents: codebase.standings.iter().map(|standing| intent(&model, standing)).collect(),
+        without_record: ecosystems::of_codebase(catalogue, repository, &model)
+            .map(|ecosystems| {
+                model.without_record(&ecosystems).into_iter().map(without_record).collect()
+            })
+            .map_err(|error| error.to_string()),
         unreadable_catalogue_records: store
             .report()
             .parse_failures
@@ -251,9 +277,21 @@ fn listed(failures: &[ParseFailure]) -> String {
         .join(", ")
 }
 
+fn key(intent: &NamedNode) -> String {
+    vocab::key(intent, Kind::Intent).unwrap_or_else(|| intent.as_str().to_owned())
+}
+
+fn without_record(intent: WithoutRecord) -> WithoutRecordReport {
+    WithoutRecordReport {
+        key: key(&intent.intent),
+        title: intent.title,
+        category: intent.category,
+        why: intent.why,
+    }
+}
+
 fn intent(model: &DomainModel, standing: &Standing) -> IntentReport {
-    let key = vocab::key(&standing.intent, Kind::Intent)
-        .unwrap_or_else(|| standing.intent.as_str().to_owned());
+    let key = key(&standing.intent);
     let shared = model.intent(&standing.intent);
     let shared = shared.as_ref();
     let reasons = |kind: ClaimKind| -> Vec<String> {

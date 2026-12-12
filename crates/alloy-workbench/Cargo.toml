@@ -1,0 +1,21 @@
+[package]
+name = "alloy-workbench"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "What the command lines that work beside the code share: the catalogue, the codebase and its settings"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+alloy-graph = { path = "../alloy-graph" }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+strsim = "0.11"
+tempfile = "3"
+toml = "1"
+
+[lints]
+workspace = true
