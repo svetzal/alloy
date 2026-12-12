@@ -592,7 +592,12 @@ agent:cmv rdfs:label "cmv"@en .
         assert_eq!(path_of(root, "codebase").unwrap(), Path::new("/repo/.intent/codebase.ttl"));
         assert_eq!(path_of(root, "notes/a").unwrap(), Path::new("/repo/.intent/notes/a.ttl"));
         for bad in ["../escape", "/etc/passwd", "a/../../b", "", "./a"] {
-            assert!(path_of(root, bad).is_err(), "{bad}");
+            assert_eq!(
+                path_of(root, bad).unwrap_err().to_string(),
+                format!(
+                    "'{bad}' is not a file in the repository's .intent folder, so nothing was written."
+                )
+            );
         }
     }
 

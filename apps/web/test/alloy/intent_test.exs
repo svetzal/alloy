@@ -263,8 +263,14 @@ defmodule Alloy.IntentTest do
 
     test "a terminal record cannot be transitioned further", %{project: project} do
       record = record_fixture(project: project, status: :superseded)
-      assert {:error, _} = Intent.accept_record(record)
-      assert {:error, _} = Intent.contradict_record(record)
+
+      for {event, transition} <- [
+            accept: &Intent.accept_record/1,
+            contradict: &Intent.contradict_record/1
+          ] do
+        assert {:error, changeset} = transition.(record)
+        assert errors_on(changeset) == %{status: ["cannot #{event} a record that is superseded"]}
+      end
     end
   end
 
@@ -289,7 +295,8 @@ defmodule Alloy.IntentTest do
       old = record_fixture(project: project, status: :superseded, slug: "v1")
       replacement = record_fixture(project: project, slug: "v2")
 
-      assert {:error, _} = Intent.supersede_record(old, replacement)
+      assert {:error, changeset} = Intent.supersede_record(old, replacement)
+      assert errors_on(changeset) == %{status: ["cannot supersede a record that is superseded"]}
       # The link is rolled back: the replacement is left unlinked.
       assert Intent.get_record!(replacement.id).supersedes_id == nil
     end

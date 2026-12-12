@@ -6,6 +6,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
@@ -121,10 +123,15 @@ impl World {
     /// Add an intent for Rust whose check is this shell script. It is given the
     /// folder to look at as `$2`.
     fn teach_script(&self, name: &str, body: &str) {
+        self.teach_program(name, &format!("#!/bin/sh\n{body}\n"));
+    }
+
+    /// Add an intent for Rust whose check is a file with this text.
+    fn teach_program(&self, name: &str, text: &str) {
         let script = self.catalogue().join(format!("checks/{name}.sh"));
         // A copy, so it can be run.
         fs::copy(self.catalogue().join("checks/pass.sh"), &script).unwrap();
-        fs::write(script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::write(script, text).unwrap();
         let evidence = format!(
             "evidence = [{{ type = \"static-check\", language = \"rust\", run = \"checks/{name}.sh\" }}]"
         );
@@ -664,6 +671,101 @@ fn a_check_that_never_ends_is_stopped() {
         note(&report, "team/go/hangs"),
         "The check took longer than 1 second and was stopped."
     );
+}
+
+/// The answer of a check that found the intent held.
+const HELD: &str = r#"{"applicable": true, "followed": true}"#;
+
+#[test]
+fn a_check_that_fails_without_a_reason_gives_its_exit_code() {
+    let world = World::new();
+    // What it printed is no verdict, because it did not end well.
+    world.teach_script("stumbles", &format!("echo '{HELD}'; exit 3"));
+    let (_, report) = world.json(&["check", "stumbles"]);
+    assert_eq!(entry(&report, "team/rust/stumbles")["gave_verdict"], false);
+    assert_eq!(
+        note(&report, "team/rust/stumbles"),
+        "The check ended with exit code 3 and gave no reason."
+    );
+}
+
+#[test]
+fn a_check_that_prints_too_much_still_ends_and_gives_no_verdict() {
+    let world = World::new();
+    // A verdict with 20 MB of spaces after it, which would be read if it was kept.
+    world.teach_script(
+        "floods",
+        &format!("echo '{HELD}'; head -c 20000000 /dev/zero | tr '\\0' ' '"),
+    );
+    let (_, report) = world.json(&["check", "floods"]);
+    assert_eq!(entry(&report, "team/rust/floods")["gave_verdict"], false);
+    assert_eq!(note(&report, "team/rust/floods"), "The check printed more than 16 MB.");
+}
+
+#[test]
+fn a_check_that_cannot_be_started_says_so() {
+    let world = World::new();
+    world.teach_program("unstartable", "#!/no/such/program\n");
+    let (_, report) = world.json(&["check", "unstartable"]);
+    assert_eq!(entry(&report, "team/rust/unstartable")["gave_verdict"], false);
+    assert_eq!(
+        note(&report, "team/rust/unstartable"),
+        "The check checks/unstartable.sh could not be started: No such file or directory (os error 2)."
+    );
+}
+
+/// The process a script named in a file, once it has.
+fn named_in(file: &Path) -> Option<rustix::process::Pid> {
+    let text = fs::read_to_string(file).ok()?;
+    rustix::process::Pid::from_raw(text.strip_suffix('\n')?.parse().ok()?)
+}
+
+/// Wait until a process is gone, and fail when it stays. One that was stopped
+/// goes at once, so the limit is only ever reached by one that was not.
+fn wait_for_the_end_of(process: rustix::process::Pid) {
+    // An orphan that ended can stay as a zombie until it is reaped.
+    let zombie = || {
+        let stat = format!("/proc/{}/stat", process.as_raw_nonzero());
+        fs::read_to_string(stat).is_ok_and(|stat| stat.contains(") Z"))
+    };
+    let started = Instant::now();
+    while rustix::process::test_kill_process(process).is_ok() && !zombie() {
+        assert!(started.elapsed() < Duration::from_secs(20), "{process:?} still runs");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Run a check that starts another program and then does this, and expect that
+/// both are stopped.
+fn assert_stopped_with_what_it_started(then: &str) {
+    let world = World::new();
+    let file = world.folder.path().join("process");
+    world.teach_script(
+        "starts-another",
+        &format!("sleep 1000 & echo $! > '{}'; {then}", file.display()),
+    );
+    // On a busy computer it can be stopped before it started the other one.
+    // Then it is given longer.
+    let started = ["1", "10", "60"].into_iter().find_map(|seconds| {
+        let (_, report) = world.json(&["check", "starts-another", "--timeout", seconds]);
+        let note = note(&report, "team/rust/starts-another");
+        assert!(
+            note.starts_with("The check took longer than") && note.ends_with("and was stopped."),
+            "{note}"
+        );
+        named_in(&file)
+    });
+    wait_for_the_end_of(started.expect("the check started nothing"));
+}
+
+#[test]
+fn stopping_a_check_stops_what_it_started() {
+    assert_stopped_with_what_it_started("wait");
+}
+
+#[test]
+fn a_check_that_ends_is_stopped_when_what_it_started_holds_its_output() {
+    assert_stopped_with_what_it_started("exit 0");
 }
 
 #[test]

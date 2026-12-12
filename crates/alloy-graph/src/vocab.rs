@@ -473,7 +473,10 @@ mod tests {
             "x%20y",
             "c++",
         ] {
-            assert!(mint(Kind::Intent, &[bad]).is_err(), "{bad:?}");
+            assert_eq!(
+                mint(Kind::Intent, &[bad]).unwrap_err().to_string(),
+                format!("'{bad}' cannot be an identifier: use letters, digits, '_' and '-' only")
+            );
         }
         for good in ["a", "9lives", "_x", "a-b_c", "a/b-c/d", "trailing-"] {
             assert!(mint(Kind::Intent, &[good]).is_ok(), "{good:?}");
@@ -529,8 +532,13 @@ mod tests {
 
     #[test]
     fn typed_iris_reject_unknown_prefixes_and_plain_words() {
-        for input in ["", "nope:Thing", "just words", "<not an iri>"] {
-            assert!(parse_iri(input).is_err(), "{input}");
+        for (input, reason) in [
+            ("", "an IRI is required"),
+            ("nope:Thing", "'nope:Thing' is not an IRI or a known prefixed name"),
+            ("just words", "'just words' is not an IRI or a known prefixed name"),
+            ("<not an iri>", "'<not an iri>' is not an IRI or a known prefixed name"),
+        ] {
+            assert_eq!(parse_iri(input).unwrap_err().to_string(), reason);
         }
     }
 
@@ -556,8 +564,13 @@ mod tests {
         );
         assert_eq!(build_literal("chat", None, Some("fr")).unwrap().to_string(), "\"chat\"@fr");
         assert_eq!(build_literal("plain", None, Some("  ")).unwrap().to_string(), "\"plain\"");
-        assert!(build_literal("x", Some(&integer), Some("en")).is_err());
-        assert!(build_literal("x", None, Some("not a tag")).is_err());
+        for (datatype, language, reason) in [
+            (Some(&integer), "en", "give a datatype or a language tag, not both"),
+            (None, "not a tag", "'not a tag' is not a language tag"),
+        ] {
+            let error = build_literal("x", datatype, Some(language)).unwrap_err();
+            assert_eq!(error.to_string(), reason);
+        }
     }
 
     #[test]
