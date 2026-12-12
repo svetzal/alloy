@@ -56,7 +56,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   over. `GraphStore::resolve_draft` turns a pointer into "at" only when exactly
   one later commit has the same fingerprint, and otherwise leaves it. A
   codebase's fingerprint leaves out its `.intent` folder. The catalogue's covers
-  only `checks`, the check code. Each scope is one constant in `store.rs`.
+  only the check code: what is in `checks`, without its documentation (`.md`) and
+  its `fixtures`, which cannot change a verdict. Each scope is one constant in `store.rs`.
 - Git is read, never written. The gateway in `git.rs` runs git with
   `--no-optional-locks`, uses `hash-object` without `-w`, and never stashes,
   writes a tree or uses a temporary index. This holds for the open repository

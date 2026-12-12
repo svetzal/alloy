@@ -81,7 +81,7 @@ impl RevisionGateway for FixedRevision {
         match scope {
             Scope::Whole => self.atlas.clone(),
             Scope::Without(_) => self.code.clone(),
-            Scope::Only(_) => self.records.clone(),
+            Scope::Only(_) | Scope::OnlyCode(_) => self.records.clone(),
         }
     }
 

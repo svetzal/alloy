@@ -71,6 +71,10 @@ impl RevisionGateway for GitRevision {
         match scope {
             Scope::Whole => arguments.push("."),
             Scope::Only(paths) => arguments.extend(paths),
+            Scope::OnlyCode(paths) => {
+                arguments.extend(paths);
+                arguments.extend([":(exclude,glob)**/*.md", ":(exclude,glob)**/fixtures/**"]);
+            }
             Scope::Without(path) => {
                 outside = format!(":(exclude){path}");
                 arguments.extend([".", outside.as_str()]);

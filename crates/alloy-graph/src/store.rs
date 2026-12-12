@@ -330,11 +330,12 @@ const CODE: Scope<'static> = Scope::Without(repository::FOLDER);
 
 /// The files of the atlas that are its check code: the validators. A
 /// fingerprint of the atlas covers these and nothing else, so a commit that
-/// changes only other files still matches what was checked. The intent
+/// changes only other files still matches what was checked. What is written
+/// about the checks and the samples they are tried on do not count. The intent
 /// records are not here: what an intent asked when it was checked is kept on
 /// the observation, one intent at a time, so that a change to one intent says
 /// nothing about a check of another.
-const CHECKED: Scope<'static> = Scope::Only(&["checks"]);
+const CHECKED: Scope<'static> = Scope::OnlyCode(&["checks"]);
 
 /// The fingerprint of a checkout as it is on disk, taken only when it is on
 /// the next commit after the one it names.

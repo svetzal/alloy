@@ -78,6 +78,10 @@ pub enum Scope<'a> {
     Without(&'a str),
     /// Only the files and folders at these paths.
     Only(&'a [&'a str]),
+    /// Only the code under these paths: not what is written about it (`.md`
+    /// files), and not the samples it is tried on (folders named `fixtures`).
+    /// Neither can change what the code finds.
+    OnlyCode(&'a [&'a str]),
 }
 
 impl Scope<'_> {
@@ -91,6 +95,11 @@ impl Scope<'_> {
             Self::Whole => true,
             Self::Without(folder) => !under(folder),
             Self::Only(folders) => folders.iter().any(|folder| under(folder)),
+            Self::OnlyCode(folders) => {
+                folders.iter().any(|folder| under(folder))
+                    && !path.ends_with(".md")
+                    && !path.split('/').any(|part| part == "fixtures")
+            }
         }
     }
 }
@@ -176,6 +185,27 @@ mod tests {
             fingerprint(&both, Scope::Only(&[".intent", "src"])),
             fingerprint(&[code, record], Scope::Whole)
         );
+    }
+
+    #[test]
+    fn documentation_and_samples_are_not_check_code() {
+        let scope = Scope::OnlyCode(&["checks"]);
+        for code in [
+            "checks/rust/a-check.py",
+            "checks/lib/facts.py",
+            "checks/rustfacts/Cargo.lock",
+        ] {
+            assert!(scope.holds(code), "{code}");
+        }
+        for other in [
+            "checks/README.md",
+            "checks/fixtures/rust/pass/src/lib.rs",
+            "checks/rustfacts/tests/fixtures/a.rs",
+            "intents/a.toml",
+            "checks-old/a.py",
+        ] {
+            assert!(!scope.holds(other), "{other}");
+        }
     }
 
     const COMMIT: &str = "fc16afe7a56ec0da3bed2e2bae20588415c45165";
