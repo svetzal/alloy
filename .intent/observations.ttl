@@ -16,7 +16,8 @@
 observation:alloy.craftsperson.cover-edge-cases-and-failure-paths a o:Observation ;
     o:of intent:craftsperson.cover-edge-cases-and-failure-paths ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:248d24652c3cef34897ad075a873581e6337530b0eb033e9d96f30798fc91842" ;
     o:answers evidence:craftsperson.cover-edge-cases-and-failure-paths.2 ;
@@ -24,179 +25,18 @@ observation:alloy.craftsperson.cover-edge-cases-and-failure-paths a o:Observatio
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "At the root: none of the 454 test(s) accepts just any failure. A check cannot tell which edge cases and failures matter here, or whether a test covers them. In apps/web: none of the 174 test(s) accepts just any failure. A check cannot tell which edge cases and failures matter here, or whether a test covers them." ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
+    o:note "none of the 404 test(s) accepts just any failure. A check cannot tell which edge cases and failures matter here, or whether a test covers them." ;
     o:hasMeasure measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.1 ,
-        measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 ,
-        measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.3 .
+        measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 .
 
 measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.1 a o:Measure ;
-    o:name "argument errors without message" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 a o:Measure ;
     o:name "failures not named" ;
     o:value 0 .
 
-measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.3 a o:Measure ;
+measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 a o:Measure ;
     o:name "tests" ;
-    o:value 628 .
-
-observation:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts a o:Observation ;
-    o:of intent:craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts ;
-    o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
-    o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
-    o:intentFingerprint "sha256:419778619f9fa65b8b07520b6fc75ce4c0043553743e0364cec5a89a92416a74" ;
-    o:answers evidence:craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.2 ;
-    o:required true ;
-    o:found o:undetermined ;
-    o:observedBy agent:assay ;
-    o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "In apps/web: none of the 31 module(s) of the web layer builds a query or calls the repository. A check cannot tell whether the contexts hold the rules on who may read what, or whether their tests cover them." ;
-    o:hasMeasure measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.1 ,
-        measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.2 ,
-        measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.3 ,
-        measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.4 .
-
-measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.1 a o:Measure ;
-    o:name "queries built in web layer" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.2 a o:Measure ;
-    o:name "repositories" ;
-    o:value 1 .
-
-measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.3 a o:Measure ;
-    o:name "repository calls in web layer" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts.4 a o:Measure ;
-    o:name "web modules" ;
-    o:value 31 .
-
-observation:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast a o:Observation ;
-    o:of intent:craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast ;
-    o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
-    o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
-    o:intentFingerprint "sha256:28f32d0d1df32a459d20431b4d758e2eb92544b213cc8c04a574d13fb4ec8838" ;
-    o:answers evidence:craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.2 ;
-    o:required true ;
-    o:found o:undetermined ;
-    o:observedBy agent:assay ;
-    o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "In apps/web: none of the 6 cast(s) visibly takes a field that the system owns from a request. A check cannot tell which other fields of this project are the system's own." ;
-    o:hasMeasure measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.1 ,
-        measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.2 ,
-        measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.3 ,
-        measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.4 .
-
-measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.1 a o:Measure ;
-    o:name "casts" ;
-    o:value 6 .
-
-measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.2 a o:Measure ;
-    o:name "casts with unread field lists" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.3 a o:Measure ;
-    o:name "system fields cast from requests" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast.4 a o:Measure ;
-    o:name "system fields cast from values of unknown origin" ;
-    o:value 0 .
-
-observation:alloy.craftsperson.elixir.prevent-unbounded-atom-creation a o:Observation ;
-    o:of intent:craftsperson.elixir.prevent-unbounded-atom-creation ;
-    o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
-    o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
-    o:intentFingerprint "sha256:449da40b1d4f2cf48565f77d40fc2a22dc659c716ee97928cd282b9d56969e51" ;
-    o:answers evidence:craftsperson.elixir.prevent-unbounded-atom-creation.2 ;
-    o:required true ;
-    o:found o:undetermined ;
-    o:observedBy agent:assay ;
-    o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "In apps/web: the running system has no calls that make atoms. A check cannot see what a package does with the text it is given." ;
-    o:hasMeasure measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.1 ,
-        measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.2 ,
-        measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.3 ,
-        measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.4 ,
-        measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.5 ,
-        measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.6 .
-
-measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.1 a o:Measure ;
-    o:name "atom makers at compile time" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.2 a o:Measure ;
-    o:name "atom makers given checked values" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.3 a o:Measure ;
-    o:name "atom makers given fixed values" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.4 a o:Measure ;
-    o:name "atom makers given outside values" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.5 a o:Measure ;
-    o:name "atom makers given values of unknown origin" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-unbounded-atom-creation.6 a o:Measure ;
-    o:name "atom makers in tools" ;
-    o:value 0 .
-
-observation:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation a o:Observation ;
-    o:of intent:craftsperson.elixir.prevent-untrusted-code-evaluation ;
-    o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
-    o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
-    o:intentFingerprint "sha256:5f5a4a17946dabcdc5168a62af5625686c687043fa9f94a093dc1acb1a97bc4b" ;
-    o:answers evidence:craftsperson.elixir.prevent-untrusted-code-evaluation.2 ;
-    o:required true ;
-    o:found o:undetermined ;
-    o:observedBy agent:assay ;
-    o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "In apps/web: the running system has no calls that run text or files as code. A check cannot see what a package does with the text it is given." ;
-    o:hasMeasure measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.1 ,
-        measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.2 ,
-        measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.3 ,
-        measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.4 ,
-        measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.5 ,
-        measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.6 .
-
-measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.1 a o:Measure ;
-    o:name "evaluations at compile time" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.2 a o:Measure ;
-    o:name "evaluations given checked values" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.3 a o:Measure ;
-    o:name "evaluations given fixed values" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.4 a o:Measure ;
-    o:name "evaluations given outside values" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.5 a o:Measure ;
-    o:name "evaluations given values of unknown origin" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.prevent-untrusted-code-evaluation.6 a o:Measure ;
-    o:name "evaluations in tools" ;
-    o:value 0 .
+    o:value 404 .
 
 observation:alloy.craftsperson.elixir.supervise-and-time-bound-tasks a o:Observation ;
     o:of intent:craftsperson.elixir.supervise-and-time-bound-tasks ;
@@ -242,49 +82,11 @@ measure:alloy.craftsperson.elixir.supervise-and-time-bound-tasks.6 a o:Measure ;
     o:name "tasks and processes started" ;
     o:value 0 .
 
-observation:alloy.craftsperson.elixir.synchronize-tests-with-process-signals a o:Observation ;
-    o:of intent:craftsperson.elixir.synchronize-tests-with-process-signals ;
-    o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
-    o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
-    o:intentFingerprint "sha256:be2cb4415aa275f2dfed4f63b3c8edee478c077be2cee5e18972977136294fdb" ;
-    o:answers evidence:craftsperson.elixir.synchronize-tests-with-process-signals.2 ;
-    o:required true ;
-    o:found o:undetermined ;
-    o:observedBy agent:assay ;
-    o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "In apps/web: no test waits for a fixed time or polls the state of a process. A check cannot tell whether each test waits for the signal that its assertion needs." ;
-    o:hasMeasure measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.1 ,
-        measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.2 ,
-        measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.3 ,
-        measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.4 ,
-        measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.5 .
-
-measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.1 a o:Measure ;
-    o:name "fixed waits" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.2 a o:Measure ;
-    o:name "other polls with sleeps" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.3 a o:Measure ;
-    o:name "polls of processes" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.4 a o:Measure ;
-    o:name "sleeps in code handed on" ;
-    o:value 0 .
-
-measure:alloy.craftsperson.elixir.synchronize-tests-with-process-signals.5 a o:Measure ;
-    o:name "tests" ;
-    o:value 174 .
-
 observation:alloy.craftsperson.rust.centralize-curated-lint-policy a o:Observation ;
     o:of intent:craftsperson.rust.centralize-curated-lint-policy ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:f56b23d696c141b00bff48a71909da86e3a98f9a3dbec1daf1bc29e1694d569a" ;
     o:answers evidence:craftsperson.rust.centralize-curated-lint-policy.2 ;
@@ -292,7 +94,7 @@ observation:alloy.craftsperson.rust.centralize-curated-lint-policy a o:Observati
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.centralize-curated-lint-policy.1 ,
         measure:alloy.craftsperson.rust.centralize-curated-lint-policy.2 ,
         measure:alloy.craftsperson.rust.centralize-curated-lint-policy.3 ,
@@ -327,7 +129,8 @@ measure:alloy.craftsperson.rust.centralize-curated-lint-policy.6 a o:Measure ;
 observation:alloy.craftsperson.rust.compile-public-documentation a o:Observation ;
     o:of intent:craftsperson.rust.compile-public-documentation ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:68bfec96d7b6b7cc0f26ee69f16b64cbb1448e367564b9573107ae269198c7b9" ;
     o:answers evidence:craftsperson.rust.compile-public-documentation.2 ;
@@ -335,7 +138,7 @@ observation:alloy.craftsperson.rust.compile-public-documentation a o:Observation
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.compile-public-documentation.1 ,
         measure:alloy.craftsperson.rust.compile-public-documentation.2 ,
         measure:alloy.craftsperson.rust.compile-public-documentation.3 ,
@@ -344,7 +147,7 @@ observation:alloy.craftsperson.rust.compile-public-documentation a o:Observation
 
 measure:alloy.craftsperson.rust.compile-public-documentation.1 a o:Measure ;
     o:name "crate documented files" ;
-    o:value 73 .
+    o:value 59 .
 
 measure:alloy.craftsperson.rust.compile-public-documentation.2 a o:Measure ;
     o:name "documentation gates" ;
@@ -356,7 +159,7 @@ measure:alloy.craftsperson.rust.compile-public-documentation.3 a o:Measure ;
 
 measure:alloy.craftsperson.rust.compile-public-documentation.4 a o:Measure ;
     o:name "public items" ;
-    o:value 487 .
+    o:value 434 .
 
 measure:alloy.craftsperson.rust.compile-public-documentation.5 a o:Measure ;
     o:name "undocumented public items" ;
@@ -379,7 +182,8 @@ observation:alloy.craftsperson.rust.isolate-functional-core-from-effects a o:Obs
 observation:alloy.craftsperson.rust.prefer-fakes-at-boundaries a o:Observation ;
     o:of intent:craftsperson.rust.prefer-fakes-at-boundaries ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:57f82a6acbd08c3be4d776e3419c979b5b78c974c6aab24b056e63833ae172a0" ;
     o:answers evidence:craftsperson.rust.prefer-fakes-at-boundaries.2 ;
@@ -387,23 +191,24 @@ observation:alloy.craftsperson.rust.prefer-fakes-at-boundaries a o:Observation ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "4 of 4 owned trait(s) have a fake. A check cannot tell whether the tests use the fakes well, or whether a trait without one needs it." ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
+    o:note "3 of 3 owned trait(s) have a fake. A check cannot tell whether the tests use the fakes well, or whether a trait without one needs it." ;
     o:hasMeasure measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.1 ,
         measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.2 .
 
 measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.1 a o:Measure ;
     o:name "owned traits" ;
-    o:value 4 .
+    o:value 3 .
 
 measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.2 a o:Measure ;
     o:name "test fakes" ;
-    o:value 4 .
+    o:value 3 .
 
 observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries a o:Observation ;
     o:of intent:craftsperson.rust.put-gateways-at-effect-boundaries ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:c660e8ce0f0c68d21cd2dcd1d891304b86dfdfee4b98abe1f7425ff000010e8b" ;
     o:answers evidence:craftsperson.rust.put-gateways-at-effect-boundaries.2 ;
@@ -411,7 +216,7 @@ observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries a o:Observ
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.1 ,
         measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.2 ,
         measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.3 ,
@@ -419,24 +224,25 @@ observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries a o:Observ
 
 measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.1 a o:Measure ;
     o:name "declared traits" ;
-    o:value 4 .
+    o:value 3 .
 
 measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.2 a o:Measure ;
     o:name "effect free consumers" ;
-    o:value 4 .
+    o:value 3 .
 
 measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.3 a o:Measure ;
     o:name "effectful modules" ;
-    o:value 27 .
+    o:value 22 .
 
 measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.4 a o:Measure ;
     o:name "trait implementations" ;
-    o:value 5 .
+    o:value 4 .
 
 observation:alloy.craftsperson.rust.use-purpose-specific-test-layers a o:Observation ;
     o:of intent:craftsperson.rust.use-purpose-specific-test-layers ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:3d297368748e46ec3b6d0b2724e756cb8763b5a1899989d97f4e64d25db83f70" ;
     o:answers evidence:craftsperson.rust.use-purpose-specific-test-layers.2 ;
@@ -444,7 +250,7 @@ observation:alloy.craftsperson.rust.use-purpose-specific-test-layers a o:Observa
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
     o:note "unit tests and integration tests are both present, and no test under src was found to call the file system, the network, another process, the clock, sleep or randomness itself. A check cannot tell whether each behavior is tested in the layer that suits it, or whether the code a test runs reaches outside." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.1 ,
         measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.2 ,
@@ -461,7 +267,7 @@ measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.2 a o:Measure ;
 
 measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.3 a o:Measure ;
     o:name "inline unit modules" ;
-    o:value 26 .
+    o:value 18 .
 
 measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.4 a o:Measure ;
     o:name "integration test files" ;
@@ -470,7 +276,8 @@ measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.4 a o:Measure ;
 observation:alloy.craftsperson.rust.use-results-for-recoverable-library-errors a o:Observation ;
     o:of intent:craftsperson.rust.use-results-for-recoverable-library-errors ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:202e2224b12c40cee4e435056c94de4911c6655a0bd10bb1455282ce184843ca" ;
     o:answers evidence:craftsperson.rust.use-results-for-recoverable-library-errors.2 ;
@@ -478,8 +285,8 @@ observation:alloy.craftsperson.rust.use-results-for-recoverable-library-errors a
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "95 public function(s) return a Result, and no unwrap, expect or panicking macro outside test code lacks a stated reason. 1 place(s) rest on a stated reason why the code cannot fail. A check cannot tell whether a stated reason is true, or whether a failure the caller should hear about is dropped or replaced by a default." ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
+    o:note "76 public function(s) return a Result, and no unwrap, expect or panicking macro outside test code lacks a stated reason. 0 place(s) rest on a stated reason why the code cannot fail. A check cannot tell whether a stated reason is true, or whether a failure the caller should hear about is dropped or replaced by a default." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.1 ,
         measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.2 ,
         measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.3 ,
@@ -491,11 +298,11 @@ measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.1 a o
 
 measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.2 a o:Measure ;
     o:name "public fallible functions" ;
-    o:value 95 .
+    o:value 76 .
 
 measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.3 a o:Measure ;
     o:name "stated invariants" ;
-    o:value 1 .
+    o:value 0 .
 
 measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.4 a o:Measure ;
     o:name "unwrap or expect in production" ;
@@ -558,7 +365,8 @@ measure:alloy.craftsperson.rust.use-structured-tracing.8 a o:Measure ;
 observation:alloy.craftsperson.test-observable-behavior a o:Observation ;
     o:of intent:craftsperson.test-observable-behavior ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "5f4e5a9f6a75826861058a90390510987498c5e7" ;
+    o:nextAfterRevision "59bbc601d3eb977449e46ba2d7fec156fe5f2d77" ;
+    o:treeFingerprint "sha256:a9dbf7f3b412b6c70dee0ac8827eeffac34f8de838aa6f7081a707841ecd87a3" ;
     o:atAtlasRevision "5855940162cd8ff616a80f8148b38df3130fdc57" ;
     o:intentFingerprint "sha256:98d15650f8ff9a437afabf47e64e7ef2e5eb89c0ce04405c653f0c23b6001639" ;
     o:answers evidence:craftsperson.test-observable-behavior.2 ;
@@ -566,20 +374,15 @@ observation:alloy.craftsperson.test-observable-behavior a o:Observation ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-12T18:03:54Z"^^xsd:dateTime ;
-    o:note "At the root: each of the 454 test(s) can fail on an outcome. A check cannot tell whether a test asserts the behavior that matters, or only how the code is built. In apps/web: each of the 174 test(s) can fail on an outcome. A check cannot tell whether a test asserts the behavior that matters, or only how the code is built." ;
+    o:observedAt "2026-12-12T23:33:09Z"^^xsd:dateTime ;
+    o:note "each of the 404 test(s) can fail on an outcome. A check cannot tell whether a test asserts the behavior that matters, or only how the code is built." ;
     o:hasMeasure measure:alloy.craftsperson.test-observable-behavior.1 ,
-        measure:alloy.craftsperson.test-observable-behavior.2 ,
-        measure:alloy.craftsperson.test-observable-behavior.3 .
+        measure:alloy.craftsperson.test-observable-behavior.2 .
 
 measure:alloy.craftsperson.test-observable-behavior.1 a o:Measure ;
-    o:name "doctests" ;
-    o:value 2 .
+    o:name "tests" ;
+    o:value 404 .
 
 measure:alloy.craftsperson.test-observable-behavior.2 a o:Measure ;
-    o:name "tests" ;
-    o:value 628 .
-
-measure:alloy.craftsperson.test-observable-behavior.3 a o:Measure ;
     o:name "tests that assert nothing" ;
     o:value 0 .

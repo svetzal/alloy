@@ -174,17 +174,12 @@ app's `AGENTS.md`.
 
 This codebase has adopted these intents. Keep to them in every change.
 
-- Keep Ecto queries in contexts. Place all Ecto queries in the appropriate application context and call contexts from LiveViews.
-- Prevent unbounded atom creation. Never call String.to_atom/1 on user input; keep values as strings or map against an allowlist of existing atoms.
-- Prevent untrusted code evaluation. Never pass untrusted input to Code.eval_string, EEx.eval_string, or equivalent evaluation APIs.
-- Protect system-owned fields from casting. Exclude programmatically assigned fields from cast and set them explicitly from trusted structs or scope.
 - Put gateway traits at effect boundaries. Wrap third-party effects in gateway traits and keep concrete gateway structs thin.
 - Compile public documentation as a quality gate. Run cargo doc --no-deps as an independent documentation build gate.
 - Centralize a curated lint policy. Declare lint policy in Cargo.toml through lints and workspace.lints and curate groups instead of enabling clippy::restriction wholesale.
 - Use Result for recoverable library failures. Return Result<T, E> for recoverable failures and do not stop the process for them outside tests. Where the code cannot fail, write expect or unreachable with a message that states why, such as "non-empty, checked above".
 - Cover edge cases and failure paths. Identify meaningful boundaries and failure modes and specify their observable outcomes with focused tests. Where behavior depends on state, cover the transitions between states too.
 - Prefer fakes and mock only boundaries. Prefer in-memory fakes; when mocking is necessary, mock only gateway traits after wrapping third-party crates.
-- Synchronize process tests with observable signals. Use monitors and DOWN assertions for termination and :sys.get_state/1 as a message-processing synchronization barrier.
 - Test observable behavior, not implementation. Drive the system through public or domain boundaries and assert outcomes visible to its consumers.
 - Use purpose-specific Rust test layers. Use inline unit tests for pure logic, tests/*.rs for wiring and cross-module behavior, and doctests for compilable examples.
 

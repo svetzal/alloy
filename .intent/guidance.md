@@ -6,50 +6,6 @@ It does not say whether the code holds each intent now. To see that, run `assay 
 
 ## Architecture
 
-### Keep Ecto queries in contexts
-
-Place all Ecto queries in the appropriate application context and call contexts from LiveViews.
-
-- What goes wrong otherwise: Queries embedded in LiveViews duplicate authorization and persistence knowledge across UI modules.
-- What it gives: Data-access policy remains reusable and independent of LiveView lifecycle and presentation.
-- What it costs: Simple page-specific queries require a context API and an additional navigation hop.
-- How it is judged: LiveView modules contain no Ecto.Query construction or direct Repo access and context tests cover query policy.
-- How it is judged: No controller, LiveView, plug or other module of the web layer builds an Ecto query or calls the repository. It calls a function of a context.
-- In the catalogue: `craftsperson/elixir/phoenix/keep-ecto-queries-in-contexts`
-
-### Prevent unbounded atom creation
-
-Never call String.to_atom/1 on user input; keep values as strings or map against an allowlist of existing atoms.
-
-- What goes wrong otherwise: Converting arbitrary user strings to atoms permanently consumes atom-table entries and enables denial of service.
-- What it gives: The BEAM atom table remains bounded by application-known identifiers.
-- What it costs: String keys and explicit allowlist conversion require extra matching and may be less convenient than atom-key APIs.
-- How it is judged: Fuzzing with distinct user strings leaves the atom count stable and static analysis finds no tainted String.to_atom call.
-- How it is judged: Text from a request, a message, a file or another system never becomes a new atom, whether through `String.to_atom/1`, JSON decoded with `keys: :atoms`, or `Code.string_to_quoted/2` without `:existing_atoms_only` or `:static_atoms_encoder`. Keep it as text, or look it up among the names the project knows.
-- In the catalogue: `craftsperson/elixir/prevent-unbounded-atom-creation`
-
-### Prevent untrusted code evaluation
-
-Never pass untrusted input to Code.eval_string, EEx.eval_string, or equivalent evaluation APIs.
-
-- What goes wrong otherwise: Dynamic evaluation converts untrusted input into remote code execution.
-- What it gives: User-controlled text cannot execute code with application privileges.
-- What it costs: User-programmable features require a constrained parser or sandbox rather than convenient native evaluation.
-- How it is judged: Tainted-input analysis and adversarial tests show user-controlled text reaches only data parsers, never evaluation sinks.
-- How it is judged: Text from a request, a message, a file or another system never reaches `Code.eval_string/3`, `EEx.eval_string/3` or another function that runs it as code. Parse it as data.
-- In the catalogue: `craftsperson/elixir/prevent-untrusted-code-evaluation`
-
-### Protect system-owned fields from casting
-
-Exclude programmatically assigned fields from cast and set them explicitly from trusted structs or scope.
-
-- What goes wrong otherwise: Including system-owned fields in cast lets request parameters overwrite user_id or equivalent authority data.
-- What it gives: Ownership and other privileged fields can only be assigned from trusted server context.
-- What it costs: Internal creation paths need explicit field assignment outside the generic changeset pipeline.
-- How it is judged: Submitting privileged field parameters does not change the persisted trusted value, while server-side assignment succeeds.
-- How it is judged: No `cast` permits a field that the system owns, such as `user_id`, `is_admin` or `confirmed_at`, when it gets the parameters of a request. The code sets such a field itself, with `put_change/3` or on the struct.
-- In the catalogue: `craftsperson/elixir/phoenix/protect-system-owned-fields-from-cast`
-
 ### Put gateway traits at effect boundaries
 
 Wrap third-party effects in gateway traits and keep concrete gateway structs thin.
@@ -111,40 +67,7 @@ Identify meaningful boundaries and failure modes and specify their observable ou
 - What it costs: Additional cases increase suite size and can overfit hypothetical failures if selected without risk judgment.
 - How it is judged: Tests cover representative valid boundaries, invalid inputs, empty cases, and expected dependency failures for changed behavior.
 - How it is judged: A test of a failure says which failure it expects: it compares the error, matches its variant or reads its message, and `#[should_panic]` names the expected text. `assert!(result.is_err())` alone accepts any failure.
-- How it is judged: A test of a failure says which failure it expects: `assert {:error, :not_found} = ..`, or `assert_raise` with the project's own exception or with the message. `assert {:error, _} = ..` accepts any failure.
 - In the catalogue: `craftsperson/cover-edge-cases-and-failure-paths`
-
-Like this:
-
-```elixir
-describe "parse_quantity/1" do
-  test "accepts a plain integer string" do
-    assert {:ok, 3} = Parser.parse_quantity("3")
-  end
-
-  test "rejects zero, negatives, and garbage" do
-    assert {:error, _} = Parser.parse_quantity("0")
-    assert {:error, _} = Parser.parse_quantity("-2")
-    assert {:error, _} = Parser.parse_quantity("lots")
-  end
-
-  test "empty input is its own distinct outcome" do
-    assert {:error, :empty} = Parser.parse_quantity("")
-  end
-end
-```
-
-Not like this:
-
-```elixir
-describe "parse_quantity/1" do
-  # only the happy path; what "", "-2", or "lots" do is
-  # unspecified and free to regress silently
-  test "parses a quantity" do
-    assert {:ok, 3} = Parser.parse_quantity("3")
-  end
-end
-```
 
 Like this:
 
@@ -190,17 +113,6 @@ Prefer in-memory fakes; when mocking is necessary, mock only gateway traits afte
 - How it is judged: Tests substitute a collaborator by implementing a project-owned trait with an in-memory fake rather than intercepting library internals.
 - In the catalogue: `craftsperson/rust/prefer-fakes-at-boundaries`
 
-### Synchronize process tests with observable signals
-
-Use monitors and DOWN assertions for termination and :sys.get_state/1 as a message-processing synchronization barrier.
-
-- What goes wrong otherwise: Sleep durations and liveness polling race the scheduler and create flaky, slow tests.
-- What it gives: Concurrent tests deterministically observe when processing or termination has occurred.
-- What it costs: Signal-based synchronization exposes OTP mechanics and requires more explicit test choreography.
-- How it is judged: Process tests contain no synchronization sleeps or alive polling and pass repeatedly under randomized ordering and load.
-- How it is judged: No test sleeps for a fixed time to let a process catch up, and none asks `Process.alive?/1` again and again. It waits for a message, a `:DOWN` from a monitor, or the answer to a call such as `:sys.get_state/1`.
-- In the catalogue: `craftsperson/elixir/synchronize-tests-with-process-signals`
-
 ### Test observable behavior, not implementation
 
 Drive the system through public or domain boundaries and assert outcomes visible to its consumers.
@@ -210,37 +122,7 @@ Drive the system through public or domain boundaries and assert outcomes visible
 - What it costs: Behavior-level tests can require broader fixtures and make a low-level defect harder to localize.
 - How it is judged: Tests fail when required behavior is absent and remain valid across behavior-preserving refactors.
 - How it is judged: Every test asserts an outcome, so it can fail. A test that only runs the code, or only prints what it got, does not count.
-- How it is judged: Every ExUnit test asserts an outcome, so it can fail: an `assert`, a match that the result has to fit, a message that has to arrive. A test that only runs the code, or only prints what it got, does not count.
 - In the catalogue: `craftsperson/test-observable-behavior`
-
-Like this:
-
-```elixir
-test "checkout charges the discounted total exactly once" do
-  cart = build(:cart, total: 100, coupon: "SAVE10")
-
-  {:ok, receipt} = Checkout.run(cart)
-
-  # outcomes a consumer can observe; internals stay free
-  assert receipt.charged == 90
-  assert [%Charge{amount: 90}] = Payments.charges(cart)
-end
-```
-
-Not like this:
-
-```elixir
-test "checkout runs its private steps in order" do
-  {:ok, _} = Checkout.run(build(:cart))
-
-  # welded to internals: any harmless refactor —
-  # renaming a step, merging two — fails this test
-  # while behavior is unchanged
-  state = :sys.get_state(Checkout.Server)
-  assert state.steps_run ==
-           [:validate, :apply_discounts_p, :persist]
-end
-```
 
 Like this:
 

@@ -22,41 +22,6 @@ intent:local.alloy.craftsperson.cover-edge-cases-and-failure-paths a i:Intent ;
     dcterms:date "2026-12-12"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
-intent:local.alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts a i:Intent ;
-    i:appliesIn codebase:alloy ;
-    i:specializes intent:craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts ;
-    i:stance i:adopted ;
-    dcterms:date "2026-12-12"^^xsd:date ;
-    prov:wasAttributedTo agent:stacey-vetzal .
-
-intent:local.alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast a i:Intent ;
-    i:appliesIn codebase:alloy ;
-    i:specializes intent:craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast ;
-    i:stance i:adopted ;
-    dcterms:date "2026-12-12"^^xsd:date ;
-    prov:wasAttributedTo agent:stacey-vetzal .
-
-intent:local.alloy.craftsperson.elixir.prevent-unbounded-atom-creation a i:Intent ;
-    i:appliesIn codebase:alloy ;
-    i:specializes intent:craftsperson.elixir.prevent-unbounded-atom-creation ;
-    i:stance i:adopted ;
-    dcterms:date "2026-12-12"^^xsd:date ;
-    prov:wasAttributedTo agent:stacey-vetzal .
-
-intent:local.alloy.craftsperson.elixir.prevent-untrusted-code-evaluation a i:Intent ;
-    i:appliesIn codebase:alloy ;
-    i:specializes intent:craftsperson.elixir.prevent-untrusted-code-evaluation ;
-    i:stance i:adopted ;
-    dcterms:date "2026-12-12"^^xsd:date ;
-    prov:wasAttributedTo agent:stacey-vetzal .
-
-intent:local.alloy.craftsperson.elixir.synchronize-tests-with-process-signals a i:Intent ;
-    i:appliesIn codebase:alloy ;
-    i:specializes intent:craftsperson.elixir.synchronize-tests-with-process-signals ;
-    i:stance i:adopted ;
-    dcterms:date "2026-12-12"^^xsd:date ;
-    prov:wasAttributedTo agent:stacey-vetzal .
-
 intent:local.alloy.craftsperson.rust.centralize-curated-lint-policy a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.rust.centralize-curated-lint-policy ;
