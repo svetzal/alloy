@@ -13,7 +13,8 @@ Alloy captures the capabilities a codebase must preserve as it changes — the
 threats that erode them, the expectations that make them matter, the strategies
 that protect them, the evidence that proves them, and the tradeoffs they carry —
 and compiles that judgement into runtime guidance for autonomous engineering
-work.
+work. It then shows, for each codebase, which of those intents it has adopted
+and whether its code holds them.
 
 ## Target Audience
 
@@ -56,6 +57,32 @@ formation briefs are the boundary* — and closes the loop by feeding Foundry
 traces back into the intent model. Principles always carry tradeoffs; inferences
 always require human validation.
 
+Alloy keeps intent as a graph. Reasons are shared between intents, a codebase's
+own intent specializes a shared one, and a narrow threat can be a case of a
+broader one, so a person can start from a trouble and find everything that
+guards against it.
+
+## What Alloy Is Made Of
+
+Alloy is the one home for engineering intent. It has four parts:
+
+- **The catalogue:** the shared intents, with their reasons and the checks that
+  go with them. The guidelines repository is the master copy of the catalogue
+  until Alloy can replace it. The two are never both edited by hand.
+- **The web app:** where people read, question and change intent, and see how
+  their codebases stand against it.
+- **The `alloy` command line:** works beside the code. It reads and writes a
+  repository's records and, in time, builds agent guidance and runs the checks.
+- **The records in each repository:** the `.intent/` folder holds, in Turtle,
+  what the codebase has decided about each intent and what was last found.
+  Alloy's tools write it. Developers commit it and do not edit it by hand.
+
+The graph and its rules are one Rust library that the web app and the command
+line both use, so that an intent stands the same way wherever it is looked at.
+The web app runs the library inside the Phoenix application. It is not a
+separate service. PostgreSQL stores accounts, projects and the history of
+edits, and the graph is rebuilt from them.
+
 ## Out of Scope
 
 Alloy is **not** a replacement for Foundry (the engineering workflow runtime),
@@ -65,5 +92,11 @@ engineering-sounding nouns" — and not a static ADR repository where records ar
 written once and forgotten. It does not treat principles as commandments without
 tradeoffs, does not auto-accept codebase inferences without human validation, and
 does not force every team into the same architecture. It does not make a
-repo-local `CHARTER.md` the canonical store; repo-local documents are projections
-of the intent graph, not its source of truth.
+repo-local `CHARTER.md` the canonical store; repo-local documents such as that
+one are projections of the intent graph, not its source of truth. The records in
+`.intent/` are different: they are the record of what that codebase decided and
+what was found in it, and they live with its code.
+
+Alloy does not install or update agents and skills in coding assistants. That is
+Context Mixer's work. It does not hold actors, goals or interactions, and it
+never puts engineering concerns into Epilogue Tracker's work items.
