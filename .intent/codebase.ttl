@@ -1,0 +1,19 @@
+# This codebase, and the people and tools that work on it.
+#
+# Written by Alloy. Commit it, but do not edit it by hand. The comment lines at
+# the top are kept when the file is written again. Everything below them is
+# written in a fixed order.
+
+@prefix i: <https://vetzal.com/ns/intent#> .
+@prefix codebase: <https://vetzal.com/id/codebase/> .
+@prefix agent: <https://vetzal.com/id/agent/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+codebase:alloy a i:Codebase ;
+    dcterms:title "Alloy" ;
+    dcterms:description "A graph-based intent tracker: the engineering intents a team shares, what each codebase decided about them, and whether its code holds them." .
+
+agent:assay a prov:SoftwareAgent ;
+    rdfs:label "assay 0.1.0" .
