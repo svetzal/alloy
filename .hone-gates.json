@@ -17,6 +17,11 @@
       "required": true
     },
     {
+      "name": "rust-docs",
+      "command": "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps",
+      "required": true
+    },
+    {
       "name": "rust-audit",
       "command": "cargo audit",
       "required": true

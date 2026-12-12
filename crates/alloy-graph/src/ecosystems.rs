@@ -3,7 +3,8 @@
 //! The catalogue says how to recognize each ecosystem, in `ecosystems.toml` at
 //! its root. An ecosystem is in a folder when any of its signatures is, and then
 //! so is every ecosystem it implies. Every folder of the codebase is tried, apart
-//! from those that [`files`] does not enter and those that a person left out.
+//! from hidden folders, what git ignores, other people's code and what a person
+//! left out.
 //!
 //! The outermost folder with an ecosystem stands for that ecosystem in
 //! everything below it, because a check reads the whole tree it is given. So a

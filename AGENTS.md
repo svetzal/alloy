@@ -148,7 +148,8 @@ PR to `main`:
 - **Rust quality gate** (the whole cargo workspace, at the repo root):
   `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`.
+  `cargo test --workspace`,
+  and `cargo doc --workspace --no-deps` with warnings as errors.
 - **Docs build (link check)** — `bun run docs:build` at the repo root.
 
 `.hone-gates.json` at the root lists the same gates, with `cargo audit`. Run all

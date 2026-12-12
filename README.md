@@ -69,6 +69,7 @@ The Rust crates are one cargo workspace. Run its gate at the repo root:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 ```
 
 See [`AGENTS.md`](AGENTS.md) for the full gates and engineering philosophy.
