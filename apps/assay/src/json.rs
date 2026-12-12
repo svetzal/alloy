@@ -4,9 +4,8 @@ use alloy_graph::{
     DomainModel,
     domain::{
         CodebaseView, Decision, Doubt, FindingView, LeftOut, Measure, MeasureValue, NoRecordReason,
-        ObservationView, Outcome, Standing, WithoutRecord,
+        ObservationView, Outcome, Standing, StandingState, WithoutRecord,
     },
-    report::StandingState,
 };
 use alloy_workbench::key;
 use serde_json::{Map, Value, json};

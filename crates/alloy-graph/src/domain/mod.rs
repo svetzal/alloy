@@ -27,7 +27,7 @@ pub use cases::{CaseView, StandingCounts, ThreatView};
 use chrono::{DateTime, Utc};
 pub use codebase::{
     CodebaseView, Decision, Doubt, FindingView, LeftOut, Measure, MeasureValue, Method,
-    ObservationView, Outcome, Standing, StandingGroup, StandingKind,
+    ObservationView, Outcome, Standing, StandingGroup, StandingKind, StandingState,
 };
 use describe::Sentence;
 pub use guidance::{Guidance, Guide};

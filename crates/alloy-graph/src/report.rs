@@ -9,7 +9,7 @@ use crate::{
     Environment, Error, GraphStore, Inputs, Revision,
     domain::{
         ClaimKind, ClaimRef, Decision, DomainModel, Doubt, FindingView, IntentView, Measure,
-        NoRecordReason, ObservationView, Outcome, Standing, StandingGroup, StandingKind,
+        NoRecordReason, ObservationView, Outcome, Standing, StandingGroup, StandingState,
         WithoutRecord,
     },
     ecosystems,
@@ -144,52 +144,6 @@ pub struct ObservationReport {
     pub findings_total: usize,
     /// The first [`FINDINGS_LISTED`] of them.
     pub findings: Vec<FindingView>,
-}
-
-/// How an intent stands, as one word. It is [`StandingKind`] without what an
-/// earlier look found, which the sentence says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StandingState {
-    /// The intent has changed since it was checked.
-    IntentChanged,
-    /// It was held before, and the latest check found it is not.
-    Drifted,
-    /// The latest check found it is not held.
-    NotHeld,
-    /// Held, with no decision recorded.
-    HeldUnrecorded,
-    /// The latest check could not tell.
-    Undetermined,
-    /// Adopted and held.
-    Held,
-    /// Adopted, and nobody has checked it.
-    NotChecked,
-    /// Put off for later.
-    Deferred,
-    /// Decided against.
-    Declined,
-    /// It has no bearing on the codebase.
-    DoesNotApply,
-    /// The codebase names the intent and says nothing more about it.
-    NoRecord,
-}
-
-impl From<StandingKind> for StandingState {
-    fn from(kind: StandingKind) -> Self {
-        match kind {
-            StandingKind::IntentChanged { .. } => Self::IntentChanged,
-            StandingKind::NotHeld { drifted: true } => Self::Drifted,
-            StandingKind::NotHeld { drifted: false } => Self::NotHeld,
-            StandingKind::HeldUnrecorded => Self::HeldUnrecorded,
-            StandingKind::Undetermined => Self::Undetermined,
-            StandingKind::Held => Self::Held,
-            StandingKind::NotObserved => Self::NotChecked,
-            StandingKind::Deferred => Self::Deferred,
-            StandingKind::Declined => Self::Declined,
-            StandingKind::DoesNotApply => Self::DoesNotApply,
-            StandingKind::NoRecord => Self::NoRecord,
-        }
-    }
 }
 
 /// Read how each intent stands in a codebase, from the catalogue and the

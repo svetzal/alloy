@@ -3,11 +3,12 @@ mod common;
 
 use alloy_graph::{
     Environment, Error, Revision,
-    domain::{Decision, Doubt, Measure, MeasureValue, NoRecordReason, Outcome, StandingGroup},
-    ecosystems, read_codebase,
-    report::{
-        CodebaseReport, FINDINGS_LISTED, IntentReport, OwnTerms, StandingState, WithoutRecordReport,
+    domain::{
+        Decision, Doubt, Measure, MeasureValue, NoRecordReason, Outcome, StandingGroup,
+        StandingState,
     },
+    ecosystems, read_codebase,
+    report::{CodebaseReport, FINDINGS_LISTED, IntentReport, OwnTerms, WithoutRecordReport},
     repository::FOLDER,
 };
 use chrono::{NaiveDate, TimeZone, Utc};
