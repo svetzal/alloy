@@ -3,8 +3,10 @@
 The `alloy` command: a **thin-client Rust CLI** for the Alloy
 engineering-intent backend. It holds no local data — every command talks
 to the `/api/v1` JSON API over HTTP, authenticated by a per-project
-bearer token (`.alloy_env`). Run every `cargo` command from this
-directory (`apps/cli/`).
+bearer token (`.alloy_env`). The crate is a member of the cargo workspace at
+the repository root. Run `cargo` from this directory (`apps/cli/`) to work on
+this crate alone. `Cargo.lock`, `target/` and the release and dev profiles are
+at the root.
 
 **Suggested subagent:** `rust-craftsperson`.
 
@@ -37,9 +39,9 @@ cargo build --release      # verify the optimized binary builds
 
 ## Versioning & releases
 
-- **`Cargo.toml` is the single source of truth** for the version
-  `alloy --version` reports. Always `cargo build` after bumping it so
-  `Cargo.lock` updates in the same commit.
+- **`apps/cli/Cargo.toml` is the single source of truth** for the version
+  `alloy --version` reports. Always `cargo build` after bumping it so the
+  root `Cargo.lock` updates in the same commit.
 - A pushed `vX.Y.Z` tag triggers `.github/workflows/release.yml`, which
   verifies the tag matches `apps/cli/Cargo.toml`, cross-compiles the
   per-platform binaries, publishes a GitHub Release, mirrors assets to

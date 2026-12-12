@@ -41,9 +41,15 @@ mix dialyzer       # type analysis
 mix deps.audit     # dependency vulnerability scan
 ```
 
-The Rust CLI has its own gate (`cargo fmt --check`, `cargo clippy`,
-`cargo test`) — run from `apps/cli/`. See [`AGENTS.md`](AGENTS.md) for the
-full gates and engineering philosophy.
+The Rust crates are one cargo workspace. Run its gate at the repo root:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+See [`AGENTS.md`](AGENTS.md) for the full gates and engineering philosophy.
 
 ## Learn more
 

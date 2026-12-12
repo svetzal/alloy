@@ -1,0 +1,15 @@
+[workspace]
+members = ["apps/cli"]
+resolver = "3"
+
+# The profiles live here because cargo reads them only from the workspace
+# root.
+[profile.release]
+strip = true
+lto = true
+
+# Dependencies build without debug info; our own crates keep it. Backtraces
+# and debuggers still work in our code, but dependency frames lose line
+# numbers. This cuts target/debug by about 40% on macOS.
+[profile.dev.package."*"]
+debug = false

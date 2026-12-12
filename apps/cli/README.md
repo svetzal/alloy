@@ -69,8 +69,11 @@ cargo build              # debug build
 cargo test               # unit tests (command logic over an in-memory fake API)
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cargo build --release    # optimized, stripped binary at target/release/alloy
+cargo build --release    # optimized, stripped binary at ../../target/release/alloy
 ```
+
+The crate is part of the cargo workspace at the repository root, so `target/`
+and `Cargo.lock` are there.
 
 The crate follows the repo's functional-core / imperative-shell split: command
 logic is written against the `Api` gateway trait (in `src/api.rs`) and tested

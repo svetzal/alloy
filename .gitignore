@@ -1,7 +1,9 @@
 # --- Repo-root .gitignore (shared concerns) ---
-# Per-app build artifacts are ignored by each app's own .gitignore:
+# Build artifacts of the web app are ignored by its own .gitignore:
 #   apps/web/.gitignore   (Elixir/Phoenix: _build, deps, cover, plts, ...)
-#   apps/cli/.gitignore   (Rust: target)
+
+# Rust build artifacts of the whole workspace. Cargo.lock IS committed.
+/target/
 
 # If the VM crashes anywhere, it generates a dump.
 erl_crash.dump

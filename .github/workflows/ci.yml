@@ -90,12 +90,9 @@ jobs:
       - name: Dialyzer
         run: mix dialyzer
 
-  cli:
-    name: Rust CLI quality gate
+  rust:
+    name: Rust quality gate
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/cli
     steps:
       - uses: actions/checkout@v5
 
@@ -106,17 +103,15 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/cli
 
       - name: Format check
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Clippy (warnings as errors)
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Tests
-        run: cargo test
+        run: cargo test --workspace
 
   docs:
     name: Docs build (link check)

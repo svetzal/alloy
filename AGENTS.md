@@ -47,13 +47,15 @@ alloy/
 │   │   ├── assets/         # Tailwind + esbuild sources
 │   │   ├── usage-rules.md  # Phoenix/Elixir framework guidance
 │   │   └── AGENTS.md       # Elixir/Phoenix gate + guidance
-│   └── cli/                # Rust CLI (`alloy` command; Cargo.toml here)
+│   └── cli/                # Rust CLI (`alloy` command; its Cargo.toml has the version)
 │       ├── src/            # command logic (Api gateway trait) + HttpApi
 │       ├── skills/         # embedded agent-skill files (include_str!'d)
 │       └── AGENTS.md       # Rust gate + guidance
 ├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
 │   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar
 ├── .github/workflows/      # ci.yml (per-app gates + docs check), docs.yml, release.yml
+├── Cargo.toml              # cargo workspace: members, lints and build profiles
+├── Cargo.lock              # one lock file for every Rust crate
 ├── package.json            # Bun-managed VitePress toolchain (docs only)
 └── AGENTS.md               # this file (shared concerns + routing table)
 ```
@@ -98,9 +100,10 @@ PR to `main`:
 - **Elixir quality gate** (`working-directory: apps/web`) — the full
   `mix quality` gate against a Postgres service, with cached deps/PLT,
   plus `deps.audit`, `hex.audit`, and `dialyzer`.
-- **Rust CLI quality gate** (`working-directory: apps/cli`) —
-  `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test`.
+- **Rust quality gate** (the whole cargo workspace, at the repo root):
+  `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`.
 - **Docs build (link check)** — `bun run docs:build` at the repo root.
 
 `.github/workflows/docs.yml` deploys the docs site to GitHub Pages.
@@ -141,5 +144,5 @@ app's `AGENTS.md`.
 - End every commit message with:
 
   ```text
-  Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   ```
