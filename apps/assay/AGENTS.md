@@ -19,7 +19,7 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   command line beside the code needs too is in `crates/alloy-workbench/`: the
   common options, the catalogue and its cache, `assay.toml`, finding an intent
   by name, and how an answer leaves the program.
-- Which ecosystems a codebase has, and which intents are for it, is for
+- Which projects and ecosystems a codebase has, and which intents are for it, is for
   `crates/alloy-graph/` to say, because the web app needs the same answer.
 - What makes a catalogue sound is for `alloy_graph::catalogue` to say. `validate`
   finds the catalogue and prints. It reads the files on disk when no commit is
@@ -56,6 +56,9 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 - **Never stop a program through the `kill` command.** Use the process group in
   `src/process.rs`. Some versions of that command read a negative number as an
   option, and one such mistake ended every process of a user.
+- **Give every place from the root of the codebase.** A check names places from the
+  folder it was given, which can be below the root. Change only what the protocol
+  says is a place, and never text inside a sentence.
 - **Record nothing that names a person's computer.** What a check says goes
   through `without_places`.
 - Tests do not depend on how long something takes.

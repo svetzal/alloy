@@ -3,6 +3,7 @@
 use alloy_graph::{
     DomainModel, Environment, GraphStore, Inputs, Revision, Scope, TreeEntry,
     domain::check::{Location, Report, Run, Verdict},
+    ecosystems::Project,
     env::{Clock, IdSource, RevisionGateway},
     repository::FOLDER,
     store::{ExportFormat, QueryOutcome},
@@ -126,6 +127,14 @@ pub fn inputs(journal: &Path) -> Inputs {
         atlas: atlas(),
         journal: Some(journal.into()),
         repository: None,
+    }
+}
+
+/// A project in this folder of a codebase, with no other around it.
+pub fn project(folder: &str, ecosystems: &[&str]) -> Project {
+    Project {
+        folder: folder.into(),
+        ..Project::at_root(ecosystems.iter().map(|name| (*name).to_owned()).collect())
     }
 }
 

@@ -9,15 +9,12 @@ use alloy_graph::{
         CodebaseView,
         commands::{self, Command},
     },
-    ecosystems,
+    ecosystems::{self, Project},
     env::{RandomIds, SystemClock},
     git,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// The root of the codebase a command is about.
 pub fn codebase_root(common: &Common) -> Result<PathBuf> {
@@ -106,9 +103,9 @@ impl Session {
         bail!("{NO_RECORDS}")
     }
 
-    /// The ecosystems of the codebase: those its settings name, or those the
+    /// The projects of the codebase: the one its settings describe, or those the
     /// catalogue recognizes.
-    pub fn ecosystems(&self) -> Result<BTreeSet<String>> {
+    pub fn projects(&self) -> Result<Vec<Project>> {
         Ok(ecosystems::of_codebase(&self.catalogue.folder, &self.root, &self.model)?)
     }
 

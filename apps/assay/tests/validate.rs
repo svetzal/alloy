@@ -493,6 +493,17 @@ implies = ['elixir']
 signatures = []
 [cobol]
 signature = []
+[go]
+signatures = [
+  { holds = '' },
+  { holds = 'src/*.go' },
+  { holds = '[' },
+  { holds = '*.go', contains = 'x' },
+  { all = [] },
+  { all = 'go.mod' },
+  { all = [{ file = 'go.mod' }], file = 'x' },
+  { all = [{ file = 'go.mod' }, { folder = 'src' }, { all = [{ glob = '' }] }] },
+]
 ",
         );
     });
@@ -502,9 +513,18 @@ signature = []
         .collect();
     for (found, expected) in in_file.iter().zip([
         "cobol: It cannot be used: unknown field `signature`",
-        "elixir.signatures[1]: It cannot be used: a signature is a file, a file with contains, or a glob.",
-        "elixir.signatures[3]: It cannot be used: a signature is a file, a file with contains, or a glob.",
+        "elixir.signatures[1]: It cannot be used: a signature is one of file, file with contains, glob, holds, and all.",
+        "elixir.signatures[3]: It cannot be used: a signature is one of file, file with contains, glob, holds, and all.",
         "elixir.signatures[4]: It cannot be used: it looks for an empty text.",
+        "go.signatures[1]: It cannot be used: it looks for an empty text.",
+        "go.signatures[2]: It cannot be used: holds is the name of a file in any folder, and 'src/*.go' has a '/'.",
+        "go.signatures[3]: It cannot be used: the holds '[' is not valid",
+        "go.signatures[4]: It cannot be used: a signature is one of file, file with contains, glob, holds, and all.",
+        "go.signatures[5].all: It is empty, so no codebase is recognized by it.",
+        "go.signatures[6]: It cannot be used: invalid type: string \"go.mod\", expected a sequence.",
+        "go.signatures[7]: It cannot be used: a signature is one of file, file with contains, glob, holds, and all.",
+        "go.signatures[8].all[2]: It cannot be used: unknown field `folder`",
+        "go.signatures[8].all[3].all[1]: It cannot be used: it looks for an empty text.",
         "phoenix.signatures: It is empty, so no codebase is recognized by it.",
         "rust.signatures[1]: It cannot be used: unknown field `folder`",
         "rust.signatures[2]: It cannot be used: the file '../Cargo.toml' is not a path inside a codebase.",
@@ -513,10 +533,11 @@ signature = []
         "elixir.implies: It implies itself: elixir, then phoenix, then elixir.",
         "phoenix.implies: It implies itself: phoenix, then elixir, then phoenix.",
         "cobol: No record is in a folder of this name, and no check is for it.",
+        "go: No record is in a folder of this name, and no check is for it.",
     ]) {
         assert!(found.starts_with(expected), "{in_file:#?}");
     }
-    assert_eq!(in_file.len(), 12, "{in_file:#?}");
+    assert_eq!(in_file.len(), 22, "{in_file:#?}");
 }
 
 #[test]

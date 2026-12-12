@@ -3,9 +3,9 @@
 //! Such a command line reads a codebase and a catalogue on one computer, and
 //! talks to no server. This library finds both, reads the catalogue at a commit
 //! through the user's cache, finds an intent by what a person typed, and reads
-//! the settings a person wrote. It also says how an answer leaves the program. How an intent stands, and which ecosystems a
-//! codebase belongs to, is for `alloy-graph` to say. What a command does and
-//! prints is for the command line itself.
+//! the settings a person wrote. It also says how an answer leaves the program. How
+//! an intent stands, and which projects a codebase has, is for `alloy-graph` to
+//! say. What a command does and prints is for the command line itself.
 mod answer;
 pub mod catalogue;
 mod common;

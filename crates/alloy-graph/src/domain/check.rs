@@ -84,7 +84,7 @@ impl Report {
     /// What two checks of one intent found, as one report. The intent is held
     /// only when every check that applies shows it: one that is not held
     /// decides, then one with no verdict, then one that found no fault, then
-    /// one that is held.
+    /// one that is held. Counts of one name are added up.
     #[must_use]
     pub fn and(self, other: Self) -> Self {
         let weight = |report: &Self| match report.verdict {
@@ -112,7 +112,13 @@ impl Report {
                     .join(" ");
             }
             deciding.evidence.extend(also.evidence);
-            deciding.signals.extend(also.signals);
+            for (name, value) in also.signals {
+                let value = match deciding.signals.remove(&name) {
+                    Some(earlier) => together(earlier, value),
+                    None => Some(value),
+                };
+                deciding.signals.extend(value.map(|value| (name, value)));
+            }
             deciding.locations.extend(also.locations);
         }
         deciding
@@ -125,6 +131,23 @@ impl Report {
             _ => self.evidence.iter().filter_map(|text| sentence(text)).collect(),
         };
         (!sentences.is_empty()).then(|| sentences.join(" "))
+    }
+}
+
+/// What two checks that gave a signal of one name counted between them. `None`
+/// when there is no such thing: of a yes and a no, or of two rates.
+fn together(one: Value, other: Value) -> Option<Value> {
+    match (one, other) {
+        (Value::Array(mut items), Value::Array(more)) => {
+            items.extend(more);
+            Some(items.into())
+        }
+        // Only how many a map holds is used, and two can hold the same name.
+        (Value::Object(entries), Value::Object(more)) => Some((entries.len() + more.len()).into()),
+        (Value::Number(one), Value::Number(other)) if one.is_u64() && other.is_u64() => {
+            Some((one.as_u64()? + other.as_u64()?).into())
+        }
+        (one, other) => (one == other).then_some(one),
     }
 }
 
@@ -251,7 +274,8 @@ pub fn measures(signals: &Map<String, Value>) -> Vec<Measure> {
         .collect()
 }
 
-const WHERE: &str = "where";
+/// The field of a signal item that names its place, as `path` or `path:line`.
+pub const WHERE: &str = "where";
 
 /// The kind of a finding that no signal item names: a place and nothing
 /// more.
@@ -633,6 +657,33 @@ mod tests {
         assert_eq!(both.note().as_deref(), Some("one. two."));
         let apart = saw(Verdict::Held, "fine").and(saw(Verdict::NotHeld, "broken"));
         assert_eq!(apart.note().as_deref(), Some("broken."));
+    }
+
+    #[test]
+    fn what_two_checks_counted_is_added_up_and_what_cannot_be_is_left_out() {
+        let counted = |signals: Value| Report {
+            signals: object(signals),
+            ..report(Verdict::Held)
+        };
+        let both = counted(json!({
+            "fakes": ["a"], "lints": {"all": 1}, "files": 12,
+            "traced": true, "typed": true, "rate": 0.5, "only_one": 3
+        }))
+        .and(counted(json!({
+            "fakes": ["a", "b"], "lints": {"all": 1, "style": 2}, "files": 30,
+            "traced": false, "typed": true, "rate": 0.25
+        })));
+        let told: Vec<String> = measures(&both.signals).iter().map(Measure::words).collect();
+        assert_eq!(
+            told,
+            [
+                "fakes: 3",
+                "files: 42",
+                "lints: 3",
+                "only one: 3",
+                "typed: yes"
+            ]
+        );
     }
 
     #[test]

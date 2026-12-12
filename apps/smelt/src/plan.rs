@@ -8,7 +8,7 @@ use alloy_graph::{domain::Guidance, repository::FOLDER};
 use alloy_workbench::{Common, Session, key, session::NO_RECORDS};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::path::PathBuf;
 
 /// The version of the shape of the JSON reports. README.md describes them.
 const VERSION: u32 = 1;
@@ -89,12 +89,12 @@ impl Plan {
         let session = Session::open(common)?;
         let codebase = session.codebase()?;
         // With no records there is no decision, whatever the code is written in.
-        let ecosystems = if codebase.declared {
-            session.ecosystems()?
+        let projects = if codebase.declared {
+            session.projects()?
         } else {
-            BTreeSet::new()
+            vec![]
         };
-        let guidance = session.model.guidance(&ecosystems);
+        let guidance = session.model.guidance(&projects);
         let mut notices = session.notices();
         for intent in &guidance.unknown {
             notices.push(format!(

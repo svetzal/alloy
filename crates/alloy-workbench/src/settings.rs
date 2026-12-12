@@ -1,6 +1,6 @@
 //! `assay.toml`: what only a person can say about a codebase. People write it
-//! and the command lines read it. The ecosystems it can name are read by
-//! [`alloy_graph::ecosystems`], which the web app asks too.
+//! and the command lines read it. What it says about the projects of the codebase
+//! is read by [`alloy_graph::ecosystems`], which the web app asks too.
 use crate::names::Names;
 use alloy_graph::{DomainModel, model::NamedNode};
 use anyhow::{Context, Result, anyhow};
@@ -18,9 +18,12 @@ pub const FILE: &str = alloy_graph::ecosystems::SETTINGS;
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
-    /// Named here so that it is not refused as a word the file does not have.
+    // These two are named here so that they are not refused as words the file
+    // does not have.
     #[serde(rename = "ecosystems")]
     _ecosystems: Option<Vec<String>>,
+    #[serde(rename = "leave_out")]
+    _leave_out: Option<Vec<String>>,
     #[serde(default)]
     check: BTreeMap<String, toml::Table>,
 }

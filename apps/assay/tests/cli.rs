@@ -115,10 +115,16 @@ impl World {
 
     /// Add an intent for Rust whose check prints this answer.
     fn teach_check(&self, name: &str, answer: &str) {
+        self.teach_script(name, &format!("echo '{answer}'"));
+    }
+
+    /// Add an intent for Rust whose check is this shell script. It is given the
+    /// folder to look at as `$2`.
+    fn teach_script(&self, name: &str, body: &str) {
         let script = self.catalogue().join(format!("checks/{name}.sh"));
         // A copy, so it can be run.
         fs::copy(self.catalogue().join("checks/pass.sh"), &script).unwrap();
-        fs::write(script, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
+        fs::write(script, format!("#!/bin/sh\n{body}\n")).unwrap();
         let evidence = format!(
             "evidence = [{{ type = \"static-check\", language = \"rust\", run = \"checks/{name}.sh\" }}]"
         );
@@ -126,7 +132,18 @@ impl World {
     }
 
     fn write(&self, path: &str, text: &str) {
-        fs::write(self.codebase().join(path), text).unwrap();
+        let file = self.codebase().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    /// Put the Rust code in these folders, in place of the root.
+    fn move_to(&self, folders: &[&str]) {
+        for folder in folders {
+            self.write(&format!("{folder}/Cargo.toml"), "[package]\n");
+        }
+        fs::remove_file(self.codebase().join("Cargo.toml")).unwrap();
+        fs::remove_dir_all(self.codebase().join("src")).unwrap();
     }
 
     /// The command, run in the codebase.
@@ -674,6 +691,11 @@ fn settings_that_make_no_sense_are_refused_by_name() {
         ("[check.pases]\nx = 1\n", "team/rust/passes"),
         ("[checks.fails]\nx = 1\n", "checks"),
         ("ecosystems = [\"cobol\"]\n", "'cobol'"),
+        ("leave_out = [\"prototypes\"]\n", "'prototypes', which does not exist"),
+        (
+            "leave_out = [\"src\"]\necosystems = [\"rust\"]\n",
+            "both ecosystems and leave_out",
+        ),
         ("[check.fails]\n[check.\"team/rust/fails\"]\n", "another table"),
     ] {
         world.write("assay.toml", settings);
@@ -702,6 +724,158 @@ fn the_ecosystems_come_from_the_catalogue_or_from_the_settings() {
     assert!(world.refused(&["check"]).contains("ecosystems = [\"rust\"]"));
     // Reading about an intent does not need to know.
     assert!(world.ok(&["show", "fails"]).contains("Whether it runs here is not known"));
+}
+
+#[test]
+fn each_project_is_checked_for_what_it_is_written_in() {
+    let world = World::described();
+    world.write("crates/price/Cargo.toml", "[package]\n");
+    world.write("apps/report/uv.lock", "");
+    world.write("prototypes/go.mod", "module old\n");
+    world.write("assay.toml", "leave_out = [\"prototypes\"]\n");
+    let (_, report) = world.json(&["check"]);
+    assert_eq!(report["ecosystems"], serde_json::json!(["python", "rust", "uv"]));
+    assert_eq!(
+        report["projects"],
+        serde_json::json!([
+            {"folder": ".", "ecosystems": ["rust"]},
+            {"folder": "apps/report", "ecosystems": ["python", "uv"]},
+        ])
+    );
+    // It is held in Rust at the root, and not in Python.
+    let general = entry(&report, "team/general");
+    assert_eq!(general["group"], "undecided_not_held");
+    assert_eq!(general["observation"]["note"], "In apps/report: 1 print macro is used.");
+    assert_eq!(general["observation"]["findings"][0]["path"], "apps/report/src/main.rs");
+    assert_eq!(entry(&report, "team/python/passes")["group"], "undecided_held");
+    // Only the root was asked this.
+    assert_eq!(note(&report, "team/rust/fails"), "1 print macro is used.");
+
+    let text = world.ok(&["check"]);
+    assert!(
+        text.starts_with("Rate card\nChecked 9 intents, on the next commit after "),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nLooked in:\n  The root: rust\n  apps/report: python, uv\n\n"),
+        "{text}"
+    );
+    assert!(world.ok(&["show", "general"]).contains("for python. It runs here."));
+    assert!(
+        no_record(&world.json(&["status"]).1).contains(&"team/python/passes: no_result".into())
+    );
+}
+
+#[test]
+fn one_project_at_the_root_is_told_in_one_line() {
+    let text = World::described().ok(&["check"]);
+    assert!(text.starts_with("Rate card\nChecked 8 intents for rust, at "), "{text}");
+    assert!(!text.contains("Looked in"), "{text}");
+}
+
+#[test]
+fn places_in_a_project_below_the_root_are_told_from_the_root() {
+    let world = World::described();
+    world.move_to(&["apps/price"]);
+    // It names its places in full, which a check should not do, and in part.
+    world.teach_script(
+        "places",
+        r#"cat <<VERDICT
+{
+  "applicable": true, "followed": false,
+  "signals": { "print_macros": [
+    { "macro": "print", "where": "$2/src/a.rs:3" }, { "macro": "dbg", "where": "src/b.rs:4" }
+  ] },
+  "evidence": ["$2/src/a.rs prints, in $2"],
+  "locations": [{ "path": "$2/src/a.rs", "line": 3 }, { "path": "src/b.rs", "line": 4 }]
+}
+VERDICT"#,
+    );
+    let (_, report) = world.json(&["check", "places", "--apply"]);
+    let found = &entry(&report, "team/rust/places")["observation"];
+    let finding = |path, line, value| {
+        serde_json::json!({
+            "kind": "print macro", "value": value, "path": path, "line": line, "detail": null
+        })
+    };
+    assert_eq!(
+        found["findings"],
+        serde_json::json!([
+            finding("apps/price/src/a.rs", 3, "print"),
+            finding("apps/price/src/b.rs", 4, "dbg"),
+        ])
+    );
+    assert_eq!(found["note"], "In apps/price: src/a.rs prints, in apps/price.");
+    let place = world.folder.path().canonicalize().unwrap();
+    assert!(!world.records().contains(place.to_str().unwrap()));
+    let text = world.ok(&["check", "places"]);
+    assert!(text.contains("\nLooked in:\n  apps/price: rust\n"), "{text}");
+
+    // A check that gives no verdict does not name this computer either.
+    let (_, report) = world.json(&["check", "crashes"]);
+    assert_eq!(
+        note(&report, "team/rust/crashes"),
+        "In apps/price: KeyError: no pattern for src/main.rs in the settings."
+    );
+}
+
+#[test]
+fn an_intent_is_held_only_when_every_project_holds_it() {
+    let world = World::described();
+    world.move_to(&["a", "b", "c"]);
+    world.teach_script(
+        "quiet",
+        r#"if [ -f "$2/loud.rs" ]; then
+  echo '{"applicable": true, "followed": false, "signals": {"prints": [{"where": "loud.rs:1"}], "files": 2, "traced": false}, "evidence": ["it prints", "Twice."], "locations": [{"path": "loud.rs", "line": 1}]}'
+else
+  echo '{"applicable": true, "followed": true, "signals": {"prints": [], "files": 1, "traced": true}, "evidence": ["nothing prints"]}'
+fi"#,
+    );
+    let found = |world: &World| {
+        let (_, report) = world.json(&["check", "quiet"]);
+        let found = entry(&report, "team/rust/quiet")["observation"].clone();
+        let paths = found["findings"].as_array().unwrap().iter();
+        let paths: Vec<String> =
+            paths.map(|finding| finding["path"].as_str().unwrap().to_owned()).collect();
+        (found["found"].clone(), found["note"].clone(), found["measures"].clone(), paths)
+    };
+    let measures = |files: u32, prints: u32, traced: bool| {
+        serde_json::json!([
+            {"name": "files", "value": files},
+            {"name": "prints", "value": prints},
+            {"name": "traced", "value": traced},
+        ])
+    };
+    assert_eq!(
+        found(&world),
+        (
+            "held".into(),
+            "In a: nothing prints. In b: nothing prints. In c: nothing prints.".into(),
+            measures(3, 0, true),
+            vec![]
+        )
+    );
+    // The one that does not hold it decides, and is all that is told.
+    world.write("b/loud.rs", "");
+    assert_eq!(
+        found(&world),
+        (
+            "not_held".into(),
+            "In b: it prints. Twice.".into(),
+            measures(2, 1, false),
+            vec!["b/loud.rs".into()]
+        )
+    );
+    world.write("c/loud.rs", "");
+    assert_eq!(
+        found(&world),
+        (
+            "not_held".into(),
+            "In b: it prints. Twice. In c: it prints. Twice.".into(),
+            measures(4, 2, false),
+            vec!["b/loud.rs".into(), "c/loud.rs".into()]
+        )
+    );
 }
 
 #[test]

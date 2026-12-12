@@ -34,8 +34,8 @@ pub fn run(common: &Common, all: bool) -> Result<Answer> {
         .collect();
     let mut notices = session.notices();
     // How each intent stands can be read whatever the codebase is written in.
-    let without_record = match session.ecosystems() {
-        Ok(ecosystems) => Some(session.model.without_record(&ecosystems)),
+    let without_record = match session.projects() {
+        Ok(projects) => Some(session.model.without_record(&projects)),
         Err(error) => {
             notices
                 .push(format!("Which other intents are for this codebase is not known: {error:#}"));

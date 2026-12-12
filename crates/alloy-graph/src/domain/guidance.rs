@@ -7,6 +7,7 @@
 use super::{
     ClaimKind, ClaimRef, Decision, DomainModel, EvidenceView, ExampleView, IntentView, Standing, T,
 };
+use crate::ecosystems::{self, Project};
 use oxigraph::model::NamedNode;
 use std::{
     collections::{BTreeSet, HashSet},
@@ -135,14 +136,17 @@ impl Guide {
 }
 
 impl DomainModel {
-    /// What the open codebase decided about its intents. The ecosystems are
-    /// those of the codebase.
+    /// What the open codebase decided about its intents. The projects are those
+    /// of the codebase.
     ///
     /// An adopted intent is left out when another adopted intent specializes
     /// it, directly or through others, and applies wherever it applies. That
-    /// one stands for it, and says the same thing more exactly. An intent that
-    /// the codebase gave a strategy of its own is never left out.
-    pub fn guidance(&self, ecosystems: &BTreeSet<String>) -> Guidance {
+    /// one stands for it, and says the same thing more exactly. It does so only
+    /// in the projects it is for, so an intent is left out only when one stands
+    /// for it in each project that it is for. An intent that the codebase gave a
+    /// strategy of its own is never left out.
+    pub fn guidance(&self, projects: &[Project]) -> Guidance {
+        let ecosystems = ecosystems::of_all(projects);
         let mut guidance = Guidance::default();
         let mut adopted: Vec<(&Standing, Guide)> = vec![];
         for standing in self.codebase().into_iter().flat_map(|codebase| &codebase.standings) {
@@ -153,7 +157,7 @@ impl DomainModel {
                 guidance.unknown.push(standing.intent.clone());
                 continue;
             };
-            let guide = Guide::of(standing, view, ecosystems);
+            let guide = Guide::of(standing, view, &ecosystems);
             if decision == Decision::Adopted {
                 adopted.push((standing, guide));
             } else {
@@ -166,20 +170,35 @@ impl DomainModel {
             .collect();
         // A damaged catalogue can hold a circle. Nothing in one stands for
         // anything else in it, or all of it would be left out.
-        let stands_for = |specific: usize, other: usize| {
+        let says_more = |specific: usize, other: usize| {
             let ((one, _), (another, _)) = (&adopted[specific], &adopted[other]);
             general[specific].contains(&another.intent)
                 && !general[other].contains(&one.intent)
                 && another.strategy.is_none()
                 && covers(&one.paths, &another.paths)
         };
+        let left_out: Vec<bool> = adopted
+            .iter()
+            .enumerate()
+            .map(|(index, (general, _))| {
+                let more: Vec<&NamedNode> = (0..adopted.len())
+                    .filter(|specific| says_more(*specific, index))
+                    .map(|specific| &adopted[specific].0.intent)
+                    .collect();
+                !more.is_empty()
+                    && projects
+                        .iter()
+                        .filter(|project| self.is_for(&general.intent, project))
+                        .all(|project| more.iter().any(|intent| self.is_for(intent, project)))
+            })
+            .collect();
         for (index, (_, guide)) in adopted.iter().enumerate() {
-            if (0..adopted.len()).any(|specific| stands_for(specific, index)) {
+            if left_out[index] {
                 continue;
             }
             let mut guide = guide.clone();
             for (other, (standing, view)) in adopted.iter().enumerate() {
-                if stands_for(index, other) {
+                if left_out[other] && says_more(index, other) {
                     guide.stand_for(standing, view);
                 }
             }

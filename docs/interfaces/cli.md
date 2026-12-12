@@ -97,7 +97,9 @@ Two more tools work in a repository, without the web app:
 
 - `assay` runs the checks of the catalogue of intents against the code, and
   keeps the repository's `.intent/` records: what the codebase decided about
-  each intent, and what was last found.
+  each intent, and what was last found. It finds the projects of a repository
+  in any folder, such as an app in `apps/web`, and checks each for what it is
+  written in.
   For people who edit the catalogue, it also says whether the catalogue itself
   can be used.
 - `smelt` turns what the codebase decided into guidance for its coding agents: a

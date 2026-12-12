@@ -22,7 +22,7 @@ and `smelt` use it. The `alloy` command line talks to the web app, so it does no
 - **Put a thing here when a second command line needs it.** What one command
   does, and the words it prints, stay with that command line. So do running checks
   and the shape of its JSON.
-- **Decide nothing about intents here.** How an intent stands, which ecosystems
+- **Decide nothing about intents here.** How an intent stands, which projects
   a codebase has and which intents are for it are rules of
   `crates/alloy-graph/`, because the web app needs the same answers.
 - **Never write to the catalogue.** Read it with `alloy_graph::git::read`, which

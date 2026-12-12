@@ -85,8 +85,9 @@ each intent the codebase decided against, with the reason.
   `assay status` shows it.
 - When one adopted intent specializes another, only the more specific one is
   listed, and its details name the other. Both are listed when the specific one
-  applies to fewer paths, or when the codebase gave the general one its own
-  strategy.
+  applies to fewer paths, when the codebase gave the general one its own strategy,
+  or when the specific one is for another ecosystem than a part of the codebase: an
+  intent for Rust says nothing to the part in Elixir.
 - An intent that the catalogue no longer has is left out, and `smelt` says so.
   When the catalogue has none of them, `smelt` stops, because it is probably
   another catalogue.

@@ -10,8 +10,8 @@ use alloy_graph::{
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
-use common::environment;
-use std::{collections::BTreeSet, fs};
+use common::{environment, project};
+use std::fs;
 
 /// A codebase called "sample", and the catalogue its decisions are about.
 struct World {
@@ -83,8 +83,7 @@ impl World {
     }
 
     fn guidance(&self, ecosystems: &[&str]) -> Guidance {
-        let names: BTreeSet<String> = ecosystems.iter().map(|name| (*name).to_owned()).collect();
-        self.model().guidance(&names)
+        self.model().guidance(&[project("", ecosystems)])
     }
 }
 
@@ -257,6 +256,30 @@ fn a_general_intent_stays_where_the_specific_one_does_not_apply() {
     assert_eq!(titles(&world.guidance(&["rust"]).adopted), ["General", "Specific"]);
     world.narrow("team/fakes", &["src/api/v1"]);
     assert_eq!(titles(&world.guidance(&["rust"]).adopted), ["Specific"]);
+}
+
+#[test]
+fn a_general_intent_stays_for_a_project_that_the_specific_one_is_not_for() {
+    let world = World::new(&[
+        ("team/fakes", &titled("General", "")),
+        ("team/rust/fakes", &titled("For Rust", &specializes("team/fakes"))),
+        ("team/go/fakes", &titled("For Go", &specializes("team/fakes"))),
+    ]);
+    world.adopt(&["team/fakes", "team/rust/fakes"]);
+    let mut projects = [project("", &["rust"]), project("tools", &["go"])];
+    let guidance = world.model().guidance(&projects);
+    assert_eq!(titles(&guidance.adopted), ["For Rust", "General"]);
+    assert!(guidance.adopted[0].stands_for.is_empty());
+
+    // With one for each project, nothing is left for the general one to say.
+    world.adopt(&["team/go/fakes"]);
+    let guidance = world.model().guidance(&projects);
+    assert_eq!(titles(&guidance.adopted), ["For Go", "For Rust"]);
+    assert!(guidance.adopted.iter().all(|guide| guide.stands_for == ["General"]));
+
+    projects[1] = project("tools", &["python"]);
+    let guidance = world.model().guidance(&projects);
+    assert_eq!(titles(&guidance.adopted), ["For Go", "For Rust", "General"]);
 }
 
 #[test]

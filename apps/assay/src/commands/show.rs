@@ -4,7 +4,10 @@ use crate::{
     json,
     words::{self, line},
 };
-use alloy_graph::domain::{ClaimKind, IntentView, Standing, close};
+use alloy_graph::{
+    domain::{ClaimKind, IntentView, Standing, close},
+    ecosystems::of_all,
+};
 use alloy_workbench::{Common, Names, Session, Settings, key, settings::FILE};
 use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
@@ -17,10 +20,11 @@ pub fn run(common: &Common, intent: &str) -> Result<Answer> {
     let settings = Settings::read(&session.root, &session.model)?;
     let mut notices = session.notices();
     // Why an intent matters can be read whatever the codebase is written in.
-    let ecosystems = session.ecosystems().unwrap_or_else(|error| {
+    let projects = session.projects().unwrap_or_else(|error| {
         notices.push(format!("Which checks would run is not known: {error:#}"));
-        BTreeSet::new()
+        vec![]
     });
+    let ecosystems = of_all(&projects);
     let standing = session.model.standing(&intent).ok_or_else(|| {
         anyhow!("{} is named in the records, and nothing says what it is", key(&intent))
     })?;

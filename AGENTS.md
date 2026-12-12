@@ -45,7 +45,7 @@ context:**
   `.intent/guidance.md`. It talks to no server.
 - **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
   built from the catalogue and a repository's `.intent/` records, and the read
-  model. It also says which ecosystems a codebase has and which intents are for
+  model. It also says which projects a codebase has and which intents are for
   it.
 - **`crates/alloy-workbench/`** is what the command lines that work beside the
   code share: the common options, the catalogue at a commit, the settings file

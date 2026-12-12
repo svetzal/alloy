@@ -126,14 +126,22 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 
 ### Which intents are for a codebase
 
-- `ecosystems::of_codebase` says which ecosystems a codebase has. It reads the
-  catalogue's `ecosystems.toml`, the root of the codebase, and the `ecosystems`
-  of its `assay.toml`, which a person wrote and which wins. It is here so that
-  the web app and the command lines give one answer. It only reads.
-- `DomainModel::intents_for` is the one rule for "for this codebase": the general
-  intents and those of its ecosystems. A general intent is left out when one for
-  the codebase specializes it, because that one stands for it. An intent in a
-  nested ecosystem needs each ecosystem it is nested in.
+- `ecosystems::of_codebase` says which projects a codebase has: folders, each with
+  what it is written in. It reads the catalogue's `ecosystems.toml`, the folders of
+  the codebase, and the `ecosystems` and `leave_out` of its `assay.toml`, which a
+  person wrote. With `ecosystems` there, the codebase is one project at its root. It
+  is here so that the web app and the command lines give one answer. It only reads.
+- The outermost folder with an ecosystem stands for it in everything below it. An
+  inner folder is a project only when it adds an ecosystem, and `Project::checked`
+  has only those it adds.
+- Which folders are entered is decided in `ecosystems/files.rs` and nowhere else.
+  The answer depends on the files of the codebase alone: never on git being there or
+  on what a person set for themselves.
+- `DomainModel::intents_for` is the one rule for "for this codebase": the intents for
+  any of its projects. For a project, they are the general intents and those of its
+  ecosystems. A general intent is left out when one for the project specializes it,
+  because that one stands for it. An intent in a nested ecosystem needs each
+  ecosystem it is nested in, in one project (`DomainModel::is_for`).
 - `DomainModel::without_record` lists the intents that have neither a decision
   nor an observation: those that nothing checks, and those with a check and no
   recorded result. An intent with a check for the codebase is listed even when
@@ -160,9 +168,10 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   and what it decided against. What was put off and what nobody decided about are
   left out. So is everything a check found: the types have no place for it.
 - An adopted intent that another adopted one specializes is left out, because
-  that one stands for it, but only where that one applies too. What the codebase
-  itself said of the one left out moves to the one that stands for it. One that
-  the codebase gave its own strategy stays.
+  that one stands for it, but only where that one applies too: on the same paths,
+  and in each project that the one left out is for. What the codebase itself said
+  of the one left out moves to the one that stands for it. One that the codebase
+  gave its own strategy stays.
 - Guidance is worked out when it is asked for. Do not store it.
 
 ### The intent model
@@ -210,8 +219,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   `journal`, `edit` (the pending change set), `store` (build, apply, query,
   views), `repository` (reading and writing a repository's Turtle records),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
-  that reads them), `env` (injected effects), `ecosystems` (what a codebase is
-  written in), `catalogue` (what is wrong in a catalogue), `domain` and `report` (one codebase as plain data for a page; it
+  that reads them), `env` (injected effects), `ecosystems` (the projects of a
+  codebase and what each is written in), `catalogue` (what is wrong in a catalogue), `domain` and `report` (one codebase as plain data for a page; it
   copies from the read model and decides nothing).
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still

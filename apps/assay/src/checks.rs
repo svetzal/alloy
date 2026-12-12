@@ -1,17 +1,22 @@
 //! Choosing the checks to run, and running them.
 //!
 //! A check is a program in the catalogue. It is run from the root of the
-//! catalogue as `<run> --workspace <codebase> --config <json file>`. It answers
-//! with one JSON document on standard output and the exit code 0. Anything else
-//! means that it gave no verdict, and the first line on standard error is why.
+//! catalogue as `<run> --workspace <folder> --config <json file>`, once for each
+//! project of the codebase that its language starts in. It answers with one JSON
+//! document on standard output and the exit code 0. Anything else means that it
+//! gave no verdict, and the first line on standard error is why.
+//!
+//! The places it names are relative to the folder it was given. They are
+//! reported relative to the root of the codebase.
 use crate::process::{self, Ending};
 use alloy_graph::{
     DomainModel,
     catalogue::check_program,
     domain::{
         Decision, LeftOut,
-        check::{Location, Report, Verdict},
+        check::{Location, Report, Verdict, WHERE},
     },
+    ecosystems::Project,
     model::NamedNode,
 };
 use alloy_workbench::{Names, Settings, key};
@@ -20,7 +25,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         Mutex,
@@ -30,7 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// One check to run.
+/// One check to run on one project.
 #[derive(Debug, Clone)]
 pub struct Check {
     /// The intent it checks.
@@ -38,12 +43,13 @@ pub struct Check {
     answers: NamedNode,
     required: Option<bool>,
     run: String,
+    project: Project,
 }
 
 /// What a run looks at, and what it does not.
 #[derive(Debug, Default)]
 pub struct Selection {
-    /// The checks to run, by intent.
+    /// The checks to run, by intent and then by project.
     pub checks: Vec<Check>,
     /// The intents this codebase adopted that nothing here checks, and why.
     pub not_checked: Vec<(NamedNode, String)>,
@@ -51,24 +57,24 @@ pub struct Selection {
     pub left_out: Vec<(NamedNode, LeftOut)>,
 }
 
-fn checks_of(model: &DomainModel, intent: &NamedNode, ecosystems: &BTreeSet<String>) -> Vec<Check> {
-    model
-        .intent(intent)
-        .into_iter()
-        .flat_map(|view| view.evidence)
-        .filter(|evidence| evidence.runs_in(ecosystems))
-        .filter_map(|evidence| {
-            Some(Check {
+fn checks_of(model: &DomainModel, intent: &NamedNode, projects: &[Project]) -> Vec<Check> {
+    let evidence = model.intent(intent).map(|view| view.evidence).unwrap_or_default();
+    let mut checks = vec![];
+    for project in projects {
+        for item in evidence.iter().filter(|item| item.runs_in(&project.checked)) {
+            checks.extend(item.run.clone().map(|run| Check {
                 intent: intent.clone(),
-                answers: evidence.iri,
-                required: evidence.required,
-                run: evidence.run?,
-            })
-        })
-        .collect()
+                answers: item.iri.clone(),
+                required: item.required,
+                run,
+                project: project.clone(),
+            }));
+        }
+    }
+    checks
 }
 
-/// Why nothing checks an intent in a codebase of these ecosystems.
+/// Why nothing checks an intent in this codebase.
 fn why_no_check(model: &DomainModel, intent: &NamedNode) -> String {
     if model.is_local(intent) {
         return "It is this codebase's own, and has no check.".into();
@@ -91,17 +97,13 @@ fn why_no_check(model: &DomainModel, intent: &NamedNode) -> String {
 }
 
 /// Choose the checks to run. With names, those and no others, whatever was
-/// decided about them. Without, every check for these ecosystems apart from
+/// decided about them. Without, every check for these projects apart from
 /// those of intents that how they stand leaves out.
-pub fn select(
-    model: &DomainModel,
-    ecosystems: &BTreeSet<String>,
-    named: &[String],
-) -> Result<Selection> {
+pub fn select(model: &DomainModel, projects: &[Project], named: &[String]) -> Result<Selection> {
     let mut selection = Selection::default();
     if !named.is_empty() {
         for intent in Names::of(model).find_all(named)? {
-            let checks = checks_of(model, &intent, ecosystems);
+            let checks = checks_of(model, &intent, projects);
             if checks.is_empty() {
                 bail!(
                     "nothing checks '{}' in this codebase. {} To see how it is meant to be shown, run: assay show {0}",
@@ -114,7 +116,7 @@ pub fn select(
         return Ok(selection);
     }
     for row in model.intent_rows() {
-        let checks = checks_of(model, &row.iri, ecosystems);
+        let checks = checks_of(model, &row.iri, projects);
         if checks.is_empty() {
             continue;
         }
@@ -187,6 +189,60 @@ impl Answer {
     }
 }
 
+/// Put together the reports with the same key, where the first of them is.
+fn merged<K: PartialEq>(reports: impl IntoIterator<Item = (K, Report)>) -> Vec<(K, Report)> {
+    let mut merged: Vec<(K, Report)> = vec![];
+    for (key, report) in reports {
+        match merged.iter().position(|(earlier, _)| *earlier == key) {
+            Some(at) => {
+                let (key, earlier) = merged.remove(at);
+                merged.insert(at, (key, earlier.and(report)));
+            }
+            None => merged.push((key, report)),
+        }
+    }
+    merged
+}
+
+/// Say at the start of what a report says which project it is about.
+fn naming(mut report: Report, project: &Project) -> Report {
+    let first = match &mut report.verdict {
+        Verdict::NoVerdict(reason) => Some(reason),
+        _ => report.evidence.iter_mut().find(|text| !text.trim().is_empty()),
+    };
+    if let Some(text) = first {
+        *text = if project.is_root() {
+            format!("At the root: {text}")
+        } else {
+            format!("In {}: {text}", project.place())
+        };
+    }
+    report
+}
+
+/// One report for each intent, from one for each check. What is said about a
+/// project below the root names its folder, and so does what is said about the
+/// root when the intent was checked elsewhere too.
+fn by_intent(checks: &[Check], reports: Vec<Report>) -> Vec<Report> {
+    let of_projects = merged(
+        checks
+            .iter()
+            .zip(reports)
+            .map(|(check, report)| ((&check.intent, &check.project), report)),
+    );
+    let checked: Vec<&NamedNode> = of_projects.iter().map(|((intent, _), _)| *intent).collect();
+    let named = of_projects.into_iter().map(|((intent, project), report)| {
+        let once = checked.iter().filter(|other| **other == intent).count() == 1;
+        let report = if project.is_root() && once {
+            report
+        } else {
+            naming(report, project)
+        };
+        (intent, report)
+    });
+    merged(named).into_iter().map(|(_, report)| report).collect()
+}
+
 impl Runner<'_> {
     /// Run checks side by side, and give one report for each intent in the
     /// order of the checks. `done` is told how many have finished.
@@ -222,17 +278,7 @@ impl Runner<'_> {
         let mut reports =
             reports.into_inner().map_err(|_| anyhow::anyhow!("a check could not be run"))?;
         reports.sort_by_key(|(index, _)| *index);
-        let mut merged: Vec<Report> = vec![];
-        for (_, report) in reports {
-            match merged.iter().position(|earlier| earlier.intent == report.intent) {
-                Some(at) => {
-                    let earlier = merged.remove(at);
-                    merged.insert(at, earlier.and(report));
-                }
-                None => merged.push(report),
-            }
-        }
-        Ok(merged)
+        Ok(by_intent(checks, reports.into_iter().map(|(_, report)| report).collect()))
     }
 
     fn one(&self, check: &Check, settings: &Path) -> Report {
@@ -261,10 +307,11 @@ impl Runner<'_> {
     /// Run one check and read its answer, or say why there is none.
     fn answer(&self, check: &Check, settings: &Path) -> Result<Answer, String> {
         let program = check_program(self.catalogue, &check.run)?;
+        let workspace = self.workspace(&check.project);
         let mut command = Command::new(program);
         command
             .arg("--workspace")
-            .arg(self.codebase)
+            .arg(&workspace)
             .arg("--config")
             .arg(settings)
             .current_dir(self.catalogue)
@@ -273,7 +320,7 @@ impl Runner<'_> {
             .env("PYTHONDONTWRITEBYTECODE", "1");
         let started = Instant::now();
         let ending = process::run(&mut command, || started.elapsed() >= self.timeout);
-        let plain = |text: &str| self.without_places(text, settings);
+        let plain = |text: &str| self.without_places(text, &check.project, settings);
         let (code, output, errors) = match ending {
             Ending::Exited {
                 code,
@@ -316,15 +363,51 @@ impl Runner<'_> {
         let garbage =
             |error: serde_json::Error| format!("The check did not print a verdict: {error}");
         let mut answer: Value = serde_json::from_slice(&output).map_err(garbage)?;
+        self.place_from_root(&mut answer, &workspace);
         every_text(&mut answer, &plain);
         serde_json::from_value(answer).map_err(garbage)
     }
 
+    /// The folder of a project, in full.
+    fn workspace(&self, project: &Project) -> PathBuf {
+        // Joining an empty path would add a separator at the end.
+        self.codebase.iter().chain(&project.folder).collect()
+    }
+
+    /// Make the places in an answer relative to the root of the codebase. They
+    /// are the paths of its locations and the `where` of its signal items,
+    /// which are read as places. A path inside a sentence is left as it is.
+    fn place_from_root(&self, answer: &mut Value, workspace: &Path) {
+        let of_list = |list: &mut Value, field: &str| {
+            for item in list.as_array_mut().into_iter().flatten() {
+                if let Some(Value::String(place)) = item.get_mut(field)
+                    && let Ok(inside) = workspace.join(&*place).strip_prefix(self.codebase)
+                {
+                    *place = inside.to_string_lossy().into_owned();
+                }
+            }
+        };
+        if let Some(locations) = answer.get_mut("locations") {
+            of_list(locations, "path");
+        }
+        let signals = answer.get_mut("signals").and_then(Value::as_object_mut);
+        for signal in signals.into_iter().flat_map(Map::values_mut) {
+            of_list(signal, WHERE);
+        }
+    }
+
     /// Text without the full paths of this computer. What a check says is
-    /// recorded in a repository that others read.
-    fn without_places(&self, text: &str, settings: &Path) -> String {
+    /// recorded in a repository that others read. A path inside the project is
+    /// then relative to it, like the others in what the check says.
+    fn without_places(&self, text: &str, project: &Project, settings: &Path) -> String {
         let mut text = text.replace(&*settings.to_string_lossy(), "the settings");
+        let folder = if project.is_root() {
+            "the codebase".into()
+        } else {
+            project.place()
+        };
         for (place, words) in [
+            (&*self.workspace(project), &*folder),
             (self.codebase, "the codebase"),
             (self.catalogue, "the catalogue"),
         ] {

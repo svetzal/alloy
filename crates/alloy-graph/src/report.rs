@@ -37,7 +37,7 @@ pub struct CodebaseReport {
     /// by title.
     pub intents: Vec<IntentReport>,
     /// The intents for this codebase that nothing is recorded about, by reason,
-    /// then category, then title. When the ecosystems of the codebase are not
+    /// then category, then title. When what the codebase is written in is not
     /// known, this is why, for the person who asked.
     pub without_record: Result<Vec<WithoutRecordReport>, String>,
     /// Catalogue records that could not be read, so nothing is known of them.
@@ -249,8 +249,8 @@ pub fn read_codebase(
         revision: codebase.revision.clone(),
         intents: codebase.standings.iter().map(|standing| intent(&model, standing)).collect(),
         without_record: ecosystems::of_codebase(catalogue, repository, &model)
-            .map(|ecosystems| {
-                model.without_record(&ecosystems).into_iter().map(without_record).collect()
+            .map(|projects| {
+                model.without_record(&projects).into_iter().map(without_record).collect()
             })
             // An error ends without a full stop, for a command line to go on
             // from. This one is shown as a sentence.

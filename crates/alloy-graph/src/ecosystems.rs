@@ -1,10 +1,17 @@
-//! Which ecosystems a codebase belongs to.
+//! Which projects a codebase has, and the ecosystems each is written in.
 //!
 //! The catalogue says how to recognize each ecosystem, in `ecosystems.toml` at
-//! its root. An ecosystem is there when any of its signatures is, and then so
-//! is every ecosystem it implies. Only the root of the codebase is looked at.
-//! When a person named the ecosystems in the codebase's settings file, those
-//! stand in place of what the catalogue recognizes.
+//! its root. An ecosystem is in a folder when any of its signatures is, and then
+//! so is every ecosystem it implies. Every folder of the codebase is tried, apart
+//! from those that [`files`] does not enter and those that a person left out.
+//!
+//! The outermost folder with an ecosystem stands for that ecosystem in
+//! everything below it, because a check reads the whole tree it is given. So a
+//! folder inside a project is a project of its own only when it adds an
+//! ecosystem.
+//!
+//! When a person named the ecosystems in the codebase's settings file, the whole
+//! codebase is one project of those, and nothing is looked for.
 //!
 //! This only reads. It is here so that a page and a command line agree about
 //! which intents are for a codebase.
@@ -13,20 +20,68 @@ use crate::{
     domain::DomainModel,
     error::Error,
 };
+use files::Files;
 use glob::Pattern;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
+
+mod files;
 
 /// The file in the catalogue that declares the ecosystems.
 pub const FILE: &str = "ecosystems.toml";
 
 /// The file at the root of a codebase where people write what only a person
-/// can say about it. Only its `ecosystems` are read here.
+/// can say about it. Only `ecosystems` and `leave_out` are read here.
 pub const SETTINGS: &str = "assay.toml";
+
+/// A folder of a codebase that is written in something the folders around it
+/// are not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    /// The folder, by its path from the root of the codebase. Empty for the
+    /// root.
+    pub folder: PathBuf,
+    /// Every ecosystem it is written in.
+    pub ecosystems: BTreeSet<String>,
+    /// Those of its ecosystems that no project around it has. Checks for these
+    /// run on this folder. Checks for the others run on a folder around it, and
+    /// see this one too.
+    pub checked: BTreeSet<String>,
+}
+
+impl Project {
+    /// A codebase that is one project, at its root.
+    pub fn at_root(ecosystems: BTreeSet<String>) -> Self {
+        Self {
+            folder: PathBuf::new(),
+            checked: ecosystems.clone(),
+            ecosystems,
+        }
+    }
+
+    /// True when its folder is the root of the codebase.
+    pub fn is_root(&self) -> bool {
+        self.folder.as_os_str().is_empty()
+    }
+
+    /// The path of its folder from the root, with "." for the root.
+    pub fn place(&self) -> String {
+        if self.is_root() {
+            return ".".into();
+        }
+        let parts: Vec<_> = self.folder.iter().map(|part| part.to_string_lossy()).collect();
+        parts.join("/")
+    }
+}
+
+/// The ecosystems of a whole codebase: those of all its projects.
+pub fn of_all(projects: &[Project]) -> BTreeSet<String> {
+    projects.iter().flat_map(|project| &project.ecosystems).cloned().collect()
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,31 +91,46 @@ struct Ecosystem {
     signatures: Vec<Signature>,
 }
 
-/// One way to recognize an ecosystem.
+/// One way to recognize an ecosystem in a folder.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Signature {
-    /// A file or folder that exists, by its path from the root.
+    /// A file or folder that exists, by its path from the folder.
     file: Option<String>,
     /// Text that the file holds.
     contains: Option<String>,
-    /// A pattern that the name of something at the root matches.
+    /// A pattern that the name of something in the folder matches.
     glob: Option<String>,
+    /// A pattern that the name of a file in the folder or below it matches.
+    holds: Option<String>,
+    /// Signatures that are all there.
+    all: Option<Vec<Signature>>,
 }
 
 /// What a signature looks for.
 enum Predicate<'a> {
     /// A file or folder, and the text it holds when that matters.
     File(&'a str, Option<&'a str>),
-    /// Something at the root with a name that matches.
+    /// Something in the folder with a name that matches.
     Glob(Pattern),
+    /// A file in the folder or below it with a name that matches.
+    Holds(Pattern),
+    /// Each of these.
+    All(Vec<Predicate<'a>>),
 }
+
+const NOT_A_SIGNATURE: &str =
+    "a signature is one of file, file with contains, glob, holds, and all";
 
 impl Signature {
     /// What it looks for. Fails, and says why, when it is not a signature.
     fn predicate(&self) -> Result<Predicate<'_>, String> {
-        match (&self.file, &self.contains, &self.glob) {
-            (Some(file), text, None) => {
+        let pattern = |kind: &str, pattern: &str| {
+            Pattern::new(pattern)
+                .map_err(|error| format!("the {kind} '{pattern}' is not valid: {error}"))
+        };
+        match (&self.file, &self.contains, &self.glob, &self.holds, &self.all) {
+            (Some(file), text, None, None, None) => {
                 let inside = Path::new(file)
                     .components()
                     .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
@@ -69,27 +139,33 @@ impl Signature {
                 }
                 Ok(Predicate::File(file, text.as_deref()))
             }
-            (None, None, Some(pattern)) => Pattern::new(pattern)
-                .map(Predicate::Glob)
-                .map_err(|error| format!("the glob '{pattern}' is not valid: {error}")),
-            _ => Err("a signature is a file, a file with contains, or a glob".into()),
+            (None, None, Some(name), None, None) => pattern("glob", name).map(Predicate::Glob),
+            (None, None, None, Some(name), None) if name.contains('/') => {
+                Err(format!("holds is the name of a file in any folder, and '{name}' has a '/'"))
+            }
+            (None, None, None, Some(name), None) => pattern("holds", name).map(Predicate::Holds),
+            (None, None, None, None, Some(all)) if all.is_empty() => Err("all is empty".into()),
+            (None, None, None, None, Some(all)) => {
+                all.iter().map(Self::predicate).collect::<Result<_, _>>().map(Predicate::All)
+            }
+            _ => Err(NOT_A_SIGNATURE.into()),
         }
     }
+}
 
-    /// True when the codebase has it. Fails, and says why, when it is not a
-    /// signature.
-    fn is_there(&self, root: &Path) -> Result<bool, String> {
-        Ok(match self.predicate()? {
-            Predicate::File(file, None) => root.join(file).exists(),
-            Predicate::File(file, Some(text)) => {
-                fs::read_to_string(root.join(file)).is_ok_and(|content| content.contains(text))
-            }
-            Predicate::Glob(pattern) => fs::read_dir(root)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|entry| pattern.matches(&entry.file_name().to_string_lossy())),
-        })
+impl Predicate<'_> {
+    /// True when a folder has what this looks for.
+    fn is_in(&self, files: &Files, folder: &Path) -> bool {
+        match self {
+            Self::File(file, None) => files.find(folder, file).is_some(),
+            Self::File(file, Some(text)) => files
+                .find(folder, file)
+                .and_then(|file| fs::read_to_string(file).ok())
+                .is_some_and(|content| content.contains(text)),
+            Self::Glob(name) => files.has(folder, name),
+            Self::Holds(name) => files.holds(folder, name),
+            Self::All(all) => all.iter().all(|one| one.is_in(files, folder)),
+        }
     }
 }
 
@@ -98,6 +174,8 @@ impl Signature {
 #[derive(Debug, Default, Deserialize)]
 struct Settings {
     ecosystems: Option<Vec<String>>,
+    #[serde(default)]
+    leave_out: Vec<String>,
 }
 
 fn unusable(file: &str, why: impl std::fmt::Display) -> Error {
@@ -153,7 +231,8 @@ pub(crate) fn examine(text: &str) -> Result<(Declared, Vec<Fault>), Fault> {
     for (name, mut value) in tables {
         // Each signature is read alone, so that one at fault hides no other.
         if let Some(signatures) = value.get_mut("signatures").and_then(toml::Value::as_array_mut) {
-            faults.extend(signature_faults(&name, std::mem::take(signatures)));
+            let field = format!("{name}.signatures");
+            faults.extend(signature_faults(&field, std::mem::take(signatures)));
         }
         match value.try_into::<Ecosystem>() {
             Ok(ecosystem) => {
@@ -189,37 +268,48 @@ pub(crate) fn examine(text: &str) -> Result<(Declared, Vec<Fault>), Fault> {
     Ok((Declared { names, readable }, faults))
 }
 
-const SIGNATURE: &str = "Give at least one of { file = \"NAME\" }, { file = \"NAME\", contains = \"TEXT\" } and { glob = \"PATTERN\" }.";
+const SIGNATURE: &str = "Give at least one of { file = \"NAME\" }, { file = \"NAME\", contains = \"TEXT\" }, { glob = \"PATTERN\" }, { holds = \"PATTERN\" } and { all = [SIGNATURE, SIGNATURE] }.";
 
-fn signature_faults(name: &str, signatures: Vec<toml::Value>) -> Vec<Fault> {
+/// What is wrong in a list of signatures, which is this field.
+fn signature_faults(field: &str, signatures: Vec<toml::Value>) -> Vec<Fault> {
     if signatures.is_empty() {
         return vec![Fault::in_field(
-            format!("{name}.signatures"),
+            field,
             "It is empty, so no codebase is recognized by it.",
             SIGNATURE,
         )];
     }
-    let check = |value: toml::Value| -> Result<(), String> {
-        let signature: Signature =
-            value.try_into().map_err(|error: toml::de::Error| plain(error.message()))?;
-        signature.predicate().map_err(|why| plain(&why))?;
-        if [&signature.contains, &signature.glob]
-            .iter()
-            .any(|text| text.as_deref() == Some(""))
-        {
-            return Err("it looks for an empty text.".into());
-        }
-        Ok(())
+    let numbered = |(index, value)| signature_fault(&format!("{field}[{}]", index + 1), value);
+    signatures.into_iter().enumerate().flat_map(numbered).collect()
+}
+
+fn signature_fault(field: &str, value: toml::Value) -> Vec<Fault> {
+    let fault = |why: String| {
+        vec![Fault::in_field(
+            field,
+            format!("It cannot be used: {why}"),
+            SIGNATURE,
+        )]
     };
-    signatures
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, value)| {
-            let why = check(value).err()?;
-            let field = format!("{name}.signatures[{}]", index + 1);
-            Some(Fault::in_field(field, format!("It cannot be used: {why}"), SIGNATURE))
-        })
-        .collect()
+    // Each signature inside another is looked at alone too.
+    if let Some(toml::Value::Array(all)) = value.get("all") {
+        if value.as_table().is_some_and(|table| table.len() > 1) {
+            return fault(plain(NOT_A_SIGNATURE));
+        }
+        return signature_faults(&format!("{field}.all"), all.clone());
+    }
+    let signature: Signature = match value.try_into() {
+        Ok(signature) => signature,
+        Err(error) => return fault(plain(toml::de::Error::message(&error))),
+    };
+    if let Err(why) = signature.predicate() {
+        return fault(plain(&why));
+    }
+    let texts = [&signature.contains, &signature.glob, &signature.holds];
+    if texts.iter().any(|text| text.as_deref() == Some("")) {
+        return fault("it looks for an empty text.".into());
+    }
+    vec![]
 }
 
 impl Ecosystems {
@@ -239,21 +329,34 @@ impl Ecosystems {
         Ok(Self(declared))
     }
 
-    /// The ecosystems whose signatures a codebase has, with all they imply.
-    fn detect(&self, root: &Path) -> Result<BTreeSet<String>, Error> {
-        let mut found = vec![];
+    /// The projects of a codebase with these files, the outer before the inner.
+    fn projects(&self, files: &Files) -> Result<Vec<Project>, Error> {
+        let mut signatures = vec![];
         for (name, ecosystem) in &self.0 {
             for signature in &ecosystem.signatures {
-                if signature
-                    .is_there(root)
-                    .map_err(|why| unusable_declaration(format!("{name}: {why}")))?
-                {
-                    found.push(name.clone());
-                    break;
-                }
+                let predicate = signature
+                    .predicate()
+                    .map_err(|why| unusable_declaration(format!("{name}: {why}")))?;
+                signatures.push((name, predicate));
             }
         }
-        Ok(self.with_implied(found))
+        let mut projects: Vec<Project> = vec![];
+        for folder in files.folders() {
+            let found = signatures.iter().filter(|(_, predicate)| predicate.is_in(files, folder));
+            let ecosystems = self.with_implied(found.map(|(name, _)| (*name).clone()).collect());
+            let mut checked = ecosystems.clone();
+            for around in projects.iter().filter(|project| folder.starts_with(&project.folder)) {
+                checked.retain(|name| !around.ecosystems.contains(name));
+            }
+            if !checked.is_empty() {
+                projects.push(Project {
+                    folder: folder.to_owned(),
+                    ecosystems,
+                    checked,
+                });
+            }
+        }
+        Ok(projects)
     }
 
     /// These ecosystems and every one they imply.
@@ -269,22 +372,61 @@ impl Ecosystems {
     }
 }
 
-/// The ecosystems of a codebase: those a person named in its settings, or
-/// those the catalogue recognizes, with every one they imply. The model is of
-/// the catalogue.
+/// The folders in which a person said to look for no project, in full. `root` is
+/// in full too.
+fn left_out(root: &Path, named: &[String]) -> Result<BTreeSet<PathBuf>, Error> {
+    named
+        .iter()
+        .map(|name| {
+            let refused = |why: &str| {
+                unusable(
+                    SETTINGS,
+                    format!(
+                        "leave_out names '{name}', {why}. Name each folder by its path from the root of the codebase, such as prototypes"
+                    ),
+                )
+            };
+            if Path::new(name).is_absolute() {
+                return Err(refused("which is not a path from the root of the codebase"));
+            }
+            let folder =
+                root.join(name).canonicalize().map_err(|_| refused("which does not exist"))?;
+            if folder == root {
+                return Err(refused("which is the root itself"));
+            }
+            if !folder.starts_with(root) {
+                return Err(refused("which is not inside the codebase"));
+            }
+            if !folder.is_dir() {
+                return Err(refused("which is not a folder"));
+            }
+            Ok(folder)
+        })
+        .collect()
+}
+
+/// The projects of a codebase, the outer before the inner. There is one at its
+/// root with the ecosystems that a person named in its settings, or there are
+/// those that the catalogue recognizes. The model is of the catalogue.
 ///
 /// It fails, with what to do next, when nothing is recognized, when a person
-/// named an ecosystem that the catalogue does not have, and when either file
-/// cannot be used.
+/// named an ecosystem that the catalogue does not have or a folder that cannot
+/// be left out, and when either file cannot be used.
 pub fn of_codebase(
     catalogue: &Path,
     codebase: &Path,
     model: &DomainModel,
-) -> Result<BTreeSet<String>, Error> {
+) -> Result<Vec<Project>, Error> {
     let declared = Ecosystems::read(catalogue)?;
     let settings: Settings =
         read(&codebase.join(SETTINGS), |error: String| unusable(SETTINGS, error))?;
     if let Some(named) = settings.ecosystems {
+        if !settings.leave_out.is_empty() {
+            return Err(unusable(
+                SETTINGS,
+                "it has both ecosystems and leave_out. Where ecosystems says what the whole codebase is written in, no projects are looked for, so there is nothing to leave out. Take one of the two out",
+            ));
+        }
         let mut known = model.checked_languages();
         known.extend(declared.0.keys().cloned());
         if let Some(unknown) = named.iter().find(|name| !known.contains(*name)) {
@@ -294,13 +436,15 @@ pub fn of_codebase(
                 known.join(", ")
             )));
         }
-        return Ok(declared.with_implied(named));
+        return Ok(vec![Project::at_root(declared.with_implied(named))]);
     }
-    let found = declared.detect(codebase)?;
-    if found.is_empty() {
+    let root = codebase.canonicalize().map_err(|error| Error::io(codebase, error))?;
+    let left_out = left_out(&root, &settings.leave_out)?;
+    let projects = declared.projects(&Files::of(&root, left_out))?;
+    if projects.is_empty() {
         return Err(Error::Reading(format!(
-            "the catalogue does not recognize what this codebase is written in, so there is no telling which intents and checks are for it. To name it, write a line such as ecosystems = [\"rust\"] in {SETTINGS} at the root of the codebase"
+            "the catalogue does not recognize what this codebase is written in, at its root or in a folder below it, so there is no telling which intents and checks are for it. To name it, write a line such as ecosystems = [\"rust\"] in {SETTINGS} at the root of the codebase"
         )));
     }
-    Ok(found)
+    Ok(projects)
 }

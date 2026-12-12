@@ -3,9 +3,10 @@
 //!
 //! A list of how intents stand has only those with a record. Without this one,
 //! an intent that nothing checks and nobody decided about would not be seen.
-//! It is worked out from the model and the ecosystems of the codebase, and
+//! It is worked out from the model and the projects of the codebase, and
 //! never stored.
 use super::{DomainModel, EvidenceView, IntentRow, T, intent_key};
+use crate::ecosystems::{self, Project};
 use oxigraph::model::NamedNode;
 use std::collections::{BTreeSet, HashSet};
 
@@ -58,54 +59,58 @@ impl DomainModel {
             .collect()
     }
 
-    /// The shared intents for a codebase of these ecosystems: the general ones
-    /// and those of the ecosystems. An intent in a nested ecosystem needs each
-    /// ecosystem it is nested in. A general intent that one for the ecosystems
-    /// specializes is left out, because that one stands for it.
-    pub fn intents_for(&self, ecosystems: &BTreeSet<String>) -> Vec<&IntentRow> {
-        let in_place: Vec<(&IntentRow, bool)> = self
-            .intent_rows
-            .iter()
-            .filter_map(|row| {
-                let key = intent_key(&row.iri).unwrap_or_default();
-                let folders = folders_of_key(&key);
-                folders
-                    .iter()
-                    .all(|folder| ecosystems.contains(*folder))
-                    .then_some((row, folders.is_empty()))
-            })
-            .collect();
-        let specialized: HashSet<&NamedNode> = in_place
-            .iter()
-            .filter(|(_, general)| !general)
-            .flat_map(|(row, _)| self.nodes(&row.iri, &T.specializes))
-            .collect();
-        in_place
-            .into_iter()
-            .filter(|(row, general)| !general || !specialized.contains(&row.iri))
-            .map(|(row, _)| row)
-            .collect()
+    /// True when the record of an intent sits in no ecosystem, or only in
+    /// ecosystems of this project. One in a nested ecosystem needs each
+    /// ecosystem it is nested in.
+    pub(super) fn is_for(&self, intent: &NamedNode, project: &Project) -> bool {
+        let key = intent_key(intent).unwrap_or_default();
+        folders_of_key(&key).iter().all(|folder| project.ecosystems.contains(*folder))
     }
 
-    /// Every intent for a codebase of these ecosystems that has no decision and
+    /// The shared intents for a codebase with these projects: those for any of
+    /// them. For one project, they are the general intents and those of its
+    /// ecosystems. A general intent that one of those specializes is left out,
+    /// because that one stands for it there. Nothing stands for it in a project
+    /// of another ecosystem, so there it is listed.
+    pub fn intents_for(&self, projects: &[Project]) -> Vec<&IntentRow> {
+        let mut found: HashSet<&NamedNode> = HashSet::new();
+        for project in projects {
+            let (general, specific): (Vec<_>, Vec<_>) = self
+                .intent_rows
+                .iter()
+                .map(|row| &row.iri)
+                .filter(|intent| self.is_for(intent, project))
+                .partition(|intent| {
+                    folders_of_key(&intent_key(intent).unwrap_or_default()).is_empty()
+                });
+            let specialized: HashSet<&NamedNode> =
+                specific.iter().flat_map(|intent| self.nodes(intent, &T.specializes)).collect();
+            found.extend(specific);
+            found.extend(general.into_iter().filter(|intent| !specialized.contains(intent)));
+        }
+        self.intent_rows.iter().filter(|row| found.contains(&row.iri)).collect()
+    }
+
+    /// Every intent for a codebase with these projects that has no decision and
     /// nothing found here, by reason, then category, then title. An intent
-    /// with a check for the ecosystems is listed wherever its record sits,
-    /// because a run of every check runs that check too.
-    pub fn without_record(&self, ecosystems: &BTreeSet<String>) -> Vec<WithoutRecord> {
+    /// with a check for one of the ecosystems is listed wherever its record
+    /// sits, because a run of every check runs that check too.
+    pub fn without_record(&self, projects: &[Project]) -> Vec<WithoutRecord> {
+        let ecosystems = ecosystems::of_all(projects);
         let recorded: HashSet<&NamedNode> = self
             .codebase()
             .into_iter()
             .flat_map(|codebase| codebase.standings.iter().map(|standing| &standing.intent))
             .collect();
         let for_it: HashSet<&NamedNode> =
-            self.intents_for(ecosystems).into_iter().map(|row| &row.iri).collect();
+            self.intents_for(projects).into_iter().map(|row| &row.iri).collect();
         let mut found: Vec<WithoutRecord> = self
             .intent_rows
             .iter()
             .filter(|row| !recorded.contains(&row.iri))
             .filter_map(|row| {
                 let checked =
-                    self.evidence(&row.iri).iter().any(|evidence| evidence.runs_in(ecosystems));
+                    self.evidence(&row.iri).iter().any(|evidence| evidence.runs_in(&ecosystems));
                 let why = if checked {
                     NoRecordReason::NoResult
                 } else if for_it.contains(&row.iri) {

@@ -12,6 +12,7 @@ use alloy_graph::{
         Decision, LeftOut, Outcome, Standing,
         check::{self, Report, Run, Verdict},
     },
+    ecosystems::{Project, of_all},
 };
 use alloy_workbench::{Common, Session, Settings, key, session::NO_RECORDS};
 use anyhow::{Result, bail};
@@ -125,8 +126,8 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
         before.needs_records()?;
     }
     let settings = Settings::read(&before.root, &before.model)?;
-    let ecosystems = before.ecosystems()?;
-    let selection = checks::select(&before.model, &ecosystems, &args.intents)?;
+    let projects = before.projects()?;
+    let selection = checks::select(&before.model, &projects, &args.intents)?;
     let progress = Progress::new(selection.checks.len());
     let at = Utc::now();
     let reports = Runner {
@@ -157,7 +158,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     };
     let (draft, summary) = check::draft(&reports, &session.model, &run)?;
     let after = session.model.with_draft(&draft);
-    let without_record = after.without_record(&ecosystems);
+    let without_record = after.without_record(&projects);
     let entries = entries(&session.model, &after, &reports, &selection);
     let declared = session.codebase()?.declared;
     let files = if declared {
@@ -178,7 +179,11 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
         json!({
             "codebase": codebase,
             "catalogue": catalogue,
-            "ecosystems": ecosystems,
+            "ecosystems": of_all(&projects),
+            "projects": projects.iter().map(|project| json!({
+                "folder": project.place(),
+                "ecosystems": project.ecosystems,
+            })).collect::<Vec<_>>(),
             "intents": entries.iter().filter(|entry| entry.why.is_none()).map(entry_json).collect::<Vec<_>>(),
             "not_checked": entries.iter().filter(|entry| entry.why.is_some()).map(entry_json).collect::<Vec<_>>(),
             "left_out": selection.left_out.iter().map(|(intent, why)| json!({
@@ -192,7 +197,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
             "exit_code": code,
         }),
     );
-    let mut text = heading(&session, &ecosystems, reports.len())?;
+    let mut text = heading(&session, &projects, reports.len())?;
     text.push_str(&list(&entries));
     text.push_str(&left_out(&session.model, &selection));
     if !reports.is_empty() && declared {
@@ -277,17 +282,35 @@ fn entry_json(entry: &Entry) -> Value {
     value
 }
 
-fn heading(session: &Session, ecosystems: &BTreeSet<String>, checked: usize) -> Result<String> {
+fn heading(session: &Session, projects: &[Project], checked: usize) -> Result<String> {
     let codebase = session.codebase()?;
     let place = |revision: Option<&alloy_graph::Revision>| {
         revision.map_or_else(|| "with no git history".into(), alloy_graph::Revision::words)
     };
-    let names: Vec<&str> = ecosystems.iter().map(String::as_str).collect();
+    let names = |project: &Project| {
+        project.ecosystems.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
+    };
+    // One project at the root is all of the codebase, so its folder says
+    // nothing.
+    let (written_in, folders) = match projects {
+        [only] if only.is_root() => (format!(" for {}", names(only)), String::new()),
+        projects => {
+            let line = |project: &Project| {
+                let folder = if project.is_root() {
+                    "The root".into()
+                } else {
+                    project.place()
+                };
+                format!("  {folder}: {}\n", names(project))
+            };
+            let lines: String = projects.iter().map(line).collect();
+            (String::new(), format!("Looked in:\n{lines}"))
+        }
+    };
     Ok(format!(
-        "{}\nChecked {} for {}, {}.\nThe catalogue was {}.\n",
+        "{}\nChecked {}{written_in}, {}.\nThe catalogue was {}.\n{folders}",
         codebase.title,
         count(checked, "intent", "intents"),
-        names.join(", "),
         place(codebase.revision.as_ref()),
         place(session.model.context().atlas_revision.as_ref()),
     ))
