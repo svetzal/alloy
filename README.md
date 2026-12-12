@@ -13,7 +13,7 @@ this repo — stack, commands, the quality gate, and conventions — see
 
 ## Layout
 
-This is a monorepo with two apps, the Rust library they share and a docs site:
+This is a monorepo with two apps, the Rust library behind them and a docs site:
 
 - [`apps/web/`](apps/web/) — the Phoenix/LiveView app and PostgreSQL data
   layer ([`apps/web/AGENTS.md`](apps/web/AGENTS.md)).
@@ -22,9 +22,12 @@ This is a monorepo with two apps, the Rust library they share and a docs site:
 - [`crates/alloy-graph/`](crates/alloy-graph/): the intent graph, and the rules
   for how an intent stands in a codebase
   ([`crates/alloy-graph/AGENTS.md`](crates/alloy-graph/AGENTS.md)).
+  The web app calls it through `apps/web/native/alloy_graph_nif`.
 - [`docs/`](docs/index.md) — the product spec and the VitePress site.
 
 ## Quick start
+
+You need Elixir, PostgreSQL and a Rust toolchain.
 
 ```bash
 cd apps/web

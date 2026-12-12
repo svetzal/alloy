@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/alloy-graph", "apps/cli"]
+members = ["crates/alloy-graph", "apps/cli", "apps/web/native/alloy_graph_nif"]
 resolver = "3"
 
 [workspace.lints.rust]

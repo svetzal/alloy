@@ -54,12 +54,20 @@ jobs:
           elixir-version: '1.19'
           otp-version: '28'
 
+      # Compiling the app compiles apps/web/native/alloy_graph_nif.
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
       - name: Cache deps and _build
         uses: actions/cache@v5
         with:
           path: |
             apps/web/deps
             apps/web/_build
+            apps/web/priv/native
           key: ${{ runner.os }}-mix-${{ hashFiles('apps/web/mix.lock') }}
           restore-keys: ${{ runner.os }}-mix-
 

@@ -3,7 +3,7 @@
 Alloy is a product for capturing and refining **engineering intent**. It
 sits above the Rust "Foundry" execution engine and integrates with it
 through versioned artifacts. This is a **monorepo** with two apps, the Rust
-library they share and a documentation site.
+library behind them and a documentation site.
 
 > **The product spec lives in `docs/`.** It is the authoritative source
 > of truth for the domain. Start at `docs/index.md`, then
@@ -27,6 +27,7 @@ context:**
 | `apps/web/`  | `apps/web/AGENTS.md`  | `elixir-phoenix-craftsperson`  |
 | `apps/cli/`  | `apps/cli/AGENTS.md`  | `rust-craftsperson`            |
 | `crates/alloy-graph/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
+| `apps/web/native/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 
 - **`apps/web/`** — the Phoenix 1.8 / LiveView 1.1 application and its
   PostgreSQL data layer. This is where the domain model and UI live.
@@ -36,6 +37,8 @@ context:**
 - **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
   built from the catalogue and a repository's `.intent/` records, and the read
   model.
+- **`apps/web/native/alloy_graph_nif/`** lets the web app call that library as
+  `Alloy.Graph.Native`. It copies fields and decides nothing.
 
 **`crates/alloy-graph/` is the one place for rules about how an intent
 stands.** Whether an intent is held, has drifted, has changed since it was
@@ -52,6 +55,7 @@ alloy/
 │   │   ├── lib/alloy/      # functional core: contexts, schemas, gateways
 │   │   ├── lib/alloy_web/  # web shell: LiveViews, controllers, components
 │   │   ├── priv/repo/      # migrations + seeds
+│   │   ├── native/         # alloy_graph_nif: alloy-graph as Alloy.Graph.Native
 │   │   ├── test/           # ExUnit; test/support has DataCase / ConnCase
 │   │   ├── config/         # Elixir/Phoenix config
 │   │   ├── assets/         # Tailwind + esbuild sources
@@ -62,7 +66,7 @@ alloy/
 │       ├── skills/         # embedded agent-skill files (include_str!'d)
 │       └── AGENTS.md       # Rust gate + guidance
 ├── crates/
-│   └── alloy-graph/        # the intent graph library (Rust), used by both apps
+│   └── alloy-graph/        # the intent graph library (Rust), called by the web app
 │       ├── ontology/       # knowledge, intent and observation vocabularies
 │       ├── shapes/         # SHACL proposal; nothing loads it yet
 │       ├── tests/fixtures/ # a small catalogue and a repository with records
@@ -114,7 +118,8 @@ concern from this prose site.
 PR to `main`:
 
 - **Elixir quality gate** (`working-directory: apps/web`) — the full
-  `mix quality` gate against a Postgres service, with cached deps/PLT,
+  `mix quality` gate against a Postgres service, with cached deps/PLT and a
+  Rust toolchain to compile `native/`,
   plus `deps.audit`, `hex.audit`, and `dialyzer`.
 - **Rust quality gate** (the whole cargo workspace, at the repo root):
   `cargo fmt --all --check`,

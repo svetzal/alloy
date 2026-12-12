@@ -22,6 +22,8 @@ unless a task says otherwise.
 - **Ecto 3 + PostgreSQL** (`postgrex`). Primary keys are **`binary_id`
   (UUID)** — the data model uses UUID-ish ids throughout.
 - **Tailwind** + **daisyUI** + **esbuild** for assets.
+- **Rustler** 0.38 for the intent graph. Compiling the app needs a Rust
+  toolchain, and running it needs `git`.
 - **Req** for HTTP (never `:httpoison`/`:tesla`/`:httpc`).
 
 ## Common commands
@@ -116,12 +118,31 @@ network-dependent). Run `dialyzer` and `deps.audit` before pushing.
   the Phoenix/Elixir framework guidance shipped with the installer) for
   LiveView, HEEx, forms, streams, auth scopes, and UI/dark-mode rules.
 
+## The intent graph
+
+`Alloy.Graph.Native.read_codebase/2` reads a catalogue folder and a
+repository's `.intent/` records, and returns how each intent stands in that
+codebase. The rules are in `crates/alloy-graph/`. Show what it returns, and do
+not work a standing out again in Elixir.
+
+- `native/alloy_graph_nif/` copies the library's report into Elixir terms and
+  holds no rules. Put anything more than a field copy in `crates/alloy-graph/`,
+  with tests. Its types and the types in `lib/alloy/graph/native.ex` change
+  together.
+- `mix compile` builds it in release mode into the repo-root `target/` and
+  copies the result to `priv/native/`, which git ignores.
+- The library runs `git`. The Erlang VM ignores `SIGCHLD`, so
+  `read_codebase/2` sets that signal to its default first. A native function
+  that starts a program hangs or loses its result without that.
+- The call runs on a dirty IO scheduler and keeps nothing between calls.
+
 ## App layout
 
 ```text
 apps/web/
 ├── lib/alloy/          # functional core: contexts, schemas, gateways (no web deps)
 ├── lib/alloy_web/      # web shell: LiveViews, controllers, components, router
+├── native/             # alloy_graph_nif (Rust), compiled by mix
 ├── priv/repo/          # migrations + seeds
 ├── test/               # ExUnit; test/support has DataCase / ConnCase
 ├── config/             # Elixir/Phoenix config (dev/test/prod/runtime)

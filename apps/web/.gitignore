@@ -46,3 +46,6 @@ npm-debug.log
 
 # Per-project CLI config — holds a bearer token secret.
 .alloy_env
+
+# The compiled graph library (built from native/).
+/priv/native/

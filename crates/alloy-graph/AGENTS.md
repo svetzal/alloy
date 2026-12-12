@@ -2,8 +2,10 @@
 
 The graph of engineering intent, and the rules that work out how an intent
 stands in a codebase. It is an RDF graph in an embedded Oxigraph store, in
-memory. The web app and the command line both use this library, so "held", "out
-of date" and "changed since it was checked" mean one thing.
+memory. The web app calls it as `Alloy.Graph.Native`, through
+`apps/web/native/alloy_graph_nif/`. The command line does not use it yet. When
+it does, "held", "out of date" and "changed since it was checked" must mean the
+same thing in both, so the rules stay here.
 
 **Suggested subagent:** `rust-craftsperson`.
 
@@ -98,6 +100,9 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 - `o:heldBefore` carries over only from an observation of the intent as it is
   asked now (`DomainModel::held_as_asked`). A check that fails after the intent
   changed is "not held", not "drifted".
+- The reasons not to rely on a check are the variants of `domain::Doubt`. A
+  check read from a catalogue with uncommitted changes is in doubt until one
+  later commit is known to be what was read.
 - A codebase keeps one observation of each intent: the latest. Git is the
   history of `.intent/observations.ttl`. Record every observation through
   `commands::Recorder`, which removes the one it replaces with its measures and
@@ -150,7 +155,9 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   `journal`, `edit` (the pending change set), `store` (build, apply, query,
   views), `repository` (reading and writing a repository's Turtle records),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
-  that reads them), `env` (injected effects) and `domain`.
+  that reads them), `env` (injected effects), `domain` and `report` (one
+  codebase as plain data for a page; it copies from the read model and decides
+  nothing).
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still
   counts, `cases` for broader threats, `arrange` for sorting threats from a

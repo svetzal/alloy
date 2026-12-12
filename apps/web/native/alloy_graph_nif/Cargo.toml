@@ -1,0 +1,22 @@
+[package]
+name = "alloy_graph_nif"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Calls alloy-graph from Elixir as Alloy.Graph.Native"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# It only runs inside the Erlang VM. The ExUnit tests of Alloy.Graph.Native
+# cover it.
+test = false
+doctest = false
+
+[dependencies]
+alloy-graph = { path = "../../../../crates/alloy-graph" }
+rustler = "0.38"
+
+[lints]
+workspace = true
