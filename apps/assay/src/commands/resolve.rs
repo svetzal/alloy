@@ -1,0 +1,46 @@
+//! `assay resolve`: settle checks that were made before their commit existed.
+use super::Answer;
+use crate::{
+    cli::Common,
+    json,
+    session::Session,
+    words::{self, count},
+};
+use alloy_graph::domain::resolve::Verdict;
+use anyhow::Result;
+use serde_json::json;
+
+pub fn run(common: &Common, apply: bool) -> Result<Answer> {
+    let mut session = Session::open(common)?;
+    let resolutions = session.store().resolutions().to_vec();
+    let draft = session.store().resolve_draft()?;
+    let resolved = resolutions
+        .iter()
+        .filter(|resolution| matches!(resolution.verdict, Verdict::Resolved(_)))
+        .count();
+    let files = session.save(&draft, apply)?;
+    let json = json::report(
+        "resolve",
+        json!({
+            "pointers": resolutions,
+            "resolved": resolved,
+            "applied": apply,
+            "files": files,
+        }),
+    );
+    let mut text: String = resolutions
+        .iter()
+        .map(|resolution| format!("{}\n", resolution.line()))
+        .collect();
+    if resolutions.is_empty() {
+        text.push_str("Every check was made at a commit. There is nothing to settle.\n");
+    } else {
+        text.push_str(&format!(
+            "{} of {} can be settled.\n",
+            resolved,
+            count(resolutions.len(), "pointer", "pointers")
+        ));
+        text.push_str(&words::files(&files, apply));
+    }
+    Ok(Answer::new(common.json, text, &json, session.notices()).planned(!files.is_empty(), apply))
+}

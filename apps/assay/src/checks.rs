@@ -1,0 +1,434 @@
+//! Choosing the checks to run, and running them.
+//!
+//! A check is a program in the catalogue. It is run from the root of the
+//! catalogue as `<run> --workspace <codebase> --config <json file>`. It answers
+//! with one JSON document on standard output and the exit code 0. Anything else
+//! means that it could not tell, and the first line on standard error is why.
+use crate::{
+    names::{Names, key},
+    process::{self, Ending},
+    settings::Settings,
+};
+use alloy_graph::{
+    DomainModel,
+    domain::{
+        Decision, EvidenceView, LeftOut,
+        check::{Location, Report, Verdict},
+    },
+    model::NamedNode,
+};
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::{
+    collections::BTreeSet,
+    path::{Component, Path, PathBuf},
+    process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// One check to run.
+#[derive(Debug, Clone)]
+pub struct Check {
+    /// The intent it checks.
+    pub intent: NamedNode,
+    answers: NamedNode,
+    required: Option<bool>,
+    run: String,
+}
+
+/// What a run looks at, and what it does not.
+#[derive(Debug, Default)]
+pub struct Selection {
+    /// The checks to run, by intent.
+    pub checks: Vec<Check>,
+    /// The intents this codebase adopted that nothing here checks, and why.
+    pub not_checked: Vec<(NamedNode, String)>,
+    /// The intents left out, and why.
+    pub left_out: Vec<(NamedNode, LeftOut)>,
+}
+
+/// True when a piece of evidence is a check for one of these ecosystems.
+pub fn runs_here(evidence: &EvidenceView, ecosystems: &BTreeSet<String>) -> bool {
+    evidence.run.is_some()
+        && evidence.language.as_ref().is_some_and(|language| ecosystems.contains(language))
+}
+
+fn checks_of(model: &DomainModel, intent: &NamedNode, ecosystems: &BTreeSet<String>) -> Vec<Check> {
+    model
+        .intent(intent)
+        .into_iter()
+        .flat_map(|view| view.evidence)
+        .filter(|evidence| runs_here(evidence, ecosystems))
+        .filter_map(|evidence| {
+            Some(Check {
+                intent: intent.clone(),
+                answers: evidence.iri,
+                required: evidence.required,
+                run: evidence.run?,
+            })
+        })
+        .collect()
+}
+
+/// Why nothing checks an intent in a codebase of these ecosystems.
+fn why_no_check(model: &DomainModel, intent: &NamedNode) -> String {
+    if model.is_local(intent) {
+        return "It is this codebase's own, and has no check.".into();
+    }
+    if !model.intent_rows().iter().any(|row| row.iri == *intent) {
+        return "The catalogue does not have this intent.".into();
+    }
+    let languages: BTreeSet<String> = model
+        .intent(intent)
+        .into_iter()
+        .flat_map(|view| view.evidence)
+        .filter(|evidence| evidence.run.is_some())
+        .filter_map(|evidence| evidence.language)
+        .collect();
+    if languages.is_empty() {
+        return "The catalogue has no check for it.".into();
+    }
+    let languages: Vec<String> = languages.into_iter().collect();
+    format!("The catalogue checks it only for {}.", languages.join(", "))
+}
+
+/// Choose the checks to run. With names, those and no others, whatever was
+/// decided about them. Without, every check for these ecosystems apart from
+/// those of intents that how they stand leaves out.
+pub fn select(
+    model: &DomainModel,
+    ecosystems: &BTreeSet<String>,
+    named: &[String],
+) -> Result<Selection> {
+    let mut selection = Selection::default();
+    if !named.is_empty() {
+        for intent in Names::of(model).find_all(named)? {
+            let checks = checks_of(model, &intent, ecosystems);
+            if checks.is_empty() {
+                bail!(
+                    "nothing checks '{}' in this codebase. {} To see how it is meant to be shown, run: assay show {0}",
+                    key(&intent),
+                    why_no_check(model, &intent)
+                );
+            }
+            selection.checks.extend(checks);
+        }
+        return Ok(selection);
+    }
+    for row in model.intent_rows() {
+        let checks = checks_of(model, &row.iri, ecosystems);
+        if checks.is_empty() {
+            continue;
+        }
+        match model.standing(&row.iri).and_then(|standing| standing.left_out()) {
+            Some(why) => selection.left_out.push((row.iri.clone(), why)),
+            None => selection.checks.extend(checks),
+        }
+    }
+    for standing in model.codebase().into_iter().flat_map(|codebase| &codebase.standings) {
+        let looked_at = selection.checks.iter().any(|check| check.intent == standing.intent)
+            || selection.left_out.iter().any(|(intent, _)| *intent == standing.intent);
+        if standing.stance == Some(Decision::Adopted) && !looked_at {
+            let why = why_no_check(model, &standing.intent);
+            selection.not_checked.push((standing.intent.clone(), why));
+        }
+    }
+    selection.checks.sort_by_key(|check| key(&check.intent));
+    selection.left_out.sort_by_key(|(intent, _)| key(intent));
+    selection.not_checked.sort_by_key(|(intent, _)| key(intent));
+    Ok(selection)
+}
+
+/// Where checks run, and for how long.
+pub struct Runner<'a> {
+    /// The root of the catalogue, in full.
+    pub catalogue: &'a Path,
+    /// The root of the codebase, in full.
+    pub codebase: &'a Path,
+    /// What only a person can say.
+    pub settings: &'a Settings,
+    /// How long one check may take.
+    pub timeout: Duration,
+}
+
+/// What a check prints.
+#[derive(Debug, Deserialize)]
+struct Answer {
+    applicable: bool,
+    #[serde(default)]
+    followed: Option<bool>,
+    #[serde(default)]
+    signals: Map<String, Value>,
+    #[serde(default)]
+    evidence: Vec<String>,
+    #[serde(default)]
+    locations: Vec<Location>,
+}
+
+impl Runner<'_> {
+    /// Run checks side by side, and give one report for each intent in the
+    /// order of the checks. `done` is told how many have finished.
+    pub fn run(&self, checks: &[Check], done: impl Fn(usize) + Sync) -> Result<Vec<Report>> {
+        let folder = tempfile::tempdir().context("a temporary folder cannot be made")?;
+        let mut files = vec![];
+        for (index, check) in checks.iter().enumerate() {
+            let file = folder.path().join(format!("{index}.json"));
+            std::fs::write(&file, Value::Object(self.settings.of(&check.intent)).to_string())
+                .context("the settings of a check cannot be written to a temporary folder")?;
+            files.push(file);
+        }
+        let (next, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let reports = Mutex::new(vec![]);
+        let workers = thread::available_parallelism().map_or(1, usize::from).min(checks.len());
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((check, file)) = checks.get(index).zip(files.get(index)) else {
+                            break;
+                        };
+                        let report = self.one(check, file);
+                        if let Ok(mut reports) = reports.lock() {
+                            reports.push((index, report));
+                        }
+                        done(finished.fetch_add(1, Ordering::Relaxed) + 1);
+                    }
+                });
+            }
+        });
+        let mut reports =
+            reports.into_inner().map_err(|_| anyhow::anyhow!("a check could not be run"))?;
+        reports.sort_by_key(|(index, _)| *index);
+        let mut merged: Vec<Report> = vec![];
+        for (_, report) in reports {
+            match merged.iter().position(|earlier| earlier.intent == report.intent) {
+                Some(at) => {
+                    let earlier = merged.remove(at);
+                    merged.insert(at, earlier.and(report));
+                }
+                None => merged.push(report),
+            }
+        }
+        Ok(merged)
+    }
+
+    fn one(&self, check: &Check, settings: &Path) -> Report {
+        let report = |verdict| Report {
+            intent: check.intent.clone(),
+            answers: Some(check.answers.clone()),
+            required: check.required,
+            verdict,
+            evidence: vec![],
+            signals: Map::new(),
+            locations: vec![],
+        };
+        match self.answer(check, settings) {
+            Ok(answer) => {
+                let verdict = match (answer.applicable, answer.followed) {
+                    (false, _) => Verdict::DoesNotApply,
+                    (true, Some(true)) => Verdict::Held,
+                    (true, Some(false)) => Verdict::NotHeld,
+                    (true, None) => {
+                        return report(Verdict::CouldNotTell(
+                            "The check did not say whether the code holds the intent".into(),
+                        ));
+                    }
+                };
+                Report {
+                    evidence: answer.evidence,
+                    signals: answer.signals,
+                    locations: answer.locations,
+                    ..report(verdict)
+                }
+            }
+            Err(reason) => report(Verdict::CouldNotTell(reason)),
+        }
+    }
+
+    /// Run one check and read its answer, or say why there is none.
+    fn answer(&self, check: &Check, settings: &Path) -> Result<Answer, String> {
+        let program = self.program(&check.run)?;
+        let mut command = Command::new(program);
+        command
+            .arg("--workspace")
+            .arg(self.codebase)
+            .arg("--config")
+            .arg(settings)
+            .current_dir(self.catalogue)
+            // A check in Python would otherwise leave compiled files in the
+            // catalogue, which is only read.
+            .env("PYTHONDONTWRITEBYTECODE", "1");
+        let started = Instant::now();
+        let ending = process::run(&mut command, || started.elapsed() >= self.timeout);
+        let plain = |text: &str| self.without_places(text, settings);
+        let (code, output, errors) = match ending {
+            Ending::Exited {
+                code,
+                output,
+                errors,
+            } => (code, output, errors),
+            Ending::Stopped => {
+                return Err(format!(
+                    "The check took longer than {} and was stopped",
+                    match self.timeout.as_secs() {
+                        1 => "1 second".into(),
+                        seconds => format!("{seconds} seconds"),
+                    }
+                ));
+            }
+            Ending::NotStarted(error) => {
+                return Err(plain(&format!(
+                    "The check {} could not be started: {error}",
+                    check.run
+                )));
+            }
+        };
+        if code != Some(0) {
+            return Err(reason(&errors, &key(&check.intent)).map_or_else(
+                || match code {
+                    Some(code) => {
+                        format!("The check ended with exit code {code} and gave no reason")
+                    }
+                    None => "The check was ended by a signal and gave no reason".into(),
+                },
+                |reason| plain(&reason),
+            ));
+        }
+        let Some(output) = output else {
+            return Err(format!(
+                "The check printed more than {} MB",
+                process::OUTPUT_KEPT / 1024 / 1024
+            ));
+        };
+        let garbage =
+            |error: serde_json::Error| format!("The check did not print a verdict: {error}");
+        let mut answer: Value = serde_json::from_slice(&output).map_err(garbage)?;
+        every_text(&mut answer, &plain);
+        serde_json::from_value(answer).map_err(garbage)
+    }
+
+    /// The program a record names, which must be a file of the catalogue.
+    fn program(&self, run: &str) -> Result<PathBuf, String> {
+        let relative = Path::new(run);
+        let named = !run.is_empty()
+            && relative.components().all(|part| matches!(part, Component::Normal(_)));
+        if !named {
+            return Err(format!("The check {run} is not a path inside the catalogue"));
+        }
+        let program = self
+            .catalogue
+            .join(relative)
+            .canonicalize()
+            .map_err(|_| format!("The catalogue has no file {run}"))?;
+        if !program.starts_with(self.catalogue) || !program.is_file() {
+            return Err(format!("The check {run} is not a file inside the catalogue"));
+        }
+        Ok(program)
+    }
+
+    /// Text without the full paths of this computer. What a check says is
+    /// recorded in a repository that others read.
+    fn without_places(&self, text: &str, settings: &Path) -> String {
+        let mut text = text.replace(&*settings.to_string_lossy(), "the settings");
+        for (place, words) in [
+            (self.codebase, "the codebase"),
+            (self.catalogue, "the catalogue"),
+        ] {
+            let place = place.to_string_lossy();
+            text = text
+                .replace(&format!("{place}{}", std::path::MAIN_SEPARATOR), "")
+                .replace(&*place, words);
+        }
+        match std::env::var("HOME") {
+            Ok(home) if home.len() > 1 => text.replace(&home, "~"),
+            _ => text,
+        }
+    }
+}
+
+fn every_text(value: &mut Value, change: &impl Fn(&str) -> String) {
+    match value {
+        Value::String(text) => *text = change(text),
+        Value::Array(items) => items.iter_mut().for_each(|item| every_text(item, change)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| every_text(field, change)),
+        _ => {}
+    }
+}
+
+/// The reason a check gave on standard error, without the key of the intent in
+/// front of it. The first line holds it, unless a program in Python stopped
+/// with an error it did not handle: then the last line does.
+fn reason(errors: &str, key: &str) -> Option<String> {
+    let mut lines = errors.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    let line = if first.starts_with("Traceback ") {
+        lines.next_back().unwrap_or(first)
+    } else {
+        first
+    };
+    Some(
+        line.strip_prefix(key)
+            .and_then(|line| line.strip_prefix(':'))
+            .unwrap_or(line)
+            .trim()
+            .to_owned(),
+    )
+}
+
+/// Draws how far a run is, on a terminal only.
+pub struct Progress {
+    total: usize,
+    shown: bool,
+}
+
+impl Progress {
+    /// For a run of this many checks.
+    pub fn new(total: usize) -> Self {
+        use std::io::IsTerminal;
+        Self {
+            total,
+            shown: std::io::stderr().is_terminal(),
+        }
+    }
+
+    /// Say how many have finished.
+    pub fn at(&self, done: usize) {
+        if self.shown {
+            eprint!("\rChecked {done} of {}", self.total);
+        }
+    }
+
+    /// Take the line away.
+    pub fn finish(&self) {
+        if self.shown {
+            eprint!("\r\x1b[K");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_is_the_first_line_without_the_key() {
+        for (errors, expected) in [
+            ("a/b: KeyError: 'pattern'\nmore", Some("KeyError: 'pattern'")),
+            ("\n  no compiler \n", Some("no compiler")),
+            (
+                "Traceback (most recent call last):\n  File \"x.py\"\nValueError: bad\n",
+                Some("ValueError: bad"),
+            ),
+            ("", None),
+        ] {
+            assert_eq!(reason(errors, "a/b").as_deref(), expected, "{errors}");
+        }
+    }
+}

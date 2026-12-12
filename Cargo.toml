@@ -1,6 +1,16 @@
 [workspace]
-members = ["crates/alloy-graph", "apps/cli", "apps/web/native/alloy_graph_nif"]
+members = [
+    "crates/alloy-graph",
+    "apps/assay",
+    "apps/cli",
+    "apps/web/native/alloy_graph_nif",
+]
 resolver = "3"
+
+# The version of both command-line tools, `alloy` and `assay`. They are released
+# together, and a release tag must match it.
+[workspace.package]
+version = "0.1.0"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

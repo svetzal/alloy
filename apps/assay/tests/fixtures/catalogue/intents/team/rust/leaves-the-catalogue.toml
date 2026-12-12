@@ -1,0 +1,11 @@
+title = "Leave the catalogue"
+category = "testing"
+status = "adopted"
+capability = "A reader can tell what went wrong."
+threat = "Nobody can tell what went wrong."
+expectation = "People will read the report."
+strategy = "Say it plainly."
+evidence = [
+  { type = "review", description = "A person reads it.", required = true },
+  { type = "static-check", language = "rust", run = "../outside.sh", description = "It is not in the catalogue.", required = true },
+]

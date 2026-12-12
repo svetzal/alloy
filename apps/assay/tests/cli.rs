@@ -1,0 +1,639 @@
+//! What `assay` does, run as a person runs it: against a small catalogue whose
+//! checks are shell scripts, and a codebase in a git repository of its own.
+#![cfg(unix)]
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+use tempfile::TempDir;
+
+const AUTHOR: &str = "Robin Example";
+
+/// A catalogue and a codebase, each a git repository with one commit.
+struct World {
+    folder: TempDir,
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A command that does not read the settings of whoever runs the tests.
+fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("ALLOY_CATALOGUE_DIR");
+    for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+        command.env_remove(variable);
+    }
+    command
+}
+
+fn git(folder: &Path, arguments: &[&str]) -> String {
+    let output = isolated("git").arg("-C").arg(folder).args(arguments).output().unwrap();
+    assert!(output.status.success(), "git {arguments:?}: {}", said(&output.stderr));
+    said(&output.stdout).trim().to_owned()
+}
+
+fn commit(folder: &Path, message: &str) -> String {
+    git(folder, &["add", "--all"]);
+    git(folder, &["commit", "--quiet", "--message", message]);
+    git(folder, &["rev-parse", "HEAD"])
+}
+
+fn said(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+impl World {
+    /// A codebase in Rust with no records.
+    fn new() -> Self {
+        let world = Self {
+            folder: tempfile::tempdir().unwrap(),
+        };
+        copy(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalogue"),
+            &world.catalogue(),
+        );
+        fs::create_dir_all(world.codebase().join("src")).unwrap();
+        world.write("Cargo.toml", "[package]\n");
+        world.write("src/main.rs", "fn main() {\n}\n");
+        for folder in [world.catalogue(), world.codebase()] {
+            git(&folder, &["init", "--quiet", "--initial-branch=main"]);
+            git(&folder, &["config", "user.name", AUTHOR]);
+            git(&folder, &["config", "user.email", "robin@example.com"]);
+            commit(&folder, "Start");
+        }
+        world
+    }
+
+    /// A codebase in Rust whose records describe it and say nothing else.
+    fn described() -> Self {
+        let world = Self::new();
+        world.ok(&["init", "--name", "Rate card", "--apply"]);
+        world
+    }
+
+    /// A codebase that adopted some intents before anyone looked.
+    fn adopting(intents: &[&str]) -> Self {
+        let world = Self::described();
+        world.ok(&[&["adopt", "--apply"], intents].concat());
+        world
+    }
+
+    fn catalogue(&self) -> PathBuf {
+        self.folder.path().join("catalogue")
+    }
+
+    fn codebase(&self) -> PathBuf {
+        self.folder.path().join("rate-card")
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        fs::write(self.codebase().join(path), text).unwrap();
+    }
+
+    /// The command, run in the codebase.
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = isolated(env!("CARGO_BIN_EXE_assay"));
+        command
+            .current_dir(self.codebase())
+            .env("XDG_CACHE_HOME", self.folder.path().join("cache"))
+            .env("ALLOY_CATALOGUE_DIR", self.catalogue())
+            .args(arguments);
+        command
+    }
+
+    fn run(&self, arguments: &[&str]) -> Output {
+        self.command(arguments).output().unwrap()
+    }
+
+    /// Standard output of a command that must succeed.
+    fn ok(&self, arguments: &[&str]) -> String {
+        let output = self.run(arguments);
+        assert_eq!(output.status.code(), Some(0), "{arguments:?}: {}", said(&output.stderr));
+        said(&output.stdout)
+    }
+
+    /// Standard error of a command that must fail, and write nothing on
+    /// standard output.
+    fn refused(&self, arguments: &[&str]) -> String {
+        let output = self.run(arguments);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {}", said(&output.stdout));
+        assert_eq!(said(&output.stdout), "");
+        said(&output.stderr)
+    }
+
+    /// The exit code and the JSON of a command.
+    fn json(&self, arguments: &[&str]) -> (i32, Value) {
+        let output = self.run(&[arguments, &["--json"]].concat());
+        let value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {}", said(&output.stderr)));
+        (output.status.code().unwrap(), value)
+    }
+
+    /// Every record file, in one text.
+    fn records(&self) -> String {
+        let Ok(entries) = fs::read_dir(self.codebase().join(".intent")) else {
+            return String::new();
+        };
+        let mut files: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
+        files.sort();
+        files.iter().map(|file| fs::read_to_string(file).unwrap()).collect()
+    }
+}
+
+/// The intents of a list in a report, as "key: group".
+fn groups(report: &Value, list: &str) -> Vec<String> {
+    report[list]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            let what = entry.get("group").or(entry.get("why")).unwrap();
+            format!("{}: {}", entry["key"].as_str().unwrap(), what.as_str().unwrap())
+        })
+        .collect()
+}
+
+fn entry<'a>(report: &'a Value, key: &str) -> &'a Value {
+    report["intents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["key"] == key)
+        .unwrap_or_else(|| panic!("no {key} in {report:#}"))
+}
+
+fn note<'a>(report: &'a Value, key: &str) -> &'a str {
+    entry(report, key)["observation"]["note"].as_str().unwrap()
+}
+
+#[test]
+fn a_run_shows_first_what_was_adopted_and_is_not_held() {
+    let world = World::adopting(&[
+        "rust/passes",
+        "fails",
+        "crashes",
+        "never-applies",
+        "unchecked",
+    ]);
+    let (code, report) = world.json(&["check"]);
+    assert_eq!(
+        groups(&report, "intents"),
+        [
+            "team/rust/fails: adopted_not_held",
+            "team/rust/crashes: adopted_could_not_tell",
+            "team/rust/leaves-the-catalogue: undecided_could_not_tell",
+            "team/rust/prints-garbage: undecided_could_not_tell",
+            "team/general: undecided_held",
+            "team/rust/shows-settings: undecided_held",
+            "team/rust/passes: adopted_held",
+            "team/rust/never-applies: does_not_apply",
+        ]
+    );
+    assert_eq!(groups(&report, "not_checked"), ["team/unchecked: adopted_not_checked"]);
+    assert_eq!((code, &report["exit_code"]), (1, &1.into()));
+    assert_eq!((&report["report"], &report["version"]), (&"check".into(), &1.into()));
+
+    let text = said(&world.run(&["check"]).stdout);
+    let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("no {words} in {text}"));
+    assert!(at("Adopted, and not held (1)") < at("Adopted, and the check could not tell (1)"));
+    assert!(at("nobody looked (1)\n  Have no check") < at("Not decided, and held"));
+    assert!(text.contains("The catalogue has no check for it."));
+    assert!(text.contains("src/main.rs:3  print macro: println"));
+}
+
+#[test]
+fn only_what_the_codebase_adopted_decides_the_exit_code() {
+    for (adopted, code) in [
+        (&[][..], 0),
+        (&["rust/passes", "never-applies", "unchecked"], 0),
+        (&["fails"], 1),
+        (&["crashes"], 2),
+        (&["prints-garbage", "rust/passes"], 2),
+        // That one is not held is known, whatever could not be told.
+        (&["crashes", "fails"], 1),
+    ] {
+        let world = if adopted.is_empty() {
+            World::described()
+        } else {
+            World::adopting(adopted)
+        };
+        assert_eq!(world.run(&["check"]).status.code(), Some(code), "{adopted:?}");
+    }
+}
+
+#[test]
+fn nothing_is_written_until_it_is_asked_for() {
+    let world = World::described();
+    let before = world.records();
+    for plan in [
+        &["check"][..],
+        &["adopt", "rust/passes"],
+        &["decline", "fails", "--reason", "Not here."],
+        &["init", "--name", "Another name"],
+    ] {
+        let output = world.run(plan);
+        assert_eq!(output.status.code(), Some(0));
+        assert!(said(&output.stderr).contains("run it again with --apply"), "{plan:?}");
+        assert!(said(&output.stdout).contains(".intent/"), "{plan:?}");
+        assert_eq!(world.records(), before, "{plan:?}");
+    }
+    assert_eq!(git(&world.codebase(), &["status", "--porcelain"]), "?? .intent/");
+    assert_eq!(git(&world.catalogue(), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn recording_the_same_run_twice_changes_only_the_time() {
+    let world = World::adopting(&["fails"]);
+    let without_times = |records: &str| -> String {
+        records
+            .lines()
+            .filter(|line| !line.contains("observedAt"))
+            .map(|l| format!("{l}\n"))
+            .collect()
+    };
+    assert_eq!(world.run(&["check", "--apply"]).status.code(), Some(1));
+    let first = world.records();
+    assert_eq!(world.run(&["check", "--apply"]).status.code(), Some(1));
+    assert_eq!(without_times(&world.records()), without_times(&first));
+    assert!(first.contains("observedAt"));
+
+    let (_, status) = world.json(&["status"]);
+    let observation = &entry(&status, "team/rust/fails")["observation"];
+    assert_eq!(observation["found"], "not_held");
+    assert_eq!(observation["by"], concat!("assay ", env!("CARGO_PKG_VERSION")));
+    assert_eq!(observation["findings"][0]["path"], "src/main.rs");
+    assert_eq!(observation["findings"][0]["line"], 3);
+    assert_eq!(observation["measures"][0]["name"], "print macros");
+    assert_eq!(observation["doubts"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_run_records_where_the_codebase_and_the_catalogue_stood() {
+    let world = World::described();
+    let (code, catalogue) = (
+        commit(&world.codebase(), "Describe it"),
+        git(&world.catalogue(), &["rev-parse", "HEAD"]),
+    );
+    world.ok(&["check", "--apply"]);
+    // A change to the records is not a change to the code.
+    world.ok(&["check", "--apply"]);
+    let seen =
+        |world: &World| entry(&world.json(&["status"]).1, "team/general")["observation"].clone();
+    assert_eq!(seen(&world)["revision"]["at"], code);
+    assert_eq!(seen(&world)["catalogue_revision"]["at"], catalogue);
+
+    world.write("src/main.rs", "fn main() {\n    run();\n}\n");
+    world.ok(&["check", "--apply"]);
+    assert_eq!(seen(&world)["revision"]["next_after"], code);
+    let committed = commit(&world.codebase(), "Run it");
+    let settled = world.ok(&["resolve"]);
+    assert!(settled.contains("8 of 8 pointers can be settled"), "{settled}");
+    assert_eq!(seen(&world)["revision"]["next_after"], code);
+    world.ok(&["resolve", "--apply"]);
+    assert_eq!(seen(&world)["revision"]["at"], committed);
+    assert!(world.ok(&["resolve"]).contains("There is nothing to settle"));
+}
+
+#[test]
+fn the_catalogue_is_read_from_its_commit_unless_its_files_are_asked_for() {
+    let world = World::described();
+    let check = world.catalogue().join("checks/pass.sh");
+    let first = git(&world.catalogue(), &["rev-parse", "HEAD"]);
+    fs::copy(world.catalogue().join("checks/fail.sh"), &check).unwrap();
+
+    let standing = |arguments: &[&str]| {
+        let (_, report) = world.json(&[&["check", "rust/passes"], arguments].concat());
+        let observation = entry(&report, "team/rust/passes")["observation"].clone();
+        (observation["found"].clone(), observation["catalogue_revision"].clone())
+    };
+    assert_eq!(standing(&[]), ("held".into(), serde_json::json!({"at": first})));
+    let output = world.run(&["check"]);
+    assert!(said(&output.stderr).contains("not committed. They were not used"));
+    assert_eq!(
+        standing(&["--working-files"]),
+        ("not_held".into(), serde_json::json!({"next_after": first}))
+    );
+
+    let second = commit(&world.catalogue(), "Fail it");
+    assert_eq!(standing(&[]), ("not_held".into(), serde_json::json!({"at": second})));
+    assert_eq!(
+        standing(&["--catalogue-revision", "HEAD~1"]),
+        ("held".into(), serde_json::json!({"at": first}))
+    );
+    assert!(
+        world
+            .refused(&["check", "--catalogue-revision", "v9"])
+            .contains("no commit 'v9'")
+    );
+}
+
+#[test]
+fn a_damaged_copy_in_the_cache_is_written_again() {
+    let world = World::described();
+    world.ok(&["check"]);
+    let copies = world.folder.path().join("cache/assay/catalogues");
+    let copy = fs::read_dir(copies).unwrap().next().unwrap().unwrap().path();
+    fs::write(copy.join("checks/pass.sh"), "#!/bin/sh\nexit 1\n").unwrap();
+    fs::write(copy.join("intents/planted.toml"), "title = \"Planted\"\n").unwrap();
+    let (_, report) = world.json(&["check", "rust/passes"]);
+    assert_eq!(entry(&report, "team/rust/passes")["group"], "undecided_held");
+    assert!(!copy.join("intents/planted.toml").exists());
+}
+
+#[test]
+fn a_catalogue_that_is_not_a_checkout_needs_working_files() {
+    let world = World::described();
+    fs::remove_dir_all(world.catalogue().join(".git")).unwrap();
+    assert!(world.refused(&["check"]).contains("add --working-files"));
+    world.ok(&["check", "--working-files"]);
+}
+
+#[test]
+fn a_missing_catalogue_says_how_to_name_one() {
+    let world = World::described();
+    let output = world.command(&["status"]).env_remove("ALLOY_CATALOGUE_DIR").output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(said(&output.stderr).contains("--catalogue DIR"));
+}
+
+#[test]
+fn what_was_set_aside_is_not_checked_unless_it_is_named() {
+    let world = World::described();
+    world.ok(&[
+        "decline",
+        "fails",
+        "--reason",
+        "It is run by hand.",
+        "--apply",
+    ]);
+    world.ok(&["defer", "crashes", "--reason", "Next year.", "--apply"]);
+    let (code, report) = world.json(&["check"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        groups(&report, "left_out"),
+        ["team/rust/crashes: deferred", "team/rust/fails: declined"]
+    );
+    assert!(!groups(&report, "intents").iter().any(|entry| entry.contains("fails")));
+
+    let (code, report) = world.json(&["check", "fails"]);
+    assert_eq!(groups(&report, "intents"), ["team/rust/fails: set_aside"]);
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn a_check_that_gives_no_verdict_says_why_without_naming_this_computer() {
+    let world = World::described();
+    let (_, report) = world.json(&["check", "--apply"]);
+    assert_eq!(
+        note(&report, "team/rust/crashes"),
+        "KeyError: no pattern for src/main.rs in the settings."
+    );
+    assert!(
+        note(&report, "team/rust/prints-garbage").starts_with("The check did not print a verdict")
+    );
+    assert_eq!(
+        note(&report, "team/rust/leaves-the-catalogue"),
+        "The check ../outside.sh is not a path inside the catalogue."
+    );
+    let place = world.folder.path().canonicalize().unwrap();
+    assert!(!world.records().contains(place.to_str().unwrap()));
+}
+
+#[test]
+fn a_check_that_never_ends_is_stopped() {
+    let world = World::new();
+    world.write("go.mod", "module rate\n");
+    let (code, report) = world.json(&["check", "hangs", "--timeout", "1"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        note(&report, "team/go/hangs"),
+        "The check took longer than 1 second and was stopped."
+    );
+}
+
+#[test]
+fn a_check_is_given_what_the_settings_say() {
+    let world = World::described();
+    world.write(
+        "assay.toml",
+        "[check.shows-settings]\npattern = \"rate\"\nnames = [1, 2, 3]\nstrict = true\n",
+    );
+    let (_, report) = world.json(&["check", "shows-settings"]);
+    let measures = &entry(&report, "team/rust/shows-settings")["observation"]["measures"];
+    // Text counts nothing, so `pattern` has no measure.
+    assert_eq!(
+        *measures,
+        serde_json::json!([{"name": "names", "value": 3}, {"name": "strict", "value": true}])
+    );
+    assert!(world.ok(&["show", "shows-settings"]).contains("pattern = \"rate\""));
+}
+
+#[test]
+fn settings_that_make_no_sense_are_refused_by_name() {
+    let world = World::described();
+    for (settings, words) in [
+        ("[check.pases]\nx = 1\n", "'pases'"),
+        ("[check.pases]\nx = 1\n", "team/rust/passes"),
+        ("[checks.fails]\nx = 1\n", "checks"),
+        ("ecosystems = [\"cobol\"]\n", "'cobol'"),
+        ("[check.fails]\n[check.\"team/rust/fails\"]\n", "another table"),
+    ] {
+        world.write("assay.toml", settings);
+        let error = world.refused(&["check"]);
+        assert!(error.contains("assay.toml") && error.contains(words), "{error}");
+    }
+}
+
+#[test]
+fn the_ecosystems_come_from_the_catalogue_or_from_the_settings() {
+    let world = World::described();
+    let ecosystems = |world: &World| world.json(&["check"]).1["ecosystems"].clone();
+    assert_eq!(ecosystems(&world), serde_json::json!(["rust"]));
+    world.write("uv.lock", "");
+    assert_eq!(ecosystems(&world), serde_json::json!(["python", "rust", "uv"]));
+    // One intent with a check for each language is held only when both say so.
+    let (_, report) = world.json(&["check", "general"]);
+    assert_eq!(entry(&report, "team/general")["group"], "undecided_not_held");
+
+    world.write("assay.toml", "ecosystems = [\"uv\"]\n");
+    assert_eq!(ecosystems(&world), serde_json::json!(["python", "uv"]));
+
+    fs::remove_file(world.codebase().join("assay.toml")).unwrap();
+    fs::remove_file(world.codebase().join("uv.lock")).unwrap();
+    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    assert!(world.refused(&["check"]).contains("ecosystems = [\"rust\"]"));
+    // Reading about an intent does not need to know.
+    assert!(world.ok(&["show", "fails"]).contains("Whether it runs here is not known"));
+}
+
+#[test]
+fn an_intent_is_found_by_its_last_part_when_only_one_has_it() {
+    let world = World::described();
+    assert!(world.ok(&["show", "fails"]).contains("team/rust/fails"));
+    let error = world.refused(&["show", "passes"]);
+    assert!(
+        error.contains("team/python/passes") && error.contains("team/rust/passes"),
+        "{error}"
+    );
+    assert!(world.refused(&["check", "fals"]).contains("Did you mean:\n  team/rust/fails"));
+    assert!(world.refused(&["check", "hangs"]).contains("only for go"));
+}
+
+#[test]
+fn a_decision_is_recorded_with_its_reason_and_who_made_it() {
+    let world = World::described();
+    world.ok(&["check", "--apply"]);
+    let text = world.ok(&["adopt", "--held", "--apply"]);
+    assert!(text.contains("team/rust/passes") && text.contains("team/general"), "{text}");
+    assert!(!text.contains("team/rust/fails"));
+    world.ok(&[
+        "decline",
+        "fails",
+        "--reason",
+        "It is run by hand.",
+        "--apply",
+    ]);
+
+    let (_, status) = world.json(&["status"]);
+    let passes = entry(&status, "team/rust/passes");
+    assert_eq!(
+        (&passes["standing"], &passes["decision"]["by"]),
+        (&"held".into(), &AUTHOR.into())
+    );
+    let fails = entry(&status, "team/rust/fails");
+    assert_eq!(fails["decision"]["choice"], "declined");
+    assert_eq!(fails["expectations"], serde_json::json!(["It is run by hand."]));
+
+    assert!(world.ok(&["adopt", "rust/passes", "--apply"]).contains("is already adopted"));
+    assert!(world.ok(&["adopt", "--held"]).contains("not decided about"));
+    assert!(world.refused(&["decline", "crashes"]).contains("--reason"));
+}
+
+#[test]
+fn a_codebase_states_its_own_terms_for_what_it_decided_about() {
+    let world = World::described();
+    let terms = [
+        "specialize",
+        "fails",
+        "--expectation",
+        "Prices change weekly.",
+        "--path",
+        "src",
+        "--apply",
+    ];
+    assert!(world.refused(&terms).contains("assay adopt team/rust/fails --apply"));
+    world.ok(&["adopt", "fails", "--apply"]);
+    world.ok(&terms);
+    let fails = |world: &World| entry(&world.json(&["status"]).1, "team/rust/fails").clone();
+    assert_eq!(fails(&world)["expectations"], serde_json::json!(["Prices change weekly."]));
+    assert_eq!(fails(&world)["paths"], serde_json::json!(["src"]));
+    let before = world.records();
+    assert!(world.ok(&terms).contains("Nothing changes"));
+    assert_eq!(world.records(), before);
+    world.ok(&["specialize", "fails", "--no-paths", "--apply"]);
+    assert_eq!(fails(&world)["paths"], serde_json::json!([]));
+}
+
+#[test]
+fn a_codebase_with_no_records_can_be_checked_and_not_recorded() {
+    let world = World::new();
+    let output = world.run(&["check"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(said(&output.stderr).contains("assay init --name"));
+    for write in [&["check", "--apply"][..], &["adopt", "fails", "--apply"]] {
+        assert!(world.refused(write).contains("assay init --name"), "{write:?}");
+    }
+    assert!(!world.codebase().join(".intent").exists());
+
+    world.ok(&["init", "--description", "Works out a price.", "--apply"]);
+    assert!(world.records().starts_with('#'));
+    world.ok(&["init", "--name", "Rate card", "--apply"]);
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(status["codebase"]["name"], "Rate card");
+    assert_eq!(status["codebase"]["description"], "Works out a price.");
+}
+
+#[test]
+fn nothing_is_recorded_of_code_that_changed_while_the_checks_ran() {
+    let world = World::described();
+    world.write("Gemfile", "");
+    commit(&world.codebase(), "Add Ruby");
+    let before = world.records();
+    assert!(world.refused(&["check", "--apply"]).contains("changed while the checks ran"));
+    assert_eq!(world.records(), before);
+}
+
+#[test]
+fn a_record_that_cannot_be_read_stops_every_command() {
+    let world = World::described();
+    world.write(".intent/codebase.ttl", "not turtle");
+    for command in ["status", "check", "init"] {
+        assert!(world.refused(&[command]).contains(".intent/codebase.ttl"), "{command}");
+    }
+}
+
+#[test]
+fn a_git_hook_can_run_it_on_another_repository() {
+    let world = World::described();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let output = world
+        .command(&["check", "--json", "--repo"])
+        .arg(world.codebase())
+        .current_dir(elsewhere.path())
+        .env("GIT_DIR", world.catalogue().join(".git"))
+        .env("GIT_INDEX_FILE", world.catalogue().join(".git/index"))
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let head = git(&world.codebase(), &["rev-parse", "HEAD"]);
+    assert_eq!(report["codebase"]["revision"]["at"], head);
+}
+
+#[test]
+fn outside_a_repository_the_codebase_must_be_named() {
+    let world = World::described();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let output = world
+        .command(&["status"])
+        .current_dir(elsewhere.path())
+        .env("GIT_CEILING_DIRECTORIES", elsewhere.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(said(&output.stderr).contains("--repo DIR"));
+}
+
+#[test]
+fn every_command_says_how_it_is_used() {
+    let world = World::new();
+    for command in [
+        "check",
+        "status",
+        "show",
+        "adopt",
+        "decline",
+        "defer",
+        "specialize",
+        "init",
+        "resolve",
+    ] {
+        assert!(world.ok(&[command, "--help"]).contains("Examples:\n  assay "), "{command}");
+    }
+    assert!(world.ok(&["completions", "zsh"]).contains("_assay"));
+}

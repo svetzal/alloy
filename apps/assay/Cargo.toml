@@ -1,0 +1,27 @@
+[package]
+name = "assay"
+version.workspace = true
+edition = "2024"
+rust-version = "1.100"
+description = "Checks whether a codebase's code holds its engineering intents, and keeps its .intent records"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+alloy-graph = { path = "../../crates/alloy-graph" }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+glob = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+strsim = "0.11"
+tempfile = "3"
+toml = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[lints]
+workspace = true

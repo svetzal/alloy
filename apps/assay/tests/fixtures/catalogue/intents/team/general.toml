@@ -1,0 +1,12 @@
+title = "Serve two languages"
+category = "testing"
+status = "adopted"
+capability = "A reader can tell what went wrong."
+threat = "Nobody can tell what went wrong."
+expectation = "People will read the report."
+strategy = "Say it plainly."
+evidence = [
+  { type = "review", description = "A person reads it.", required = true },
+  { type = "static-check", language = "rust", run = "checks/pass.sh", description = "In Rust.", required = true },
+  { type = "static-check", language = "python", run = "checks/fail.sh", description = "In Python.", required = true },
+]

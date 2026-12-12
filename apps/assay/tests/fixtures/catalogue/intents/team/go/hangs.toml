@@ -1,0 +1,11 @@
+title = "Hang the check"
+category = "testing"
+status = "adopted"
+capability = "A reader can tell what went wrong."
+threat = "Nobody can tell what went wrong."
+expectation = "People will read the report."
+strategy = "Say it plainly."
+evidence = [
+  { type = "review", description = "A person reads it.", required = true },
+  { type = "static-check", language = "go", run = "checks/hang.sh", description = "It never ends.", required = true },
+]

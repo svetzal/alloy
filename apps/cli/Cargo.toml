@@ -1,6 +1,6 @@
 [package]
 name = "alloy-cli"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 description = "Thin-client CLI for the Alloy engineering-intent backend"
 license = "LicenseRef-Proprietary"
