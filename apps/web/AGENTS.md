@@ -50,7 +50,8 @@ mix docs             # generate ex_doc
 ### The codebase page
 
 `/projects/:project_key/codebase` shows how a project's code stands against the
-engineering intents that it has a decision or a check about. It changes nothing.
+engineering intents, and lists the intents for it that have neither a check nor
+a decision. It changes nothing.
 It reads folders on this machine, so it works in development only. Set two
 variables before you start the server:
 
@@ -165,6 +166,9 @@ not work a standing out again in Elixir.
 - `AlloyWeb.CodebaseLive.Overview` sorts intents into the parts of the page by
   the `standing` field, and counts them. A doubt that every check shares is said
   once for the page.
+- `without_record` has the intents for the codebase that nothing is recorded
+  about, or the reason that they cannot be worked out. The page always shows
+  the count or the reason, so that the other counts are not read as everything.
 - The call runs on a dirty IO scheduler and keeps nothing between calls.
 
 ## App layout

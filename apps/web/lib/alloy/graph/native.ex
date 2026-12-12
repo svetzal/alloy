@@ -21,12 +21,21 @@ defmodule Alloy.Graph.Native do
   @external_resource Path.join(@workspace, "Cargo.toml")
   @external_resource Path.join(@workspace, "Cargo.lock")
 
-  @typedoc "One codebase and how each intent stands in it."
+  @typedoc """
+  One codebase and how each intent stands in it.
+
+  `intents` has only those with a decision or an observation. `without_record`
+  has the others that apply to the codebase, by `why`, then category, then
+  title. It is `{:error, reason}`, with the reason in plain words, when the
+  library cannot tell what the codebase is written in, because then nothing says
+  which intents are for it.
+  """
   @type codebase :: %{
           name: String.t(),
           description: String.t() | nil,
           revision: revision() | nil,
           intents: [intent()],
+          without_record: {:ok, [without_record()]} | {:error, String.t()},
           unreadable_catalogue_records: [String.t()]
         }
 
@@ -59,6 +68,20 @@ defmodule Alloy.Graph.Native do
           group: group(),
           sentence: String.t(),
           observation: observation() | nil
+        }
+
+  @typedoc """
+  An intent that applies to the codebase and that nothing is recorded about:
+  nobody decided about it, and nothing was found.
+
+  `why` is `:no_check` when the catalogue has no check of it for this codebase,
+  and `:no_result` when it has one and no result of it is recorded.
+  """
+  @type without_record :: %{
+          key: String.t(),
+          title: String.t(),
+          category: String.t() | nil,
+          why: :no_check | :no_result
         }
 
   @typedoc "What a codebase states for itself. No `paths` means everywhere."
@@ -148,7 +171,8 @@ defmodule Alloy.Graph.Native do
   missing, when the repository has no records or has records that cannot be read,
   and when the catalogue has no intent that can be read. One catalogue record
   that cannot be read is not an error: it is named in
-  `unreadable_catalogue_records`.
+  `unreadable_catalogue_records`. Not being able to tell which intents have no
+  record is not an error either: the reason is in `without_record`.
   """
   @impl Alloy.Graph
   @spec read_codebase(catalogue_dir :: String.t(), repository_dir :: String.t()) ::

@@ -1,8 +1,8 @@
 defmodule AlloyWeb.CodebaseLive.Components do
   @moduledoc """
   The parts of the codebase page: the counts at the top, the notice about
-  doubts that every check shares, and one intent with its reasons and what was
-  found.
+  doubts that every check shares, one intent with its reasons and what was
+  found, and the intents that nothing is recorded about.
   """
   use AlloyWeb, :html
 
@@ -60,6 +60,10 @@ defmodule AlloyWeb.CodebaseLive.Components do
 
   attr :overview, :map, required: true
 
+  attr :without_record, :any,
+    required: true,
+    doc: "what `Overview.without_record/1` gave in an ok tuple, or why it is not known"
+
   def glance(assigns) do
     assigns = assign(assigns, :standings, standing_counts(assigns.overview.sections))
 
@@ -67,23 +71,25 @@ defmodule AlloyWeb.CodebaseLive.Components do
     <section
       id="codebase-glance"
       aria-label="At a glance"
-      class="grid gap-x-10 gap-y-8 rounded-box border border-base-300 p-5 sm:p-6 lg:grid-cols-[2fr_1fr_1fr]"
+      class="grid gap-x-10 gap-y-8 rounded-box border border-base-300 p-5 sm:p-6 lg:grid-cols-[1fr_auto_auto]"
     >
       <div>
         <h2 class="text-sm font-semibold">How the code stands</h2>
         <ul class="mt-3 flex flex-wrap gap-x-8 gap-y-4">
-          <li :for={{id, count} <- @standings} id={"count-#{id}"}>
-            <a
-              href={count > 0 && "##{section_id(id)}"}
-              class={["block rounded-field", count > 0 && "group", focus_ring()]}
-            >
-              <span class="block text-3xl font-semibold tabular-nums">{count}</span>
-              <span class="mt-1 flex items-center gap-1.5 text-sm group-hover:underline">
-                <.icon name={section(id).icon} class={"size-4 #{section(id).tone}"} />
-                {section(id).title}
-              </span>
-            </a>
-          </li>
+          <.count
+            :for={{id, count} <- @standings}
+            id={"count-#{id}"}
+            count={count}
+            section_id={section_id(id)}
+            section={section(id)}
+          />
+          <.count
+            :if={match?({:ok, _found}, @without_record)}
+            id="count-without-record"
+            count={elem(@without_record, 1).total}
+            section_id="without-record"
+            section={without_record_heading()}
+          />
         </ul>
       </div>
 
@@ -120,6 +126,42 @@ defmodule AlloyWeb.CodebaseLive.Components do
     </section>
     """
   end
+
+  attr :id, :string, required: true
+  attr :count, :integer, required: true
+  attr :section_id, :string, required: true
+  attr :section, :map, required: true
+
+  defp count(assigns) do
+    ~H"""
+    <li id={@id}>
+      <a
+        href={@count > 0 && "##{@section_id}"}
+        class={["block rounded-field", @count > 0 && "group", focus_ring()]}
+      >
+        <span class="block text-3xl font-semibold tabular-nums">{@count}</span>
+        <span class="mt-1 flex items-center gap-1.5 text-sm group-hover:underline">
+          <.icon name={@section.icon} class={"size-4 #{@section.tone}"} />
+          {@section.title}
+        </span>
+      </a>
+    </li>
+    """
+  end
+
+  attr :without_record, :any, required: true
+
+  def without_record_unknown(%{without_record: {:error, reason}} = assigns) do
+    assigns = assign(assigns, :reason, capitalized(reason))
+
+    ~H"""
+    <p id="without-record-unknown" class="max-w-prose text-sm text-base-content/70 wrap-anywhere">
+      Alloy could not work out which other intents apply to this codebase. {@reason}
+    </p>
+    """
+  end
+
+  def without_record_unknown(assigns), do: ~H""
 
   attr :overview, :map, required: true
 
@@ -175,6 +217,80 @@ defmodule AlloyWeb.CodebaseLive.Components do
     """
   end
 
+  attr :without_record, :any, required: true
+  attr :open, :boolean, required: true
+
+  def without_record_section(%{without_record: {:ok, %{total: total} = found}} = assigns)
+      when total > 0 do
+    assigns = assign(assigns, found: found, heading: without_record_heading())
+
+    ~H"""
+    <section id="without-record" aria-labelledby="without-record-title" class="scroll-mt-6">
+      <h2 id="without-record-title" class="flex items-center gap-2 text-lg font-semibold">
+        <.icon name={@heading.icon} class={"size-5 #{@heading.tone}"} />
+        {@heading.title}
+        <span class="font-normal text-base-content/70 tabular-nums">{@found.total}</span>
+      </h2>
+      <p id="without-record-about" class="mt-1 max-w-prose text-pretty text-sm text-base-content/70">
+        {without_record_about(@found)}
+      </p>
+      <div class="mt-4 rounded-box border border-base-300">
+        <button
+          type="button"
+          id="without-record-toggle"
+          phx-click="toggle_without_record"
+          aria-expanded={to_string(@open)}
+          aria-controls="without-record-list"
+          class={[
+            "flex w-full cursor-pointer items-start gap-2 rounded-field p-4 text-left font-medium hover:underline",
+            focus_ring()
+          ]}
+        >
+          <.chevron open={@open} /> List by category
+        </button>
+        <div id="without-record-list" hidden={!@open}>
+          <div
+            :if={@open}
+            class="space-y-8 border-t border-base-300 bg-base-200 px-4 py-6 sm:pl-10"
+          >
+            <div :for={{why, categories} <- @found.groups} id={without_record_group_id(why)}>
+              <h3 :if={@found.no_result > 0} class="mb-4 font-semibold">
+                {without_record_group_title(why)}
+              </h3>
+              <div class="gap-x-10 lg:columns-2">
+                <div :for={{category, intents} <- categories} class="mb-6 break-inside-avoid">
+                  <h4 class="text-sm font-semibold">{category_title(category)}</h4>
+                  <ul class="mt-2 space-y-2 text-sm">
+                    <li :for={intent <- intents} data-intent={intent.key}>
+                      {intent.title}
+                      <span class="block font-mono text-xs text-base-content/70 wrap-anywhere">
+                        {intent.key}
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  def without_record_section(assigns), do: ~H""
+
+  attr :open, :boolean, required: true
+
+  defp chevron(assigns) do
+    ~H"""
+    <.icon
+      name="hero-chevron-right"
+      class={"mt-1 size-4 shrink-0 motion-safe:transition-transform #{@open && "rotate-90"}"}
+    />
+    """
+  end
+
   attr :intent, :map, required: true
   attr :open, :boolean, required: true
   attr :shared_doubts, :list, required: true
@@ -200,10 +316,7 @@ defmodule AlloyWeb.CodebaseLive.Components do
                 focus_ring()
               ]}
             >
-              <.icon
-                name="hero-chevron-right"
-                class={"mt-1 size-4 shrink-0 motion-safe:transition-transform #{@open && "rotate-90"}"}
-              />
+              <.chevron open={@open} />
               <span>{title(@intent)}</span>
             </button>
           </h3>
@@ -459,6 +572,40 @@ defmodule AlloyWeb.CodebaseLive.Components do
         count > 0 or id in @always_counted,
         do: {id, count}
   end
+
+  defp without_record_heading do
+    %{
+      title: "No check and no decision",
+      icon: "hero-eye-slash",
+      tone: "text-base-content/70"
+    }
+  end
+
+  defp without_record_about(%{no_result: 0}) do
+    "These apply to this codebase. Nothing here checks them and no one has decided about them."
+  end
+
+  defp without_record_about(%{no_check: 0}) do
+    "These apply to this codebase and no one has decided about them. " <>
+      "There is a check for each, but no result is recorded here."
+  end
+
+  defp without_record_about(%{no_check: no_check, no_result: no_result}) do
+    "These apply to this codebase and no one has decided about them. " <>
+      "Nothing here checks #{no_check} of them. " <>
+      "For #{no_result} of them there is a check, but no result is recorded here."
+  end
+
+  defp without_record_group_id(:no_check), do: "without-record-no-check"
+  defp without_record_group_id(:no_result), do: "without-record-no-result"
+
+  defp without_record_group_title(:no_check), do: "Nothing here checks these"
+
+  defp without_record_group_title(:no_result),
+    do: "There is a check, but no result is recorded here"
+
+  defp category_title(nil), do: "No category"
+  defp category_title(category), do: capitalized(category)
 
   defp decision_labels, do: @decisions
 

@@ -10,8 +10,9 @@ defmodule Alloy.Graph do
   alias Alloy.Graph.Native
 
   @doc """
-  Reads how each intent of a catalogue stands in a repository. Both are folders
-  on this machine. The error is a reason in plain words.
+  Reads how each intent of a catalogue stands in a repository, and which intents
+  apply to it with nothing recorded about them. Both are folders on this machine.
+  The error is a reason in plain words.
   """
   @callback read_codebase(catalogue_dir :: String.t(), repository_dir :: String.t()) ::
               {:ok, Native.codebase()} | {:error, String.t()}

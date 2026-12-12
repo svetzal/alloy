@@ -1,7 +1,8 @@
 defmodule AlloyWeb.CodebaseLive.Show do
   @moduledoc """
-  How one project's code stands against the engineering intents it has a
-  decision or a check about. The page changes nothing.
+  How one project's code stands against the engineering intents, and which of
+  those that apply to it have neither a decision nor a check. The page changes
+  nothing.
 
   It exists only for a project whose code this machine is set up to read. See
   `Alloy.Codebases`.
@@ -22,7 +23,7 @@ defmodule AlloyWeb.CodebaseLive.Show do
         <div class="max-w-prose">
           <h1 class="text-2xl font-semibold">{@project.name} codebase</h1>
           <p class="mt-1 text-sm text-base-content/80">
-            How the code stands against the engineering intents it has a decision or a check about.
+            How the code stands against the engineering intents.
           </p>
           <p
             :if={@codebase.ok? && @codebase.result.revision}
@@ -62,7 +63,11 @@ defmodule AlloyWeb.CodebaseLive.Show do
             <p class="mt-2 text-sm wrap-anywhere">{failure(@codebase.failed)}</p>
           </section>
         <% @codebase.ok? -> %>
-          <.codebase codebase={@codebase.result} open={@open} />
+          <.codebase
+            codebase={@codebase.result}
+            open={@open}
+            without_record_open={@without_record_open}
+          />
         <% true -> %>
       <% end %>
     </Layouts.app>
@@ -71,18 +76,22 @@ defmodule AlloyWeb.CodebaseLive.Show do
 
   attr :codebase, :map, required: true
   attr :open, :any, required: true
+  attr :without_record_open, :boolean, required: true
 
   defp codebase(assigns) do
-    assigns = assign(assigns, :overview, Overview.build(assigns.codebase.intents))
+    assigns =
+      assigns
+      |> assign(:overview, Overview.build(assigns.codebase.intents))
+      |> assign(:without_record, without_record(assigns.codebase))
 
     ~H"""
     <div id="codebase" class="space-y-10">
-      <p :if={@overview.total == 0} id="codebase-empty">
-        This codebase has no decision and no check recorded about any intent yet.
-      </p>
-
-      <div :if={@overview.total > 0} class="space-y-4">
-        <.glance overview={@overview} />
+      <div class="space-y-4">
+        <p :if={@overview.total == 0} id="codebase-empty">
+          This codebase has no decision and no check recorded about any intent yet.
+        </p>
+        <.glance :if={@overview.total > 0} overview={@overview} without_record={@without_record} />
+        <.without_record_unknown without_record={@without_record} />
         <.shared_doubts overview={@overview} />
       </div>
 
@@ -94,6 +103,8 @@ defmodule AlloyWeb.CodebaseLive.Show do
         shared_doubts={@overview.shared_doubts}
         revision={@codebase.revision}
       />
+
+      <.without_record_section without_record={@without_record} open={@without_record_open} />
 
       <section
         :if={@codebase.unreadable_catalogue_records != []}
@@ -126,6 +137,7 @@ defmodule AlloyWeb.CodebaseLive.Show do
      |> assign(:project, project)
      |> assign(:projects, Projects.list_projects())
      |> assign(:open, MapSet.new())
+     |> assign(:without_record_open, false)
      |> read_codebase()}
   end
 
@@ -142,6 +154,10 @@ defmodule AlloyWeb.CodebaseLive.Show do
     {:noreply, update(socket, :open, &toggle(&1, key))}
   end
 
+  def handle_event("toggle_without_record", _params, socket) do
+    {:noreply, update(socket, :without_record_open, &(not &1))}
+  end
+
   # What was read before stays on the page until the new reading arrives.
   defp read_codebase(socket) do
     project = socket.assigns.project
@@ -153,6 +169,10 @@ defmodule AlloyWeb.CodebaseLive.Show do
 
   defp toggle(open, key) do
     if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
+  end
+
+  defp without_record(codebase) do
+    with {:ok, intents} <- codebase.without_record, do: {:ok, Overview.without_record(intents)}
   end
 
   defp reading?(codebase), do: codebase.loading != nil

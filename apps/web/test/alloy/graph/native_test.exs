@@ -51,6 +51,9 @@ defmodule Alloy.Graph.NativeTest do
 
     assert %{observation: nil} = intents["craftsperson/rust/sparse"]
 
+    # Nothing in this repository says what it is written in.
+    assert {:error, "the catalogue does not recognize" <> _} = codebase.without_record
+
     missing = Path.join(@fixtures, "nowhere")
 
     assert Native.read_codebase(@catalogue, missing) ==

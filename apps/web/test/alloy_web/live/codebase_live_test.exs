@@ -266,6 +266,110 @@ defmodule AlloyWeb.CodebaseLiveTest do
     end
   end
 
+  describe "the intents with no check and no decision" do
+    setup do
+      %{checked: intent("held", %{standing: :held, observation: observation(:held)})}
+    end
+
+    defp with_without_record(intents, without_record),
+      do: codebase(intents, %{without_record: without_record})
+
+    test "are counted beside the others and listed by category on request", %{
+      conn: conn,
+      checked: checked
+    } do
+      without_record =
+        {:ok,
+         [
+           without_record("craft/layers", %{title: "Keep layers apart", category: "design"}),
+           without_record("craft/names", %{title: "Name things well", category: "design"}),
+           without_record("craft/fuzz", %{title: "Fuzz the inputs", category: "testing"}),
+           without_record("craft/loose", %{title: "Tie it down", category: nil})
+         ]}
+
+      view = open_page(conn, with_without_record([checked], without_record))
+
+      assert text(view, "#count-held") == "1 Held"
+      assert text(view, "#count-without-record") == "4 No check and no decision"
+      assert has_element?(view, "#count-without-record a[href='#without-record']")
+      assert text(view, "#without-record-title") == "No check and no decision 4"
+
+      assert text(view, "#without-record-about") ==
+               "These apply to this codebase. Nothing here checks them and no one has decided about them."
+
+      assert has_element?(view, "#without-record-toggle[aria-expanded=false]")
+      refute has_element?(view, "#without-record [data-intent]")
+
+      view |> element("#without-record-toggle") |> render_click()
+
+      assert has_element?(view, "#without-record-toggle[aria-expanded=true]")
+
+      assert text(view, "#without-record-list") ==
+               "Design Keep layers apart craft/layers Name things well craft/names " <>
+                 "Testing Fuzz the inputs craft/fuzz No category Tie it down craft/loose"
+
+      view |> element("#without-record-toggle") |> render_click()
+      refute has_element?(view, "#without-record [data-intent]")
+    end
+
+    test "are told apart when some have a check with no result", %{conn: conn, checked: checked} do
+      without_record =
+        {:ok,
+         [
+           without_record("craft/fuzz"),
+           without_record("craft/names"),
+           without_record("craft/lint", %{why: :no_result})
+         ]}
+
+      view = open_page(conn, with_without_record([checked], without_record))
+
+      assert text(view, "#count-without-record") == "3 No check and no decision"
+      about = text(view, "#without-record-about")
+      assert about =~ "Nothing here checks 2 of them."
+      assert about =~ "For 1 of them there is a check, but no result is recorded here."
+
+      view |> element("#without-record-toggle") |> render_click()
+
+      assert has_element?(view, "#without-record-no-check [data-intent='craft/fuzz']")
+      assert has_element?(view, "#without-record-no-result [data-intent='craft/lint']")
+      refute has_element?(view, "#without-record-no-check [data-intent='craft/lint']")
+    end
+
+    test "are not said to lack a check when each has one", %{conn: conn} do
+      without_record = {:ok, [without_record("craft/lint", %{why: :no_result})]}
+      view = open_page(conn, with_without_record([], without_record))
+
+      assert has_element?(view, "#codebase-empty")
+      about = text(view, "#without-record-about")
+      assert about =~ "There is a check for each, but no result is recorded here."
+      refute about =~ "Nothing here checks"
+    end
+
+    test "are counted as none when every intent has a record", %{conn: conn, checked: checked} do
+      view = open_page(conn, with_without_record([checked], {:ok, []}))
+
+      assert text(view, "#count-without-record") == "0 No check and no decision"
+      refute has_element?(view, "#without-record")
+      refute has_element?(view, "#without-record-unknown")
+    end
+
+    test "are said to be unknown, with the reason, when they cannot be worked out", %{
+      conn: conn,
+      checked: checked
+    } do
+      reason = {:error, "the catalogue does not recognize what this codebase is written in"}
+      view = open_page(conn, with_without_record([checked], reason))
+
+      assert text(view, "#without-record-unknown") ==
+               "Alloy could not work out which other intents apply to this codebase. " <>
+                 "The catalogue does not recognize what this codebase is written in"
+
+      refute has_element?(view, "#count-without-record")
+      refute has_element?(view, "#without-record")
+      assert has_element?(view, "#standing-held #intent-held")
+    end
+  end
+
   describe "reading the codebase" do
     test "shows that it is being read, and then what was read", %{conn: conn} do
       test = self()

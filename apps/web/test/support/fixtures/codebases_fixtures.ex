@@ -11,6 +11,7 @@ defmodule Alloy.CodebasesFixtures do
         description: "Keeps the books.",
         revision: %{commit: "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", uncommitted: false},
         intents: intents,
+        without_record: {:ok, []},
         unreadable_catalogue_records: []
       },
       attrs
@@ -42,6 +43,13 @@ defmodule Alloy.CodebasesFixtures do
       )
 
     %{intent | own: Map.merge(own, intent.own)}
+  end
+
+  def without_record(key, attrs \\ %{}) do
+    Map.merge(
+      %{key: key, title: "Title of #{key}", category: "testing", why: :no_check},
+      attrs
+    )
   end
 
   def decision(choice, attrs \\ %{}) do

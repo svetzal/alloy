@@ -41,6 +41,19 @@ defmodule AlloyWeb.CodebaseLive.Overview do
           shared_doubts: [Native.doubt()]
         }
 
+  @typedoc """
+  The intents with neither a decision nor a check. `groups` has them by why
+  nothing is recorded, and then by category, in the order they came.
+  """
+  @type without_record :: %{
+          total: non_neg_integer(),
+          no_check: non_neg_integer(),
+          no_result: non_neg_integer(),
+          groups: [
+            {:no_check | :no_result, [{String.t() | nil, [Native.without_record()]}]}
+          ]
+        }
+
   @doc "Every section a codebase can have, in the order the page shows them."
   @spec section_ids() :: [section_id()]
   def section_ids, do: Keyword.keys(@sections)
@@ -64,6 +77,23 @@ defmodule AlloyWeb.CodebaseLive.Overview do
     }
   end
 
+  @doc """
+  Counts and groups the intents that nothing is recorded about. The graph
+  library has already put them in order.
+  """
+  @spec without_record([Native.without_record()]) :: without_record()
+  def without_record(intents) do
+    %{
+      total: length(intents),
+      no_check: Enum.count(intents, &(&1.why == :no_check)),
+      no_result: Enum.count(intents, &(&1.why == :no_result)),
+      groups:
+        for {why, found} <- chunk_by_field(intents, :why) do
+          {why, chunk_by_field(found, :category)}
+        end
+    }
+  end
+
   @doc "The reasons to doubt an observation that the page has not already given."
   @spec own_doubts(Native.observation(), [Native.doubt()]) :: [Native.doubt()]
   def own_doubts(observation, shared_doubts), do: observation.doubts -- shared_doubts
@@ -73,6 +103,11 @@ defmodule AlloyWeb.CodebaseLive.Overview do
         found = Enum.filter(intents, &(&1.standing in standings)),
         found != [],
         do: {id, found}
+  end
+
+  defp chunk_by_field(intents, field) do
+    for [first | _] = chunk <- Enum.chunk_by(intents, &Map.fetch!(&1, field)),
+        do: {Map.fetch!(first, field), chunk}
   end
 
   # A reason that applies to every check is said once for the page. One check

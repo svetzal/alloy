@@ -1,7 +1,8 @@
 defmodule Alloy.Codebases do
   @moduledoc """
   The Codebases context: how a project's code stands against the engineering
-  intents it has a decision or a check about.
+  intents, and which of those that apply to it have neither a decision nor a
+  check.
 
   Today it reads folders on the machine that Alloy runs on, so it is for local
   use only. The folders come from configuration and never from a request: a
