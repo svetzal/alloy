@@ -38,6 +38,11 @@ mix phx.server     # http://localhost:4000
 Database credentials default to the local OS user (trust-auth Postgres)
 and are overridable via `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_NAME`.
 
+To see how a codebase on your machine stands against the shared intents, set
+`ALLOY_CATALOGUE_DIR` and `ALLOY_LOCAL_CODEBASES` before you start the server.
+This works in development only. See
+[the codebase page](apps/web/AGENTS.md#the-codebase-page).
+
 ## Quality gate
 
 ```bash

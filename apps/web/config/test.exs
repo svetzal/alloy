@@ -20,6 +20,13 @@ config :alloy, AlloyWeb.Endpoint,
   secret_key_base: "UyN3PWVdONAFqZY+avDnmnnat8EFx9px9Chzvn1xgn1FOXzQP9k8FTQV0Zh741MW",
   server: false
 
+# One project, "ledger", has a codebase to read. Tests say what the graph
+# returns for it, so these folders do not exist.
+config :alloy, Alloy.Codebases,
+  graph: Alloy.GraphMock,
+  catalogue_dir: "/test/catalogue",
+  folders: %{"ledger" => "/test/codebases/ledger"}
+
 # In test we don't send emails
 config :alloy, Alloy.Mailer, adapter: Swoosh.Adapters.Test
 

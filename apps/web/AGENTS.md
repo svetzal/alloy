@@ -47,6 +47,30 @@ mix hex.audit        # retired-package check
 mix docs             # generate ex_doc
 ```
 
+### The codebase page
+
+`/projects/:project_key/codebase` shows how a project's code stands against the
+engineering intents that it has a decision or a check about. It changes nothing.
+It reads folders on this machine, so it works in development only. Set two
+variables before you start the server:
+
+- `ALLOY_CATALOGUE_DIR`: the checkout that holds the shared catalogue.
+- `ALLOY_LOCAL_CODEBASES`: `project-key=/absolute/path` pairs, with commas
+  between them. A path cannot contain a comma. Each repository must have its
+  records in `.intent/`.
+
+```bash
+ALLOY_CATALOGUE_DIR=/path/to/catalogue \
+ALLOY_LOCAL_CODEBASES="ledger=/path/to/ledger" \
+mix phx.server
+```
+
+The server does not start if a pair is malformed or a path is relative. Without
+both variables, or for a project that is not listed, the project page has no
+"Codebase" link and the address is not found. `config/runtime.exs` reads the
+variables only in development. A path never comes from a request: the project key
+selects an entry.
+
 ### Database
 
 Dev/test DB credentials are environment-overridable and default to the
@@ -134,6 +158,13 @@ not work a standing out again in Elixir.
 - The library runs `git`. The Erlang VM ignores `SIGCHLD`, so
   `read_codebase/2` sets that signal to its default first. A native function
   that starts a program hangs or loses its result without that.
+- The web app calls it through `Alloy.Codebases`, behind the `Alloy.Graph`
+  behaviour. Tests use `Alloy.GraphMock` (Mox) and the return values in
+  `test/support/fixtures/codebases_fixtures.ex`. When the types in
+  `native.ex` change, change those fixtures too.
+- `AlloyWeb.CodebaseLive.Overview` sorts intents into the parts of the page by
+  the `standing` field, and counts them. A doubt that every check shares is said
+  once for the page.
 - The call runs on a dirty IO scheduler and keeps nothing between calls.
 
 ## App layout

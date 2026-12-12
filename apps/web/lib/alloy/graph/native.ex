@@ -11,6 +11,8 @@ defmodule Alloy.Graph.Native do
   toolchain. Reading where a checkout stands in its history needs `git`
   wherever the app runs.
   """
+  @behaviour Alloy.Graph
+
   use Rustler, otp_app: :alloy, crate: "alloy_graph_nif"
 
   # Rustler watches the crates. The versions they are built with and the build
@@ -148,6 +150,7 @@ defmodule Alloy.Graph.Native do
   that cannot be read is not an error: it is named in
   `unreadable_catalogue_records`.
   """
+  @impl Alloy.Graph
   @spec read_codebase(catalogue_dir :: String.t(), repository_dir :: String.t()) ::
           {:ok, codebase()} | {:error, String.t()}
   def read_codebase(catalogue_dir, repository_dir) do

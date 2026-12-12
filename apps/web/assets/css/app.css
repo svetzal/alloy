@@ -103,3 +103,18 @@
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
 /* This file is for your main application CSS */
+
+/* Status colours for icons. The theme's own status colours are backgrounds, and
+   are too pale or too dark to see as a thin shape. Mixing them with the text
+   colour darkens them in the light theme and lightens them in the dark one. */
+@utility text-tone-error {
+  color: color-mix(in oklab, var(--color-error) 70%, var(--color-base-content));
+}
+
+@utility text-tone-warning {
+  color: color-mix(in oklab, var(--color-warning) 70%, var(--color-base-content));
+}
+
+@utility text-tone-success {
+  color: color-mix(in oklab, var(--color-success) 60%, var(--color-base-content));
+}

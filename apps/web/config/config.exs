@@ -11,6 +11,10 @@ config :alloy,
   ecto_repos: [Alloy.Repo],
   generators: [timestamp_type: :utc_datetime, binary_id: true]
 
+# Reads how intents stand in a codebase. The folders it reads are set in
+# config/runtime.exs, in development only.
+config :alloy, Alloy.Codebases, graph: Alloy.Graph.Native
+
 # Configures the endpoint
 config :alloy, AlloyWeb.Endpoint,
   url: [host: "localhost"],

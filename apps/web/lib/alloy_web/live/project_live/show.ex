@@ -2,6 +2,7 @@ defmodule AlloyWeb.ProjectLive.Show do
   use AlloyWeb, :live_view
 
   alias Alloy.Charters
+  alias Alloy.Codebases
   alias Alloy.Projects
   alias Alloy.Projects.ApiToken
 
@@ -61,6 +62,20 @@ defmodule AlloyWeb.ProjectLive.Show do
         <p :if={!@charter_present} class="text-base-content/60 mt-4 text-sm">
           No charter yet. Set one to ground this project's intent.
         </p>
+      </section>
+
+      <section :if={@codebase_configured} class="mt-10">
+        <.header>
+          Codebase
+          <:subtitle>
+            Which engineering intents this project's code holds, and which nobody has decided about.
+          </:subtitle>
+          <:actions>
+            <.button id="codebase-link" navigate={~p"/projects/#{@project}/codebase"}>
+              <.icon name="hero-code-bracket" /> Codebase
+            </.button>
+          </:actions>
+        </.header>
       </section>
 
       <section class="mt-10">
@@ -140,6 +155,7 @@ defmodule AlloyWeb.ProjectLive.Show do
      |> assign(:projects, Projects.list_projects())
      |> assign(:charter, charter)
      |> assign(:charter_present, Charters.present?(charter))
+     |> assign(:codebase_configured, Codebases.configured?(project))
      |> assign(:api_host, AlloyWeb.Endpoint.url())
      |> assign(:new_secret, nil)
      |> assign_tokens()

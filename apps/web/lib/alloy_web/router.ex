@@ -30,6 +30,8 @@ defmodule AlloyWeb.Router do
 
     live "/projects/:project_key/charter", CharterLive.Show, :show
 
+    live "/projects/:project_key/codebase", CodebaseLive.Show, :show
+
     live "/projects/:project_key/intents", IntentRecordLive.Index, :index
     live "/projects/:project_key/intents/new", IntentRecordLive.Form, :new
     live "/projects/:project_key/intents/:slug", IntentRecordLive.Show, :show

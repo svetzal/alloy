@@ -14,6 +14,8 @@ defmodule Alloy.Projects.Project do
 
   alias Alloy.Slug
 
+  @type t :: %__MODULE__{}
+
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
   @derive {Phoenix.Param, key: :key}

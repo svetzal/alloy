@@ -20,6 +20,17 @@ if System.get_env("PHX_SERVER") do
   config :alloy, AlloyWeb.Endpoint, server: true
 end
 
+# The codebase page reads folders on this machine, so it is for development only.
+# In every other environment no folder is set and the page does not exist.
+if config_env() == :dev do
+  config :alloy,
+         Alloy.Codebases,
+         Alloy.Codebases.LocalSettings.parse!(
+           System.get_env("ALLOY_CATALOGUE_DIR"),
+           System.get_env("ALLOY_LOCAL_CODEBASES")
+         )
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||
