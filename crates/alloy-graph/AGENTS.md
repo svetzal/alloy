@@ -140,6 +140,19 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   another stands for it, because a run of every check runs it. The list is
   worked out when it is asked for. Do not store it.
 
+### Whether a catalogue can be used
+
+- `catalogue::examine` finds every problem of a catalogue. It reads records with
+  `projection::Record`, projects them with `projection::project`, and reads
+  `ecosystems.toml` with the types of `ecosystems`. Do not write a second parser:
+  what is found sound there must be what can be used. A new reason to refuse or
+  leave out a part of a record is a `Fault` of `projection::project`, so both
+  report it.
+- Only what is closed in code is checked against a list: the statuses and the
+  relation types. A category and a type of evidence are open.
+- An `id` can recur in another folder, because the key is what names an intent.
+- It looks at what a check is, and runs none.
+
 ### What is guidance
 
 - `DomainModel::guidance` says which of a codebase's decisions are guidance for
@@ -198,7 +211,7 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   views), `repository` (reading and writing a repository's Turtle records),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
   that reads them), `env` (injected effects), `ecosystems` (what a codebase is
-  written in), `domain` and `report` (one codebase as plain data for a page; it
+  written in), `catalogue` (what is wrong in a catalogue), `domain` and `report` (one codebase as plain data for a page; it
   copies from the read model and decides nothing).
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still

@@ -123,12 +123,7 @@ impl Session {
                 format!("The catalogue record {} cannot be read: {}", failure.path, failure.message)
             })
             .collect();
-        if self.catalogue.leaves_changes_out() {
-            notices.push(
-                "The catalogue has changes that are not committed. They were not used. Add --working-files to use them."
-                    .into(),
-            );
-        }
+        notices.extend(self.catalogue.left_out_notice());
         notices
     }
 

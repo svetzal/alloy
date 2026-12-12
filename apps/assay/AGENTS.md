@@ -21,6 +21,9 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   by name, and how an answer leaves the program.
 - Which ecosystems a codebase has, and which intents are for it, is for
   `crates/alloy-graph/` to say, because the web app needs the same answer.
+- What makes a catalogue sound is for `alloy_graph::catalogue` to say. `validate`
+  finds the catalogue and prints. It reads the files on disk when no commit is
+  named, unlike every other command, because an editor asks before the commit.
 - **The exit code is decided here**, from the verdicts of the run. A check that
   found no fault gave a verdict. One that failed did not. The records hold both
   as "could not tell", so only the run itself can tell them apart.
@@ -35,6 +38,7 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 | `src/commands/` | One module for each command, or for a few of one kind |
 | `src/json.rs`, `src/words.rs` | What every command prints |
 | `tests/cli.rs` | What the program does, run as a person runs it |
+| `tests/validate.rs` | What `assay validate` finds, in temporary catalogues |
 | `tests/fixtures/catalogue/` | A catalogue whose checks are shell scripts |
 
 ## Rules

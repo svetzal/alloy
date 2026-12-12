@@ -5,6 +5,7 @@
 //! leave any field out. A record whose key, tag, category or example language
 //! cannot be part of an identifier is refused, never renamed.
 use crate::{
+    catalogue::Fault,
     error::Error,
     vocab::{self, Kind},
 };
@@ -16,29 +17,31 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A record as its file holds it. Any field may be left out here.
+/// [`crate::catalogue`] says what a sound record needs.
 #[derive(Deserialize)]
-struct Record {
-    id: Option<String>,
-    title: Option<String>,
-    category: Option<String>,
+pub(crate) struct Record {
+    pub(crate) id: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) category: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
-    status: Option<String>,
+    pub(crate) status: Option<String>,
     confidence: Option<Number>,
-    capability: Option<String>,
-    threat: Option<String>,
-    expectation: Option<String>,
-    strategy: Option<String>,
-    tradeoff: Option<String>,
+    pub(crate) capability: Option<String>,
+    pub(crate) threat: Option<String>,
+    pub(crate) expectation: Option<String>,
+    pub(crate) strategy: Option<String>,
+    pub(crate) tradeoff: Option<String>,
     scope: Option<Scope>,
     #[serde(default)]
-    relations: Vec<Relation>,
+    pub(crate) relations: Vec<Relation>,
     #[serde(default)]
-    evidence: Vec<Evidence>,
+    pub(crate) evidence: Vec<Evidence>,
     #[serde(default)]
     sources: Vec<Source>,
     #[serde(default)]
-    examples: BTreeMap<String, Example>,
+    pub(crate) examples: BTreeMap<String, Example>,
 }
 
 /// A TOML number written as a float or as an integer.
@@ -67,20 +70,20 @@ struct Scope {
 }
 
 #[derive(Deserialize)]
-struct Relation {
+pub(crate) struct Relation {
     #[serde(rename = "type")]
-    kind: String,
-    target: String,
+    pub(crate) kind: String,
+    pub(crate) target: String,
 }
 
 #[derive(Deserialize)]
-struct Evidence {
+pub(crate) struct Evidence {
     #[serde(rename = "type")]
-    kind: Option<String>,
-    description: Option<String>,
+    pub(crate) kind: Option<String>,
+    pub(crate) description: Option<String>,
     required: Option<bool>,
-    language: Option<String>,
-    run: Option<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) run: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +97,7 @@ struct Source {
 }
 
 #[derive(Deserialize)]
-struct Example {
+pub(crate) struct Example {
     good: Option<String>,
     bad: Option<String>,
 }
@@ -130,6 +133,16 @@ pub struct AtlasProjection {
     pub warnings: Vec<String>,
 }
 
+/// The relation types that are read, as records write them.
+pub(crate) const RELATIONS: [&str; 4] = [SPECIALIZES, "supersedes", "serves", "related-to"];
+
+/// The relation to a more general intent.
+pub(crate) const SPECIALIZES: &str = "specializes";
+
+/// How to name the target of a relation.
+pub(crate) const TARGET: &str =
+    "Name an intent by the path of its file under intents, without .toml.";
+
 /// The IRI of the intent with the given record key. Fails when the key
 /// cannot be an identifier.
 pub fn intent_iri(key: &str) -> Result<NamedNode, Error> {
@@ -163,8 +176,8 @@ impl Emitter {
         self.quads.push(Quad::new(subject.clone(), predicate, object, graph));
     }
 
-    fn concept(&mut self, kind: &str, name: &str) -> Result<NamedNode, String> {
-        let concept = vocab::mint(Kind::Concept, &[kind, name]).map_err(|e| e.to_string())?;
+    fn concept(&mut self, kind: &str, name: &str) -> Result<NamedNode, Error> {
+        let concept = vocab::mint(Kind::Concept, &[kind, name])?;
         let graph = vocab::concepts_graph();
         self.in_graph(graph.clone(), &concept, vocab::rdf("type"), vocab::skos("Concept"));
         self.in_graph(graph, &concept, vocab::skos("prefLabel"), Literal::new_simple_literal(name));
@@ -176,10 +189,50 @@ impl Emitter {
 /// Fails with the parser message when the text is not a readable record.
 pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> {
     let record: Record = toml::from_str(text).map_err(|e| e.to_string())?;
+    let projected = project(key, &record);
+    if let Some(fault) = projected.refused.into_iter().next() {
+        return Err(fault.what);
+    }
+    Ok(ProjectedRecord {
+        quads: projected.quads,
+        warnings: projected
+            .skipped
+            .into_iter()
+            .map(|fault| format!("{key}: {}", fault.what))
+            .collect(),
+    })
+}
+
+/// A record as quads, with everything that is wrong with the names in it.
+pub(crate) struct Projected {
+    quads: Vec<Quad>,
+    /// Why the record cannot be used at all. The quads then mean nothing.
+    pub(crate) refused: Vec<Fault>,
+    /// The parts that are left out.
+    pub(crate) skipped: Vec<Fault>,
+}
+
+/// Project a record that was read. It goes on after a fault, to find them all.
+pub(crate) fn project(key: &str, record: &Record) -> Projected {
+    let (mut refused, mut skipped) = (vec![], vec![]);
+    let refuse = |field: Option<String>, error: &Error, fix: &str| Fault {
+        field,
+        what: format!("{error}."),
+        fix: fix.into(),
+    };
+    // A record whose key is refused is read on under a name that is safe, to
+    // find what else is wrong with it.
+    let key = match intent_iri(key) {
+        Ok(_) => key,
+        Err(error) => {
+            refused.push(refuse(None, &error, "Rename the file or its folder."));
+            "refused"
+        }
+    };
+    // The key is safe here, so these names are the ones `vocab::mint` gives.
+    let mint = vocab::instance;
+    let intent = mint(Kind::Intent, &[key]);
     let graph = vocab::import_graph(key);
-    let mint = |kind: Kind, parts: &[&str]| vocab::mint(kind, parts).map_err(|e| e.to_string());
-    let intent = mint(Kind::Intent, &[key])?;
-    let mut warnings = vec![];
     let mut out = Emitter {
         graph: graph.clone().into(),
         quads: vec![],
@@ -195,12 +248,21 @@ pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> 
         out.add(&intent, vocab::i("confidence"), confidence.literal());
     }
     if let Some(category) = &record.category {
-        let concept = out.concept("category", category)?;
-        out.add(&intent, vocab::i("category"), concept);
+        match out.concept("category", category) {
+            Ok(concept) => out.add(&intent, vocab::i("category"), concept),
+            Err(error) => {
+                refused.push(refuse(Some("category".into()), &error, "Rename the category."));
+            }
+        }
     }
-    for tag in &record.tags {
-        let concept = out.concept("tag", tag)?;
-        out.add(&intent, vocab::i("tag"), concept);
+    for (index, tag) in record.tags.iter().enumerate() {
+        match out.concept("tag", tag) {
+            Ok(concept) => out.add(&intent, vocab::i("tag"), concept),
+            Err(error) => {
+                let field = format!("tags[{}]", index + 1);
+                refused.push(refuse(Some(field), &error, "Rename the tag."));
+            }
+        }
     }
     if let Some(scope) = &record.scope {
         out.text(&intent, vocab::i("scopeProject"), scope.project.as_ref());
@@ -210,7 +272,7 @@ pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> 
     }
 
     if let Some(capability) = &record.capability {
-        let node = mint(Kind::Capability, &[key])?;
+        let node = mint(Kind::Capability, &[key]);
         out.add(&node, rdf_type(), vocab::i("Capability"));
         out.text(&node, vocab::dcterms("description"), Some(capability));
         out.add(&intent, vocab::i("pursues"), node);
@@ -221,35 +283,41 @@ pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> 
         ("tradeoff", "Tradeoff", "accepts", &record.tradeoff),
     ] {
         if let Some(text) = text {
-            let claim = mint(Kind::Claim, &[key, slot])?;
+            let claim = mint(Kind::Claim, &[key, slot]);
             out.add(&claim, rdf_type(), vocab::k(class));
             out.text(&claim, vocab::k("statement"), Some(text));
             out.add(&intent, vocab::i(link), claim);
         }
     }
 
-    for relation in &record.relations {
+    for (index, relation) in record.relations.iter().enumerate() {
+        let field = |name: &str| Some(format!("relations[{}].{name}", index + 1));
         let predicate = match relation.kind.as_str() {
-            "specializes" => vocab::i("specializes"),
+            SPECIALIZES => vocab::i("specializes"),
             "supersedes" => vocab::i("supersedes"),
             "serves" => vocab::i("serves"),
             "related-to" => vocab::skos("related"),
             other => {
-                warnings.push(format!("{key}: relation type '{other}' is not mapped"));
+                skipped.push(Fault {
+                    field: field("type"),
+                    what: format!("'{other}' is not a type of relation."),
+                    fix: format!("Use one of these: {}.", RELATIONS.join(", ")),
+                });
                 continue;
             }
         };
         match intent_iri(&relation.target) {
             Ok(target) => out.add(&intent, predicate, target),
-            Err(_) => warnings.push(format!(
-                "{key}: the relation target '{}' is not a record key",
-                relation.target
-            )),
+            Err(_) => skipped.push(Fault {
+                field: field("target"),
+                what: format!("'{}' is not the key of a record.", relation.target),
+                fix: TARGET.into(),
+            }),
         }
     }
 
     for (index, evidence) in record.evidence.iter().enumerate() {
-        let node = mint(Kind::Evidence, &[key, &(index + 1).to_string()])?;
+        let node = mint(Kind::Evidence, &[key, &(index + 1).to_string()]);
         out.add(&node, rdf_type(), vocab::i("EvidenceRequirement"));
         out.text(&node, vocab::i("evidenceType"), evidence.kind.as_ref());
         out.text(&node, vocab::i("evidenceDescription"), evidence.description.as_ref());
@@ -262,7 +330,7 @@ pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> 
     }
 
     for (index, source) in record.sources.iter().enumerate() {
-        let node = mint(Kind::Source, &[key, &(index + 1).to_string()])?;
+        let node = mint(Kind::Source, &[key, &(index + 1).to_string()]);
         out.add(&node, rdf_type(), vocab::i("Source"));
         out.text(&node, vocab::i("sourceType"), source.kind.as_ref());
         out.text(&node, vocab::i("sourceRef"), source.reference.as_ref());
@@ -274,7 +342,14 @@ pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> 
     }
 
     for (language, example) in &record.examples {
-        let node = mint(Kind::Example, &[key, language])?;
+        let node = match vocab::mint(Kind::Example, &[key, language]) {
+            Ok(node) => node,
+            Err(error) => {
+                let field = format!("examples.{language}");
+                refused.push(refuse(Some(field), &error, "Rename the table."));
+                continue;
+            }
+        };
         out.add(&node, rdf_type(), vocab::i("Example"));
         out.text(&node, vocab::i("exampleLanguage"), Some(language));
         out.text(&node, vocab::i("exampleGood"), example.good.as_ref());
@@ -296,14 +371,15 @@ pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> 
     );
     out.in_graph(provenance, &graph, vocab::prov("wasGeneratedBy"), vocab::import_activity());
 
-    Ok(ProjectedRecord {
+    Projected {
         quads: out.quads,
-        warnings,
-    })
+        refused,
+        skipped,
+    }
 }
 
 /// Path of a record's file relative to the atlas root.
-fn record_path(key: &str) -> String {
+pub(crate) fn record_path(key: &str) -> String {
     format!("intents/{key}.toml")
 }
 
@@ -319,10 +395,8 @@ fn collect_records(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Project every `intents/**/*.toml` record under the atlas root, in sorted
-/// key order. A record that fails to parse is reported and skipped. A missing
-/// `intents` directory is an error.
-pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
+/// The key and the file of every record under the atlas root, in order of key.
+pub(crate) fn record_files(atlas_root: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
     let intents = atlas_root.join("intents");
     let mut files = vec![];
     collect_records(&intents, &mut files)?;
@@ -339,9 +413,15 @@ pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
         })
         .collect();
     keyed.sort();
+    Ok(keyed)
+}
 
+/// Project every `intents/**/*.toml` record under the atlas root, in sorted
+/// key order. A record that fails to parse is reported and skipped. A missing
+/// `intents` directory is an error.
+pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
     let mut projection = AtlasProjection::default();
-    for (key, path) in keyed {
+    for (key, path) in record_files(atlas_root)? {
         let outcome = fs::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|text| project_record(&key, &text));

@@ -18,7 +18,7 @@ pub struct Common {
         help_heading = "Where"
     )]
     pub catalogue: Option<PathBuf>,
-    /// The commit of the catalogue to read [default: HEAD]
+    /// The commit of the catalogue to read [default: HEAD, unless the command says otherwise]
     #[arg(
         long,
         global = true,

@@ -7,6 +7,7 @@
 use crate::process::{self, Ending};
 use alloy_graph::{
     DomainModel,
+    catalogue::check_program,
     domain::{
         Decision, LeftOut,
         check::{Location, Report, Verdict},
@@ -19,7 +20,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
-    path::{Component, Path, PathBuf},
+    path::Path,
     process::Command,
     sync::{
         Mutex,
@@ -259,7 +260,7 @@ impl Runner<'_> {
 
     /// Run one check and read its answer, or say why there is none.
     fn answer(&self, check: &Check, settings: &Path) -> Result<Answer, String> {
-        let program = self.program(&check.run)?;
+        let program = check_program(self.catalogue, &check.run)?;
         let mut command = Command::new(program);
         command
             .arg("--workspace")
@@ -317,25 +318,6 @@ impl Runner<'_> {
         let mut answer: Value = serde_json::from_slice(&output).map_err(garbage)?;
         every_text(&mut answer, &plain);
         serde_json::from_value(answer).map_err(garbage)
-    }
-
-    /// The program a record names, which must be a file of the catalogue.
-    fn program(&self, run: &str) -> Result<PathBuf, String> {
-        let relative = Path::new(run);
-        let named = !run.is_empty()
-            && relative.components().all(|part| matches!(part, Component::Normal(_)));
-        if !named {
-            return Err(format!("The check {run} is not a path inside the catalogue"));
-        }
-        let program = self
-            .catalogue
-            .join(relative)
-            .canonicalize()
-            .map_err(|_| format!("The catalogue has no file {run}"))?;
-        if !program.starts_with(self.catalogue) || !program.is_file() {
-            return Err(format!("The check {run} is not a file inside the catalogue"));
-        }
-        Ok(program)
     }
 
     /// Text without the full paths of this computer. What a check says is

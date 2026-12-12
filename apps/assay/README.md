@@ -40,6 +40,7 @@ Commit the `.intent/` folder, and do not edit it by hand.
 | `assay specialize INTENT` | Records this codebase's own terms, with `--expectation TEXT`, `--path PATH` (as often as needed) or `--no-paths` | Yes |
 | `assay init [--name TEXT] [--description TEXT]` | Describes the codebase and starts its records | Yes |
 | `assay resolve` | Settles checks that were made before their commit existed | Yes |
+| `assay validate` | Says whether a catalogue can be used, for people who edit one | No |
 | `assay completions SHELL` | Prints a completion script | No |
 
 Name an intent by its full key, such as
@@ -55,8 +56,8 @@ These options work with every command:
 | --- | --- |
 | `--repo DIR` | The codebase. Without it, the git repository of the current folder |
 | `--catalogue DIR` | The checkout of the catalogue. `ALLOY_CATALOGUE_DIR` sets it too |
-| `--catalogue-revision REV` | The commit of the catalogue to read. Without it, `HEAD` |
-| `--working-files` | Reads the catalogue's files as they are on disk |
+| `--catalogue-revision REV` | The commit of the catalogue to read. Without it, `HEAD`, and for `validate` the files on disk |
+| `--working-files` | Reads the catalogue's files as they are on disk. `validate` does so anyway |
 | `--json` | Prints JSON |
 
 ## What `check` runs
@@ -116,7 +117,8 @@ a verdict, so the code is 0. Read the report to see which intents are held.
 
 When one adopted intent is not held and the check of another gave no verdict,
 the code is 1. An intent that the codebase has not adopted never changes the
-code. Every other command ends with 0, or with 2 when it fails.
+code. `validate` has [its own codes](#exit-codes-of-validate). Every other command
+ends with 0, or with 2 when it fails.
 
 ## Settings
 
@@ -149,6 +151,86 @@ When you write a check, add `--working-files` to run it as it is on disk. The
 observations then say that the catalogue was not yet committed. After you
 commit it, `assay resolve --apply` records the commit. A catalogue that is not a
 git checkout works only with `--working-files`.
+
+## Editing a catalogue
+
+`assay validate` says whether a catalogue can be used: whether every record and
+`ecosystems.toml` can be read, and whether everything they name exists. Run it
+before you commit a change to a catalogue. It needs no codebase and no `.intent/`
+folder, runs no check and writes nothing to the catalogue.
+
+```bash
+cd ~/guidelines
+assay validate
+```
+
+**It reads the files on disk, committed or not.** The other commands read a
+commit. Here the files you have open are what you want to know about. To look at a
+commit, name it, such as `--catalogue-revision HEAD`. The first line of the report
+says which was read.
+
+The catalogue is the one you name with `--catalogue` or `ALLOY_CATALOGUE_DIR`.
+When you name none and the current folder is inside a catalogue, it is that one.
+The variable wins over the current folder, so give `--catalogue .` when you have
+more than one checkout.
+
+It reports every problem it can see, with the file, the field and what to do:
+
+```text
+Read the files on disk in /work/guidelines, with changes that are not committed.
+
+intents/team/elixir/lists.toml
+intents/team/general.toml
+  status: 'done' is not a status.
+    Use one of these: hypothesized, proposed, accepted, active, deprecated, contradicted, superseded.
+
+intents/team/rust/checked.toml
+  evidence[2].run: The catalogue has no file checks/gone.sh.
+    Name a file of the catalogue by its path from the root, such as checks/rust/name.py.
+
+Found 3 problems in 3 files. Looked at 4 records, 1 check and 3 ecosystems.
+```
+
+Files with the same problems share one list. In a field, the first entry of a
+list is 1. These are problems:
+
+| Where | Problem |
+| --- | --- |
+| A record | It is not TOML, or a field has the wrong kind of value |
+| | It has no `id`, `title`, `category`, `status`, `capability`, `threat`, `expectation`, `strategy`, `evidence` or `tradeoff`, or an entry of `evidence` has no `type` or `description` |
+| | The path of the file, the `category`, a tag or the name of an example has a character other than a letter, a digit, `_` or `-` |
+| | Another record in the same folder has its `id`. An `id` can recur in another folder |
+| | The `status` is not one of the seven |
+| `relations` | The type is not `specializes`, `supersedes`, `serves` or `related-to`, or there is no such target |
+| | An intent specializes itself, directly or through others |
+| `evidence` | An entry has one of `language` and `run` without the other |
+| | `run` is not an executable file inside the catalogue |
+| `ecosystems.toml` | It is not TOML, or an ecosystem or a signature has the wrong shape |
+| | An ecosystem implies one that is not declared, or implies itself, directly or through others |
+| | An ecosystem is the name of no folder and of no check's `language` |
+| | The folder of an ecosystem is inside another's, and it does not imply that one |
+| Both | `ecosystems.toml` does not declare the folder a record is in, the `language` of a check, or the name of an `[examples.NAME]` table |
+
+A `category` and the `type` of evidence can be any word. A field that `assay`
+does not know is not reported. When `ecosystems.toml` is missing or is not TOML,
+that is reported, and what depends on it is not.
+
+### Exit codes of `validate`
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The catalogue can be used |
+| 1 | It has problems |
+| 2 | It could not be looked at: there is no catalogue, it has no records, or a folder cannot be read |
+
+### In the catalogue's continuous integration
+
+```yaml
+- uses: actions/checkout@v5
+- run: assay validate --catalogue .
+```
+
+Install `assay` before this step, as [below](#install).
 
 ## In continuous integration
 
@@ -212,8 +294,18 @@ is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`.
 `no_record` is the whole list with or without `--all`, and `null` when it is not
 known what the codebase is written in.
 `show` gives one `intent` with its reasons, its `evidence` and the `settings` of
-its check. The commands that write give what changed, with `applied` and
+its check. `validate` is described below. The commands that write give what changed, with `applied` and
 `files`.
+
+`validate` gives:
+
+| Field | Holds |
+| --- | --- |
+| `catalogue` | `folder`, `revision` and `working_files` |
+| `examined` | How many `records`, `checks` and `ecosystems` were looked at |
+| `valid` | True when there are no problems |
+| `problems` | Each with `file` (from the root of the catalogue), `field` (`null` when it is about the whole file), `problem` and `fix`. They are sorted by file |
+| `exit_code` | The exit code |
 
 Errors are text on standard error in every case.
 

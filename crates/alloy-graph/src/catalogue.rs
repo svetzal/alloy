@@ -1,0 +1,670 @@
+//! Whether a catalogue can be used: every problem in its records, in its
+//! `ecosystems.toml` and in the checks that its records name.
+//!
+//! This uses the types and the rules that the rest of the library reads a
+//! catalogue with, so that what is found sound here is what can be used. It
+//! only reads, and it runs no check.
+use crate::{
+    domain::{Status, folders_of_key},
+    ecosystems::{self, Declared},
+    error::Error,
+    projection::{self, Evidence, Record, SPECIALIZES, TARGET},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs,
+    io::ErrorKind,
+    path::{Component, Path, PathBuf},
+};
+
+/// Something wrong in one file of a catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Problem {
+    /// The file, by its path from the root of the catalogue.
+    pub file: String,
+    /// Where in the file, such as `evidence[2].run`. The first entry of a list
+    /// is 1. `None` when it is about the file as a whole.
+    pub field: Option<String>,
+    /// What is wrong, in a sentence.
+    pub problem: String,
+    /// What to do about it, in a sentence.
+    pub fix: String,
+}
+
+/// What was looked at, and what is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Examined {
+    /// The number of record files.
+    pub records: usize,
+    /// The number of checks that the records name.
+    pub checks: usize,
+    /// The number of ecosystems that are declared.
+    pub ecosystems: usize,
+    /// Every problem, by file, and in one file in the order it was found.
+    pub problems: Vec<Problem>,
+}
+
+/// Something wrong in a file that the reader of the fault knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fault {
+    pub(crate) field: Option<String>,
+    pub(crate) what: String,
+    pub(crate) fix: String,
+}
+
+impl Fault {
+    /// A fault in one field.
+    pub(crate) fn in_field(
+        field: impl Into<String>,
+        what: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> Self {
+        Self {
+            field: Some(field.into()),
+            what: what.into(),
+            fix: fix.into(),
+        }
+    }
+
+    /// A fault of a file as a whole.
+    fn of_file(what: impl Into<String>, fix: impl Into<String>) -> Self {
+        Self {
+            field: None,
+            what: what.into(),
+            fix: fix.into(),
+        }
+    }
+
+    /// The text of a file is not TOML.
+    pub(crate) fn not_toml(text: &str, error: &toml::de::Error) -> Self {
+        let before = error.span().and_then(|span| text.get(..span.start)).unwrap_or_default();
+        let line = before.matches('\n').count() + 1;
+        Self::of_file(
+            format!("Line {line} is not valid TOML: {}", plain(error.message())),
+            "Correct that line. What else is wrong in this file cannot be seen until then.",
+        )
+    }
+}
+
+/// The message of a library as the end of a sentence.
+pub(crate) fn plain(message: &str) -> String {
+    format!("{}.", message.trim().trim_end_matches('.').replace('\n', ", "))
+}
+
+/// The shortest way from a name back to itself, with the name at both ends.
+pub(crate) fn way_back(start: &str, next: impl Fn(&str) -> Vec<String>) -> Option<Vec<String>> {
+    let mut came_from: BTreeMap<String, String> = BTreeMap::new();
+    let mut waiting = VecDeque::from([start.to_owned()]);
+    while let Some(name) = waiting.pop_front() {
+        for found in next(&name) {
+            if found == start {
+                let mut way = vec![found, name];
+                while let Some(before) = way.last().and_then(|last| came_from.get(last)) {
+                    way.push(before.clone());
+                }
+                way.reverse();
+                return Some(way);
+            }
+            if !came_from.contains_key(&found) {
+                came_from.insert(found.clone(), name.clone());
+                waiting.push_back(found);
+            }
+        }
+    }
+    None
+}
+
+/// The program that a record names as a check, which must be a file of the
+/// catalogue. `catalogue` is its root, in full.
+pub fn check_program(catalogue: &Path, run: &str) -> Result<PathBuf, String> {
+    let relative = Path::new(run);
+    let named =
+        !run.is_empty() && relative.components().all(|part| matches!(part, Component::Normal(_)));
+    if !named {
+        return Err(format!("The check {run} is not a path inside the catalogue"));
+    }
+    let program = catalogue
+        .join(relative)
+        .canonicalize()
+        .map_err(|_| format!("The catalogue has no file {run}"))?;
+    if !program.starts_with(catalogue) || !program.is_file() {
+        return Err(format!("The check {run} is not a file inside the catalogue"));
+    }
+    Ok(program)
+}
+
+/// Why a check that a record names cannot be run, and what to do.
+fn check_fault(catalogue: &Path, run: &str) -> Option<(String, String)> {
+    match check_program(catalogue, run) {
+        Err(why) => Some((
+            plain(&why),
+            "Name a file of the catalogue by its path from the root, such as checks/rust/name.py."
+                .into(),
+        )),
+        Ok(program) if !is_executable(&program) => Some((
+            format!("The file {run} is not executable, so the check cannot be run."),
+            format!("Run: chmod +x {run}"),
+        )),
+        Ok(_) => None,
+    }
+}
+
+#[cfg(unix)]
+fn is_executable(program: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(program).is_ok_and(|about| about.permissions().mode() & 0o111 != 0)
+}
+
+/// There is no such mark on a file here.
+#[cfg(not(unix))]
+fn is_executable(_: &Path) -> bool {
+    true
+}
+
+/// Look at a whole catalogue. Fails when there is none, when a folder of it
+/// cannot be read and when it has no record.
+pub fn examine(root: &Path) -> Result<Examined, Error> {
+    let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
+    if !root.join("intents").is_dir() {
+        return Err(Error::Reading(format!(
+            "{} has no intents folder, so it is not a catalogue of intents",
+            root.display()
+        )));
+    }
+    let records: Vec<(String, Result<String, String>)> = projection::record_files(&root)?
+        .into_iter()
+        .map(|(key, path)| (key, fs::read_to_string(path).map_err(|error| error.to_string())))
+        .collect();
+    if records.is_empty() {
+        return Err(Error::Reading(format!(
+            "the catalogue in {} has no records. They are the TOML files in its intents folder",
+            root.display()
+        )));
+    }
+    let ecosystems = match fs::read_to_string(root.join(ecosystems::FILE)) {
+        Ok(text) => Some(Ok(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => Some(Err(error.to_string())),
+    };
+    Ok(look_at(&records, ecosystems, &|run| check_fault(&root, run)))
+}
+
+/// A text, or why it cannot be read.
+type Text = Result<String, String>;
+
+fn unreadable(why: &str) -> Fault {
+    Fault::of_file(
+        format!("It cannot be read: {}", plain(why)),
+        "Make it a text file that you can read.",
+    )
+}
+
+/// What is wrong with these records and this declaration of ecosystems.
+fn look_at(
+    records: &[(String, Text)],
+    ecosystems: Option<Text>,
+    check_fault: &dyn Fn(&str) -> Option<(String, String)>,
+) -> Examined {
+    let mut found: Vec<(String, Fault)> = vec![];
+    let mut read: Vec<(&str, Record)> = vec![];
+    for (key, text) in records {
+        let (record, faults) = match text {
+            Ok(text) => read_record(text),
+            Err(why) => (None, vec![unreadable(why)]),
+        };
+        found.extend(faults.into_iter().map(|fault| (projection::record_path(key), fault)));
+        read.extend(record.map(|record| (key.as_str(), record)));
+    }
+
+    let keys: BTreeSet<&str> = records.iter().map(|(key, _)| key.as_str()).collect();
+    let in_declaration = |fault| (ecosystems::FILE.to_owned(), fault);
+    let declared = match ecosystems {
+        None => {
+            found.extend(no_declaration(&keys, &read).map(in_declaration));
+            None
+        }
+        Some(text) => {
+            let examined =
+                text.map_err(|why| unreadable(&why)).and_then(|text| ecosystems::examine(&text));
+            match examined {
+                Ok((declared, faults)) => {
+                    let use_of_them = use_of_ecosystems(&declared, &keys, &read);
+                    found.extend(faults.into_iter().chain(use_of_them).map(in_declaration));
+                    Some(declared)
+                }
+                Err(fault) => {
+                    found.push(in_declaration(fault));
+                    None
+                }
+            }
+        }
+    };
+
+    if let Some(declared) = &declared {
+        for key in &keys {
+            let faults = undeclared_folders(key, declared);
+            found.extend(faults.map(|fault| (projection::record_path(key), fault)));
+        }
+    }
+    let all = Together::of(&keys, &read);
+    for (key, record) in &read {
+        let projected = projection::project(key, record);
+        let faults = projected
+            .refused
+            .into_iter()
+            .chain(projected.skipped)
+            .chain(all.faults(key, record))
+            .chain(status_fault(record))
+            .chain(evidence_faults(record, declared.as_ref(), check_fault))
+            .chain(declared.iter().flat_map(|declared| example_faults(record, declared)));
+        found.extend(faults.map(|fault| (projection::record_path(key), fault)));
+    }
+
+    // Stable, so the problems of one file stay in the order they were found.
+    found.sort_by(|(one, _), (other, _)| one.cmp(other));
+    Examined {
+        records: records.len(),
+        checks: read
+            .iter()
+            .flat_map(|(_, record)| &record.evidence)
+            .filter(|entry| entry.run.is_some())
+            .count(),
+        ecosystems: declared.map_or(0, |declared| declared.names.len()),
+        problems: found
+            .into_iter()
+            .map(|(file, fault)| Problem {
+                file,
+                field: fault.field,
+                problem: fault.what,
+                fix: fault.fix,
+            })
+            .collect(),
+    }
+}
+
+// --- One record -------------------------------------------------------------
+
+/// Read a record, with every field that has the wrong shape or is missing. A
+/// field that cannot be read is left out of the record. There is no record
+/// when the text is not TOML.
+fn read_record(text: &str) -> (Option<Record>, Vec<Fault>) {
+    let fields: toml::Table = match toml::from_str(text) {
+        Ok(fields) => fields,
+        Err(error) => return (None, vec![Fault::not_toml(text, &error)]),
+    };
+    let mut faults = vec![];
+    let mut kept = toml::Table::new();
+    for (name, value) in &fields {
+        match alone(name, value.clone()) {
+            Ok(_) => {
+                kept.insert(name.clone(), value.clone());
+            }
+            Err(error) => faults.extend(wrong_shape(name, value, &error)),
+        }
+    }
+    let Ok(record) = kept.try_into::<Record>() else {
+        // Each field was read alone, so all of them can be read together.
+        return (None, faults);
+    };
+    for (name, text) in [
+        ("id", &record.id),
+        ("title", &record.title),
+        ("category", &record.category),
+        ("status", &record.status),
+        ("capability", &record.capability),
+        ("threat", &record.threat),
+        ("expectation", &record.expectation),
+        ("strategy", &record.strategy),
+        ("tradeoff", &record.tradeoff),
+    ] {
+        let of_wrong_shape = fields.contains_key(name) && text.is_none();
+        if is_blank(text.as_ref()) && !of_wrong_shape {
+            faults.push(missing(name, format!("Add {name} = \"TEXT\".")));
+        }
+    }
+    let of_wrong_shape = faults
+        .iter()
+        .any(|fault| fault.field.as_ref().is_some_and(|field| field.starts_with("evidence")));
+    if record.evidence.is_empty() && !of_wrong_shape {
+        faults.push(missing(
+            "evidence",
+            "Add evidence = [{ type = \"review\", description = \"TEXT\", required = true }].",
+        ));
+    }
+    (Some(record), faults)
+}
+
+/// A record with one field and nothing else.
+fn alone(name: &str, value: toml::Value) -> Result<Record, toml::de::Error> {
+    toml::Table::from_iter([(name.to_owned(), value)]).try_into()
+}
+
+/// Why a field cannot be read: each entry at fault when it is a list, and the
+/// field when it is not.
+fn wrong_shape(name: &str, value: &toml::Value, error: &toml::de::Error) -> Vec<Fault> {
+    let fault = |field: String, error: &toml::de::Error| {
+        Fault::in_field(
+            field,
+            format!("It cannot be read: {}", plain(error.message())),
+            "Give it the kind of value that this field has in other records.",
+        )
+    };
+    let entries: Vec<Fault> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let error = alone(name, toml::Value::Array(vec![entry.clone()])).err()?;
+            Some(fault(format!("{name}[{}]", index + 1), &error))
+        })
+        .collect();
+    if entries.is_empty() {
+        vec![fault(name.to_owned(), error)]
+    } else {
+        entries
+    }
+}
+
+fn is_blank(text: Option<&String>) -> bool {
+    text.is_none_or(|text| text.trim().is_empty())
+}
+
+fn missing(field: impl Into<String>, fix: impl Into<String>) -> Fault {
+    Fault::in_field(field, "It is missing or empty.", fix)
+}
+
+fn status_fault(record: &Record) -> Option<Fault> {
+    let status = record.status.as_ref().filter(|status| !status.trim().is_empty())?;
+    Status::from_word(status).is_none().then(|| {
+        Fault::in_field(
+            "status",
+            format!("'{status}' is not a status."),
+            format!("Use one of these: {}.", Status::ALL.map(Status::word).join(", ")),
+        )
+    })
+}
+
+fn evidence_faults(
+    record: &Record,
+    declared: Option<&Declared>,
+    check_fault: &dyn Fn(&str) -> Option<(String, String)>,
+) -> Vec<Fault> {
+    let mut faults = vec![];
+    for (index, entry) in record.evidence.iter().enumerate() {
+        let field = |name: &str| format!("evidence[{}].{name}", index + 1);
+        for (name, text) in [("type", &entry.kind), ("description", &entry.description)] {
+            if is_blank(text.as_ref()) {
+                faults.push(missing(field(name), format!("Add {name} = \"TEXT\" to the entry.")));
+            }
+        }
+        let Evidence { language, run, .. } = entry;
+        if language.is_none() && run.is_none() {
+            continue;
+        }
+        match run {
+            Some(run) if !run.trim().is_empty() => {
+                faults.extend(
+                    check_fault(run).map(|(what, fix)| Fault::in_field(field("run"), what, fix)),
+                );
+            }
+            _ => faults.push(Fault::in_field(
+                field("run"),
+                "The entry has a language and names no check to run.",
+                "Add run = \"checks/LANGUAGE/NAME\", or take the language out.",
+            )),
+        }
+        match (language, declared) {
+            (Some(language), Some(declared)) if !language.trim().is_empty() => {
+                if !declared.names.contains(language) {
+                    faults.push(Fault::in_field(
+                        field("language"),
+                        format!("No ecosystem is called '{language}', so the check never runs."),
+                        use_a_declared_name(declared),
+                    ));
+                }
+            }
+            (Some(language), None) if !language.trim().is_empty() => {}
+            _ => faults.push(Fault::in_field(
+                field("language"),
+                "The entry names a check and no language, so the check never runs.",
+                "Add language = \"NAME\", with the name of an ecosystem.",
+            )),
+        }
+    }
+    faults
+}
+
+fn example_faults(record: &Record, declared: &Declared) -> Vec<Fault> {
+    record
+        .examples
+        .keys()
+        .filter(|name| !declared.names.contains(*name))
+        .map(|name| {
+            Fault::in_field(
+                format!("examples.{name}"),
+                format!("No ecosystem is called '{name}', so no codebase is given this example."),
+                use_a_declared_name(declared),
+            )
+        })
+        .collect()
+}
+
+fn use_a_declared_name(declared: &Declared) -> String {
+    let names: Vec<&str> = declared.names.iter().map(String::as_str).collect();
+    format!("Use a name that {} declares: {}.", ecosystems::FILE, names.join(", "))
+}
+
+// --- Records together -------------------------------------------------------
+
+/// What only all the records together can tell.
+struct Together<'a> {
+    keys: &'a BTreeSet<&'a str>,
+    /// The intents that each record specializes.
+    broader: BTreeMap<&'a str, Vec<String>>,
+    /// The records with an id, by the folder they are in.
+    ids: BTreeMap<(&'a str, &'a str), Vec<&'a str>>,
+}
+
+fn folder_of(key: &str) -> &str {
+    key.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+impl<'a> Together<'a> {
+    fn of(keys: &'a BTreeSet<&'a str>, records: &'a [(&'a str, Record)]) -> Self {
+        let mut ids: BTreeMap<_, Vec<&str>> = BTreeMap::new();
+        for (key, record) in records {
+            if let Some(id) = record.id.as_deref().filter(|id| !id.trim().is_empty()) {
+                ids.entry((folder_of(key), id)).or_default().push(key);
+            }
+        }
+        let broader = records
+            .iter()
+            .map(|(key, record)| {
+                let targets = record
+                    .relations
+                    .iter()
+                    .filter(|relation| relation.kind == SPECIALIZES)
+                    .map(|relation| relation.target.clone())
+                    .collect();
+                (*key, targets)
+            })
+            .collect();
+        Self { keys, broader, ids }
+    }
+
+    fn faults(&self, key: &str, record: &Record) -> Vec<Fault> {
+        let mut faults = vec![];
+        let id = record.id.as_deref().unwrap_or_default();
+        let same: Vec<String> = self
+            .ids
+            .get(&(folder_of(key), id))
+            .into_iter()
+            .flatten()
+            .filter(|other| **other != key)
+            .map(|other| projection::record_path(other))
+            .collect();
+        if !same.is_empty() {
+            faults.push(Fault::in_field(
+                "id",
+                format!("'{id}' is also the id of {}.", same.join(" and ")),
+                "Give each record in a folder its own id.",
+            ));
+        }
+        for (index, relation) in record.relations.iter().enumerate() {
+            let field = format!("relations[{}].target", index + 1);
+            let target = relation.target.as_str();
+            // A target that cannot be a key is reported where it is read.
+            if !self.keys.contains(target) && projection::intent_iri(target).is_ok() {
+                faults.push(Fault::in_field(
+                    field,
+                    format!("The catalogue has no intent '{target}'."),
+                    TARGET,
+                ));
+                continue;
+            }
+            if relation.kind != SPECIALIZES {
+                continue;
+            }
+            // The way round that starts with this relation.
+            let next = |name: &str| {
+                if name == key {
+                    vec![target.to_owned()]
+                } else {
+                    self.broader.get(name).cloned().unwrap_or_default()
+                }
+            };
+            if target == key {
+                faults.push(Fault::in_field(
+                    field,
+                    "The intent specializes itself.",
+                    "Name the more general intent, or take the relation out.",
+                ));
+            } else if let Some(circle) = way_back(key, next) {
+                faults.push(Fault::in_field(
+                    field,
+                    format!("The intent specializes itself: {}.", circle.join(", then ")),
+                    "Take out the relation that goes from the more general intent to the narrower one.",
+                ));
+            }
+        }
+        faults
+    }
+}
+
+// --- Records and ecosystems -------------------------------------------------
+
+fn undeclared_folders(key: &str, declared: &Declared) -> impl Iterator<Item = Fault> {
+    folders_of_key(key)
+        .into_iter()
+        .filter(|folder| !declared.names.contains(*folder))
+        .map(|folder| {
+            Fault::of_file(
+                format!(
+                    "It is in the folder '{folder}', and {} declares no ecosystem of that name.",
+                    ecosystems::FILE
+                ),
+                format!("Add a table [{folder}] there, or move the record."),
+            )
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+/// The ecosystems that records name: by a folder, and by a check.
+fn in_use<'a>(keys: &BTreeSet<&'a str>, records: &'a [(&str, Record)]) -> BTreeSet<&'a str> {
+    let checked = records
+        .iter()
+        .flat_map(|(_, record)| &record.evidence)
+        .filter_map(|entry| entry.language.as_deref());
+    keys.iter().flat_map(|key| folders_of_key(key)).chain(checked).collect()
+}
+
+/// The catalogue has no file for ecosystems, and a record needs one.
+fn no_declaration(keys: &BTreeSet<&str>, records: &[(&str, Record)]) -> Option<Fault> {
+    let examples = records.iter().flat_map(|(_, record)| record.examples.keys());
+    let mut names = in_use(keys, records);
+    names.extend(examples.map(String::as_str));
+    (!names.is_empty()).then(|| {
+        let names: Vec<&str> = names.into_iter().collect();
+        Fault::of_file(
+            format!(
+                "The catalogue has no such file, and its records name ecosystems: {}.",
+                names.join(", ")
+            ),
+            "Add the file, with a table for each ecosystem that says how to recognize it.",
+        )
+    })
+}
+
+/// What is wrong with the ecosystems beside the folders of the records.
+fn use_of_ecosystems(
+    declared: &Declared,
+    keys: &BTreeSet<&str>,
+    records: &[(&str, Record)],
+) -> Vec<Fault> {
+    let used = in_use(keys, records);
+    let mut faults: Vec<Fault> = declared
+        .names
+        .iter()
+        .filter(|name| !used.contains(name.as_str()))
+        .map(|name| {
+            Fault::in_field(
+                name,
+                "No record is in a folder of this name, and no check is for it.",
+                "Name it as the folder of its records, or take it out.",
+            )
+        })
+        .collect();
+    let nested: BTreeSet<(&str, &str)> = keys
+        .iter()
+        .flat_map(|key| {
+            let folders = folders_of_key(key);
+            folders.windows(2).map(|pair| (pair[1], pair[0])).collect::<Vec<_>>()
+        })
+        .collect();
+    for (inner, outer) in nested {
+        if !declared.implies(inner, outer) {
+            faults.push(Fault::in_field(
+                format!("{inner}.implies"),
+                format!(
+                    "The folder '{inner}' is inside '{outer}', and the ecosystem does not imply it."
+                ),
+                format!("Add \"{outer}\" to implies."),
+            ));
+        }
+    }
+    faults
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn back(links: &[(&str, &[&str])], start: &str) -> Option<String> {
+        let next = |name: &str| {
+            links
+                .iter()
+                .filter(|(from, _)| *from == name)
+                .flat_map(|(_, to)| to.iter().map(|to| (*to).to_owned()))
+                .collect()
+        };
+        way_back(start, next).map(|way| way.join(" "))
+    }
+
+    #[test]
+    fn the_way_back_is_the_shortest_and_is_only_for_what_is_on_the_circle() {
+        let links: &[(&str, &[&str])] = &[
+            ("a", &["b", "c"]),
+            ("b", &["c"]),
+            ("c", &["a"]),
+            ("outside", &["a"]),
+            ("self", &["self"]),
+        ];
+        assert_eq!(back(links, "a").unwrap(), "a c a");
+        assert_eq!(back(links, "b").unwrap(), "b c a b");
+        assert_eq!(back(links, "self").unwrap(), "self self");
+        assert_eq!(back(links, "outside"), None);
+        assert_eq!(back(links, "unknown"), None);
+    }
+}

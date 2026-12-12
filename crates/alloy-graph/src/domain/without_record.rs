@@ -33,7 +33,7 @@ pub struct WithoutRecord {
 
 /// The folders between a record's collection and its file, outermost first.
 /// Each names an ecosystem. There is none for a general intent.
-pub(super) fn folders_of_key(key: &str) -> Vec<&str> {
+pub(crate) fn folders_of_key(key: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = key.split('/').skip(1).collect();
     parts.pop();
     parts

@@ -6,6 +6,7 @@ mod resolve;
 mod show;
 mod specialize;
 mod status;
+mod validate;
 
 use crate::cli::{Cli, Command};
 use alloy_graph::domain::Decision;
@@ -35,6 +36,7 @@ pub fn run(cli: &Cli) -> Result<Answer> {
         Command::Specialize(args) => specialize::run(common, args),
         Command::Init(args) => init::run(common, args),
         Command::Resolve(apply) => resolve::run(common, apply.apply),
+        Command::Validate => validate::run(common),
         Command::Completions { shell } => {
             let mut script = vec![];
             clap_complete::generate(*shell, &mut Cli::command(), "assay", &mut script);

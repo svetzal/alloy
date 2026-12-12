@@ -19,11 +19,12 @@ Examples:
   assay check                         see what the checks find, and write nothing
   assay check --apply                 the same, and record it in .intent
   assay status                        how each intent stands, without running anything
+  assay validate                      whether the catalogue you are editing can be used
   assay adopt prefer-fakes --apply    decide that this codebase adopts an intent
 
 Exit codes:
   0  done; for check, no adopted intent was found not held, and each check of one gave a verdict
-  1  check found an adopted intent that is not held
+  1  check found an adopted intent that is not held, or validate found a problem
   2  the check of an adopted intent gave no verdict, or the command failed"
 )]
 pub struct Cli {
@@ -106,6 +107,27 @@ Examples:
   assay resolve --apply"
     )]
     Resolve(Apply),
+    /// Say whether a catalogue can be used, for people who edit one
+    ///
+    /// This looks at every record, at ecosystems.toml and at the checks that the
+    /// records name, and reports every problem. It runs no check and writes
+    /// nothing. It needs no codebase.
+    ///
+    /// It reads the files on disk, committed or not. The other commands read a
+    /// commit. Name a commit with --catalogue-revision to look at that instead.
+    /// When no catalogue is named, and the current folder is in one, that is the
+    /// one it reads.
+    #[command(after_help = "Examples:
+  assay validate
+  assay validate --catalogue ~/guidelines
+  assay validate --catalogue-revision HEAD
+  assay validate --json | jq -r '.problems[] | .file' | sort -u
+
+Exit codes:
+  0  the catalogue can be used
+  1  it has problems
+  2  it could not be looked at, such as when there is no catalogue")]
+    Validate,
     /// Print the completion script of a shell
     #[command(after_help = "Examples:
   assay completions zsh > ~/.zfunc/_assay

@@ -93,6 +93,17 @@ impl Catalogue {
         Box::new(Revisions(self.clone()))
     }
 
+    /// The checkout, in full.
+    pub fn checkout(&self) -> &Path {
+        self.commit.as_ref().map_or(&self.folder, |(_, checkout)| checkout)
+    }
+
+    /// Where what is read stands, when the checkout has a history. Files that
+    /// decide nothing, such as a page of documentation, do not count.
+    pub fn revision(&self) -> Option<Revision> {
+        Revisions(self.clone()).revision(&self.folder, Scope::Only(&READ))
+    }
+
     /// True when the checkout holds changes to the catalogue that are not in
     /// the commit that is read.
     pub fn leaves_changes_out(&self) -> bool {
@@ -100,6 +111,14 @@ impl Catalogue {
             GitRevision
                 .revision(checkout, Scope::Only(&READ))
                 .is_some_and(|revision| !revision.is_clean())
+        })
+    }
+
+    /// What to tell a person whose changes are not read.
+    pub fn left_out_notice(&self) -> Option<String> {
+        self.leaves_changes_out().then(|| {
+            "The catalogue has changes that are not committed. They were not used. Add --working-files to use them."
+                .into()
         })
     }
 

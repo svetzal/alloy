@@ -37,6 +37,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 use uuid::Uuid;
+pub(crate) use without_record::folders_of_key;
 pub use without_record::{NoRecordReason, WithoutRecord};
 
 /// The terms the domain layer reads and writes, built once.
@@ -966,10 +967,7 @@ fn intent_key(iri: &NamedNode) -> Option<String> {
 /// The ecosystem of a record key: the folder under the collection, or
 /// [`GENERAL`] when the record sits directly in the collection.
 pub fn ecosystem_of_key(key: &str) -> String {
-    without_record::folders_of_key(key)
-        .first()
-        .map_or(GENERAL, |folder| *folder)
-        .to_owned()
+    folders_of_key(key).first().map_or(GENERAL, |folder| *folder).to_owned()
 }
 
 const UNTITLED: &str = "Untitled intent";

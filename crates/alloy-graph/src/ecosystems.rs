@@ -8,7 +8,11 @@
 //!
 //! This only reads. It is here so that a page and a command line agree about
 //! which intents are for a codebase.
-use crate::{domain::DomainModel, error::Error};
+use crate::{
+    catalogue::{Fault, plain, way_back},
+    domain::DomainModel,
+    error::Error,
+};
 use glob::Pattern;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
@@ -44,10 +48,17 @@ struct Signature {
     glob: Option<String>,
 }
 
+/// What a signature looks for.
+enum Predicate<'a> {
+    /// A file or folder, and the text it holds when that matters.
+    File(&'a str, Option<&'a str>),
+    /// Something at the root with a name that matches.
+    Glob(Pattern),
+}
+
 impl Signature {
-    /// True when the codebase has it. Fails, and says why, when it is not a
-    /// signature.
-    fn is_there(&self, root: &Path) -> Result<bool, String> {
+    /// What it looks for. Fails, and says why, when it is not a signature.
+    fn predicate(&self) -> Result<Predicate<'_>, String> {
         match (&self.file, &self.contains, &self.glob) {
             (Some(file), text, None) => {
                 let inside = Path::new(file)
@@ -56,25 +67,29 @@ impl Signature {
                 if file.is_empty() || !inside {
                     return Err(format!("the file '{file}' is not a path inside a codebase"));
                 }
-                let path = root.join(file);
-                Ok(match text {
-                    None => path.exists(),
-                    Some(text) => {
-                        fs::read_to_string(path).is_ok_and(|content| content.contains(text))
-                    }
-                })
+                Ok(Predicate::File(file, text.as_deref()))
             }
-            (None, None, Some(pattern)) => {
-                let pattern = Pattern::new(pattern)
-                    .map_err(|error| format!("the glob '{pattern}' is not valid: {error}"))?;
-                Ok(fs::read_dir(root)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .any(|entry| pattern.matches(&entry.file_name().to_string_lossy())))
-            }
+            (None, None, Some(pattern)) => Pattern::new(pattern)
+                .map(Predicate::Glob)
+                .map_err(|error| format!("the glob '{pattern}' is not valid: {error}")),
             _ => Err("a signature is a file, a file with contains, or a glob".into()),
         }
+    }
+
+    /// True when the codebase has it. Fails, and says why, when it is not a
+    /// signature.
+    fn is_there(&self, root: &Path) -> Result<bool, String> {
+        Ok(match self.predicate()? {
+            Predicate::File(file, None) => root.join(file).exists(),
+            Predicate::File(file, Some(text)) => {
+                fs::read_to_string(root.join(file)).is_ok_and(|content| content.contains(text))
+            }
+            Predicate::Glob(pattern) => fs::read_dir(root)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| pattern.matches(&entry.file_name().to_string_lossy())),
+        })
     }
 }
 
@@ -107,6 +122,105 @@ fn read<T: Default + DeserializeOwned>(
 
 /// The ecosystems a catalogue declares.
 struct Ecosystems(BTreeMap<String, Ecosystem>);
+
+/// What the file of a catalogue declares, as far as it can be read.
+pub(crate) struct Declared {
+    /// The name of every table, also of one that cannot be read.
+    pub(crate) names: BTreeSet<String>,
+    /// Those that can be read, without their signatures.
+    readable: Ecosystems,
+}
+
+impl Declared {
+    /// True when an ecosystem implies another, directly or through others, and
+    /// when one of the two cannot be read, because then nobody can tell.
+    pub(crate) fn implies(&self, inner: &str, outer: &str) -> bool {
+        let known = |name: &str| self.readable.0.contains_key(name);
+        !known(inner)
+            || !known(outer)
+            || self.readable.with_implied(vec![inner.to_owned()]).contains(outer)
+    }
+}
+
+/// Read the text of the file, with everything in it that is wrong. Fails when
+/// it is not TOML, because then nothing in it can be read.
+pub(crate) fn examine(text: &str) -> Result<(Declared, Vec<Fault>), Fault> {
+    let tables: toml::Table =
+        toml::from_str(text).map_err(|error| Fault::not_toml(text, &error))?;
+    let names: BTreeSet<String> = tables.keys().cloned().collect();
+    let mut faults = vec![];
+    let mut readable = BTreeMap::new();
+    for (name, mut value) in tables {
+        // Each signature is read alone, so that one at fault hides no other.
+        if let Some(signatures) = value.get_mut("signatures").and_then(toml::Value::as_array_mut) {
+            faults.extend(signature_faults(&name, std::mem::take(signatures)));
+        }
+        match value.try_into::<Ecosystem>() {
+            Ok(ecosystem) => {
+                readable.insert(name, ecosystem);
+            }
+            Err(error) => faults.push(Fault::in_field(
+                name,
+                format!("It cannot be used: {}", plain(error.message())),
+                "Write it as a table with signatures, and with implies when it needs another ecosystem.",
+            )),
+        }
+    }
+    let readable = Ecosystems(readable);
+    for (name, ecosystem) in &readable.0 {
+        for unknown in ecosystem.implies.iter().filter(|implied| !names.contains(*implied)) {
+            faults.push(Fault::in_field(
+                format!("{name}.implies"),
+                format!("It implies '{unknown}', which is not declared."),
+                format!("Add a table [{unknown}], or take the name out."),
+            ));
+        }
+        let implied = |name: &str| {
+            readable.0.get(name).into_iter().flat_map(|one| one.implies.clone()).collect()
+        };
+        if let Some(circle) = way_back(name, implied) {
+            faults.push(Fault::in_field(
+                format!("{name}.implies"),
+                format!("It implies itself: {}.", circle.join(", then ")),
+                "Let the narrower ecosystem imply the broader one, and not the other way.",
+            ));
+        }
+    }
+    Ok((Declared { names, readable }, faults))
+}
+
+const SIGNATURE: &str = "Give at least one of { file = \"NAME\" }, { file = \"NAME\", contains = \"TEXT\" } and { glob = \"PATTERN\" }.";
+
+fn signature_faults(name: &str, signatures: Vec<toml::Value>) -> Vec<Fault> {
+    if signatures.is_empty() {
+        return vec![Fault::in_field(
+            format!("{name}.signatures"),
+            "It is empty, so no codebase is recognized by it.",
+            SIGNATURE,
+        )];
+    }
+    let check = |value: toml::Value| -> Result<(), String> {
+        let signature: Signature =
+            value.try_into().map_err(|error: toml::de::Error| plain(error.message()))?;
+        signature.predicate().map_err(|why| plain(&why))?;
+        if [&signature.contains, &signature.glob]
+            .iter()
+            .any(|text| text.as_deref() == Some(""))
+        {
+            return Err("it looks for an empty text.".into());
+        }
+        Ok(())
+    };
+    signatures
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, value)| {
+            let why = check(value).err()?;
+            let field = format!("{name}.signatures[{}]", index + 1);
+            Some(Fault::in_field(field, format!("It cannot be used: {why}"), SIGNATURE))
+        })
+        .collect()
+}
 
 impl Ecosystems {
     /// Read what a catalogue declares. One that declares none recognizes none.
@@ -185,7 +299,7 @@ pub fn of_codebase(
     let found = declared.detect(codebase)?;
     if found.is_empty() {
         return Err(Error::Reading(format!(
-            "the catalogue does not recognize what this codebase is written in, so there is no telling which intents and checks are for it. Name it in {SETTINGS} at the root of the codebase, such as: ecosystems = [\"rust\"]"
+            "the catalogue does not recognize what this codebase is written in, so there is no telling which intents and checks are for it. To name it, write a line such as ecosystems = [\"rust\"] in {SETTINGS} at the root of the codebase"
         )));
     }
     Ok(found)

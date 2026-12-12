@@ -252,7 +252,9 @@ pub fn read_codebase(
             .map(|ecosystems| {
                 model.without_record(&ecosystems).into_iter().map(without_record).collect()
             })
-            .map_err(|error| error.to_string()),
+            // An error ends without a full stop, for a command line to go on
+            // from. This one is shown as a sentence.
+            .map_err(|error| format!("{}.", error.to_string().trim_end())),
         unreadable_catalogue_records: store
             .report()
             .parse_failures

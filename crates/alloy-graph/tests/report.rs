@@ -268,6 +268,7 @@ fn the_intents_for_the_codebase_that_nothing_is_recorded_about_are_reported() {
     assert_eq!(report.intents.len(), 5);
     let why = report.without_record.unwrap_err();
     assert!(why.contains("does not recognize what this codebase is written in"), "{why}");
+    assert!(why.ends_with("at the root of the codebase."), "{why}");
 
     add(root.join("Cargo.toml"), "");
     assert_eq!(

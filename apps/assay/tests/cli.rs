@@ -854,6 +854,7 @@ fn every_command_says_how_it_is_used() {
         "specialize",
         "init",
         "resolve",
+        "validate",
     ] {
         assert!(world.ok(&[command, "--help"]).contains("Examples:\n  assay "), "{command}");
     }
