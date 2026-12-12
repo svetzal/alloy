@@ -114,6 +114,7 @@ struct Entry {
     why: Option<String>,
 }
 
+/// Run the checks a person asked for.
 pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     let before = Session::open(common)?;
     if args.apply.apply {

@@ -10,6 +10,7 @@ use alloy_graph::domain::resolve::Verdict;
 use anyhow::Result;
 use serde_json::json;
 
+/// Settle what can be settled.
 pub fn run(common: &Common, apply: bool) -> Result<Answer> {
     let mut session = Session::open(common)?;
     let resolutions = session.store().resolutions().to_vec();

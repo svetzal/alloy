@@ -14,6 +14,7 @@ use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
+/// Show one intent.
 pub fn run(common: &Common, intent: &str) -> Result<Answer> {
     let session = Session::open(common)?;
     let intent = Names::of(&session.model).find(intent)?;

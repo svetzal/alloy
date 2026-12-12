@@ -10,6 +10,7 @@ use alloy_graph::domain::{CodebaseView, Standing, StandingGroup};
 use anyhow::Result;
 use serde_json::{Value, json};
 
+/// Show every intent with a record here.
 pub fn run(common: &Common) -> Result<Answer> {
     let session = Session::open(common)?;
     let codebase = session.codebase()?;

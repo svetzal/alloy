@@ -10,6 +10,7 @@ use alloy_graph::domain::commands::Command;
 use anyhow::Result;
 use serde_json::json;
 
+/// Describe the codebase.
 pub fn run(common: &Common, args: &InitArgs) -> Result<Answer> {
     let root = codebase_root(common)?;
     let (mut store, model) = records_alone(&root)?;

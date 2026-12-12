@@ -11,6 +11,7 @@ use alloy_graph::domain::{ClaimKind, commands::Command};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
 
+/// Record the codebase's own terms for one intent.
 pub fn run(common: &Common, args: &SpecializeArgs) -> Result<Answer> {
     if args.expectation.is_none() && args.paths.is_empty() && !args.no_paths {
         bail!("there is nothing to record. Give --expectation, --path or --no-paths");

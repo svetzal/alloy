@@ -27,6 +27,7 @@ pub struct Request<'a> {
     pub apply: bool,
 }
 
+/// Record one decision about each intent named.
 pub fn run(common: &Common, request: &Request<'_>) -> Result<Answer> {
     let mut session = Session::open(common)?;
     session.needs_records()?;
