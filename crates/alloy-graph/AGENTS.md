@@ -3,9 +3,10 @@
 The graph of engineering intent, and the rules that work out how an intent
 stands in a codebase. It is an RDF graph in an embedded Oxigraph store, in
 memory. The web app calls it as `Alloy.Graph.Native`, through
-`apps/web/native/alloy_graph_nif/`. The `assay` command line in `apps/assay/`
-calls it directly and through `crates/alloy-workbench/`. "Held", "out of date" and "changed since it was checked" must
-mean the same thing in both, so the rules stay here.
+`apps/web/native/alloy_graph_nif/`. The `assay` and `smelt` command lines in
+`apps/` call it directly and through `crates/alloy-workbench/`. "Held", "out of
+date" and "changed since it was checked" must mean the same thing in all of them,
+so the rules stay here.
 
 **Suggested subagent:** `rust-craftsperson`.
 
@@ -27,7 +28,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   refused.
 - `.intent/` is an internal folder that developers commit and do not edit by
   hand. Its name is one constant, `repository::FOLDER`. There is no fallback to
-  another name.
+  another name. Only its `.ttl` files are records. `smelt` keeps `guidance.md`
+  there, and this library neither reads it nor writes it.
 - The Turtle writer is deterministic and keeps a file's leading comment lines.
   Writing the same data twice must leave the file byte for byte the same.
 - Replay and live commits go through the same function (`GraphStore::apply`).
@@ -138,6 +140,18 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   another stands for it, because a run of every check runs it. The list is
   worked out when it is asked for. Do not store it.
 
+### What is guidance
+
+- `DomainModel::guidance` says which of a codebase's decisions are guidance for
+  whoever changes its code, and what there is to say about each: what it adopted
+  and what it decided against. What was put off and what nobody decided about are
+  left out. So is everything a check found: the types have no place for it.
+- An adopted intent that another adopted one specializes is left out, because
+  that one stands for it, but only where that one applies too. What the codebase
+  itself said of the one left out moves to the one that stands for it. One that
+  the codebase gave its own strategy stays.
+- Guidance is worked out when it is asked for. Do not store it.
+
 ### The intent model
 
 - The model is the Engineering Intent Record in `docs/intent-model/`:
@@ -190,8 +204,9 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   standings, `asked` for what an intent asks and whether a check of it still
   counts, `cases` for broader threats, `arrange` for sorting threats from a
   file, `check` for recording what checks found, `resolve` for settling "next
-  after" pointers, and `without_record` for the intents that are for a codebase
-  and that nothing is recorded about.
+  after" pointers, `without_record` for the intents that are for a codebase and
+  that nothing is recorded about, and `guidance` for what was decided, as guidance
+  for whoever changes the code.
 - `tests/fixtures/atlas/` is a small catalogue with one broken record.
   `tests/fixtures/repo/` is a repository with an intent that changed after it
   was checked, a drifted intent that is scoped to one path, one held and not

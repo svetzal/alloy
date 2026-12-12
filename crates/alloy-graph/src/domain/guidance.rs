@@ -1,0 +1,240 @@
+//! What a codebase decided about its intents, for whoever changes its code.
+//!
+//! This is worked out from the decisions and from the intents themselves. What
+//! a check found is no part of it, because that changes with every run, and the
+//! types here have nowhere to put it. Intents that were put off, or that nobody
+//! decided about, ask nothing of the codebase yet, so they are left out.
+use super::{
+    ClaimKind, ClaimRef, Decision, DomainModel, EvidenceView, ExampleView, IntentView, Standing, T,
+};
+use oxigraph::model::NamedNode;
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::Path,
+};
+
+/// What a codebase decided about one intent, and what there is to say about it.
+/// Where the codebase has terms of its own, they are here with the shared ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guide {
+    /// Identifies the intent. Never shown.
+    pub intent: NamedNode,
+    /// Its title.
+    pub title: String,
+    /// Its category, as the catalogue spells it.
+    pub category: Option<String>,
+    /// What to do: the codebase's own strategy, or else the shared one.
+    pub strategy: Option<String>,
+    /// What goes wrong otherwise.
+    pub threats: Vec<String>,
+    /// What it gives.
+    pub capability: Option<String>,
+    /// What it costs.
+    pub costs: Vec<String>,
+    /// What this codebase expects. The reason for the decision is one of them.
+    pub expectations: Vec<String>,
+    /// The paths it applies to. Empty when it applies to all of the codebase.
+    pub paths: Vec<String>,
+    /// What shows that it is held, in a codebase of these ecosystems.
+    pub evidence: Vec<String>,
+    /// Examples in the languages of the codebase.
+    pub examples: Vec<ExampleView>,
+    /// The titles of the adopted intents that this one stands for, sorted.
+    pub stands_for: Vec<String>,
+}
+
+/// What a codebase decided, each list by category and then by title.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Guidance {
+    /// The intents it adopted, without those that a more specific adopted
+    /// intent stands for.
+    pub adopted: Vec<Guide>,
+    /// The intents it decided against.
+    pub declined: Vec<Guide>,
+    /// The intents it adopted or decided against that are not in the catalogue,
+    /// so that nothing says what they ask.
+    pub unknown: Vec<NamedNode>,
+}
+
+impl EvidenceView {
+    /// True when this says something about a codebase of these ecosystems.
+    fn is_for(&self, ecosystems: &BTreeSet<String>) -> bool {
+        self.language.as_ref().is_none_or(|language| ecosystems.contains(language))
+    }
+}
+
+/// True when everything that `narrow` applies to is something that `wide`
+/// applies to. No paths means all of the codebase.
+fn covers(wide: &[String], narrow: &[String]) -> bool {
+    wide.is_empty()
+        || (!narrow.is_empty()
+            && narrow
+                .iter()
+                .all(|path| wide.iter().any(|wide| Path::new(path).starts_with(wide))))
+}
+
+/// Add the texts that are not there yet.
+fn add(texts: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+    for text in more {
+        if !texts.contains(&text) {
+            texts.push(text);
+        }
+    }
+}
+
+fn texts(claims: &[ClaimRef]) -> impl Iterator<Item = String> {
+    claims.iter().map(|claim| claim.text.clone())
+}
+
+impl Guide {
+    fn of(standing: &Standing, view: IntentView, ecosystems: &BTreeSet<String>) -> Self {
+        let mut threats = vec![];
+        let shared = view.reasons.into_iter().filter(|card| card.kind == ClaimKind::Threat);
+        add(&mut threats, shared.map(|card| card.text.value));
+        add(&mut threats, texts(&standing.threats));
+        let mut costs = vec![];
+        add(&mut costs, view.costs.into_iter().map(|card| card.text.value));
+        add(&mut costs, texts(&standing.costs));
+        Self {
+            intent: standing.intent.clone(),
+            title: standing.title.clone(),
+            category: view.category,
+            strategy: standing.strategy.clone().or(view.strategy).map(|text| text.value),
+            threats,
+            capability: view.capability.map(|text| text.value),
+            costs,
+            expectations: texts(&standing.expectations).collect(),
+            paths: standing.paths.clone(),
+            evidence: view
+                .evidence
+                .into_iter()
+                .filter(|evidence| evidence.is_for(ecosystems))
+                .filter_map(|evidence| Some(evidence.description?.value))
+                .collect(),
+            examples: view
+                .examples
+                .into_iter()
+                .filter(|example| ecosystems.contains(&example.language))
+                .collect(),
+            stands_for: vec![],
+        }
+    }
+
+    /// Take in an adopted intent that this one stands for. What the catalogue
+    /// says of it is said once, by this one. What the codebase itself said of
+    /// it is kept.
+    fn stand_for(&mut self, general: &Standing, view: &Self) {
+        self.stands_for.push(general.title.clone());
+        add(&mut self.expectations, texts(&general.expectations));
+        add(&mut self.threats, texts(&general.threats));
+        add(&mut self.costs, texts(&general.costs));
+        if self.examples.is_empty() {
+            self.examples.clone_from(&view.examples);
+        }
+    }
+}
+
+impl DomainModel {
+    /// What the open codebase decided about its intents. The ecosystems are
+    /// those of the codebase.
+    ///
+    /// An adopted intent is left out when another adopted intent specializes
+    /// it, directly or through others, and applies wherever it applies. That
+    /// one stands for it, and says the same thing more exactly. An intent that
+    /// the codebase gave a strategy of its own is never left out.
+    pub fn guidance(&self, ecosystems: &BTreeSet<String>) -> Guidance {
+        let mut guidance = Guidance::default();
+        let mut adopted: Vec<(&Standing, Guide)> = vec![];
+        for standing in self.codebase().into_iter().flat_map(|codebase| &codebase.standings) {
+            let Some(decision @ (Decision::Adopted | Decision::Declined)) = standing.stance else {
+                continue;
+            };
+            let Some(view) = self.intent(&standing.intent) else {
+                guidance.unknown.push(standing.intent.clone());
+                continue;
+            };
+            let guide = Guide::of(standing, view, ecosystems);
+            if decision == Decision::Adopted {
+                adopted.push((standing, guide));
+            } else {
+                guidance.declined.push(guide);
+            }
+        }
+        let general: Vec<HashSet<&NamedNode>> = adopted
+            .iter()
+            .map(|(standing, _)| self.generalizations(&standing.intent))
+            .collect();
+        // A damaged catalogue can hold a circle. Nothing in one stands for
+        // anything else in it, or all of it would be left out.
+        let stands_for = |specific: usize, other: usize| {
+            let ((one, _), (another, _)) = (&adopted[specific], &adopted[other]);
+            general[specific].contains(&another.intent)
+                && !general[other].contains(&one.intent)
+                && another.strategy.is_none()
+                && covers(&one.paths, &another.paths)
+        };
+        for (index, (_, guide)) in adopted.iter().enumerate() {
+            if (0..adopted.len()).any(|specific| stands_for(specific, index)) {
+                continue;
+            }
+            let mut guide = guide.clone();
+            for (other, (standing, view)) in adopted.iter().enumerate() {
+                if stands_for(index, other) {
+                    guide.stand_for(standing, view);
+                }
+            }
+            guide.stands_for.sort();
+            guidance.adopted.push(guide);
+        }
+        for list in [&mut guidance.adopted, &mut guidance.declined] {
+            // Those with no category come last.
+            list.sort_by_cached_key(|guide| {
+                (
+                    guide.category.is_none(),
+                    guide.category.clone(),
+                    guide.title.to_lowercase(),
+                    guide.intent.as_str().to_owned(),
+                )
+            });
+        }
+        guidance.unknown.sort();
+        guidance
+    }
+
+    /// Every intent that this one specializes, directly or through others.
+    fn generalizations(&self, intent: &NamedNode) -> HashSet<&NamedNode> {
+        let mut found = HashSet::new();
+        let mut next: Vec<&NamedNode> = self.nodes(intent, &T.specializes).collect();
+        while let Some(parent) = next.pop() {
+            if found.insert(parent) {
+                next.extend(self.nodes(parent, &T.specializes));
+            }
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_cover_what_is_inside_them_and_no_paths_cover_everything() {
+        let paths =
+            |paths: &[&str]| paths.iter().map(|path| (*path).to_owned()).collect::<Vec<_>>();
+        for (wide, narrow, answer) in [
+            (&[][..], &[][..], true),
+            (&[], &["src/api"], true),
+            (&["src"], &["src/api", "src"], true),
+            (&["src/"], &["src/api"], true),
+            (&["src/api"], &["src"], false),
+            (&["src"], &["src-old"], false),
+            (&["src", "lib"], &["lib/a", "src/b"], true),
+            (&["src"], &["src/a", "lib"], false),
+            // Everything is more than any path.
+            (&["src"], &[], false),
+        ] {
+            assert_eq!(covers(&paths(wide), &paths(narrow)), answer, "{wide:?} {narrow:?}");
+        }
+    }
+}

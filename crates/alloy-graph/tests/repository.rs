@@ -1050,6 +1050,23 @@ fn nothing_is_written_outside_the_intent_folder() {
 }
 
 #[test]
+fn a_file_that_is_not_a_record_is_not_read_and_not_touched() {
+    const PAGE: &str = "# Guidance\n\n@prefix this is not Turtle .\n";
+    let mut world = World::fixture();
+    let without = common::quads(&world.store);
+    let page = world.root.join(FOLDER).join("guidance.md");
+    std::fs::write(&page, PAGE).unwrap();
+
+    world.reopen();
+    assert_eq!(common::quads(&world.store), without);
+    assert!(world.store.report().repository_failures.is_empty());
+
+    world.apply(adopt(sparse()));
+    assert!(world.file("intents.ttl").contains("rust.sparse"));
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), PAGE);
+}
+
+#[test]
 fn a_rewritten_file_keeps_its_header_and_changes_only_the_blocks_that_changed() {
     let mut world = World::fixture();
     let before = world.file("intents.ttl");
@@ -1634,6 +1651,7 @@ fn a_change_to_the_codebases_own_records_does_not_stop_a_pointer_resolving() {
     let (mut world, pending) = observed_before_its_commit();
     let mut with_records = files("b10b");
     with_records[2] = TreeEntry::new(".intent/observations.ttl", "written-by-the-observation");
+    with_records.push(TreeEntry::new(".intent/guidance.md", "not-a-record"));
     world.reopen_as(FixedRevision {
         commits: vec![("ccc333", "abc123", with_records)],
         ..pending

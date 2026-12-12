@@ -1,7 +1,7 @@
 //! Alloy's intent graph: vocabulary, the TOML to RDF projection, the journal,
 //! the derived store, edit operations and the rules for how an intent stands
-//! in a codebase. The web app and `assay` both use it, so an intent
-//! stands the same way wherever it is looked at. Time, identifiers, the atlas
+//! in a codebase. The web app, `assay` and `smelt` all use it, so an
+//! intent stands the same way wherever it is looked at. Time, identifiers, the atlas
 //! revision and the author name are passed in through [`env::Environment`].
 pub mod domain;
 pub mod ecosystems;

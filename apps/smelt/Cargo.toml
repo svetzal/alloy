@@ -1,0 +1,23 @@
+[package]
+name = "smelt"
+version.workspace = true
+edition = "2024"
+rust-version = "1.100"
+description = "Turns what a codebase decided about its engineering intents into guidance for coding agents"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+alloy-graph = { path = "../../crates/alloy-graph" }
+alloy-workbench = { path = "../../crates/alloy-workbench" }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+serde_json = "1"
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+tempfile = "3"
+
+[lints]
+workspace = true

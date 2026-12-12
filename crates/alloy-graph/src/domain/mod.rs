@@ -13,6 +13,7 @@ pub mod check;
 pub mod codebase;
 pub mod commands;
 pub mod describe;
+mod guidance;
 pub mod resolve;
 mod without_record;
 
@@ -29,6 +30,7 @@ pub use codebase::{
     ObservationView, Outcome, Standing, StandingGroup, StandingKind,
 };
 use describe::Sentence;
+pub use guidance::{Guidance, Guide};
 use oxigraph::model::{NamedNode, Term};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},

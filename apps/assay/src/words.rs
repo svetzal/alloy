@@ -157,6 +157,3 @@ pub fn files(files: &[String], applied: bool) -> String {
         (files, false) => format!("Would write {}.\n", files.join(", ")),
     }
 }
-
-/// What to tell a person who asked for a plan.
-pub const PLAN_ONLY: &str = "Nothing was written. To write this, run it again with --apply.";

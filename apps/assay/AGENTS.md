@@ -17,8 +17,8 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   write through `GraphStore::commit`.
 - Running checks, the commands, and what they print stay here. What another
   command line beside the code needs too is in `crates/alloy-workbench/`: the
-  common options, the catalogue and its cache, `assay.toml`, and finding an
-  intent by name.
+  common options, the catalogue and its cache, `assay.toml`, finding an intent
+  by name, and how an answer leaves the program.
 - Which ecosystems a codebase has, and which intents are for it, is for
   `crates/alloy-graph/` to say, because the web app needs the same answer.
 - **The exit code is decided here**, from the verdicts of the run. A check that
@@ -67,4 +67,5 @@ cargo test --workspace
 cargo audit
 ```
 
-The version is in the root `Cargo.toml`, shared with `alloy`.
+The version is in the root `Cargo.toml`, shared with `alloy` and
+`smelt`.

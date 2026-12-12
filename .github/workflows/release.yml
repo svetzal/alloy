@@ -1,11 +1,12 @@
 name: Release
 
-# Tag-triggered: pushing a `vX.Y.Z` tag cross-compiles the `alloy` and `assay`
-# command-line tools for each supported platform, attaches them (Unix as one
-# `.tar.gz` with both, Windows as two raw `.exe` files) plus a SHA256SUMS file to
-# a GitHub Release, and updates the shared svetzal/homebrew-tap formula, which
-# installs both. The tag's version must match the workspace version in the root
-# `Cargo.toml`, which both tools share, so `--version` is truthful.
+# Tag-triggered: pushing a `vX.Y.Z` tag cross-compiles the `alloy`, `assay` and
+# `smelt` command-line tools for each supported platform, attaches them (Unix as
+# one `.tar.gz` with all three, Windows as three raw `.exe` files) plus a
+# SHA256SUMS file to a GitHub Release, and updates the shared
+# svetzal/homebrew-tap formula, which installs all three. The tag's version must
+# match the workspace version in the root `Cargo.toml`, which the tools share, so
+# `--version` is truthful.
 
 on:
   push:
@@ -74,13 +75,13 @@ jobs:
           workspaces: .
 
       - name: Build release binaries
-        run: cargo build --release --locked --target ${{ matrix.target }} -p alloy-cli -p assay
+        run: cargo build --release --locked --target ${{ matrix.target }} -p alloy-cli -p assay -p smelt
 
       - name: Stage artifact
         shell: bash
         run: |
           mkdir staged
-          for tool in alloy assay; do
+          for tool in alloy assay smelt; do
             mv "target/${{ matrix.target }}/release/$tool${{ matrix.exe }}" \
                "staged/$tool-${{ matrix.platform }}${{ matrix.exe }}"
           done
@@ -117,12 +118,12 @@ jobs:
           cd release
 
           # Homebrew needs tarballs (raw binaries don't unpack reliably). Each
-          # archive is named for alloy and holds both tools, named for their
+          # archive is named for alloy and holds every tool, named for its
           # platform, with no path prefix. Artifacts do not keep file modes.
           for platform in darwin-arm64 darwin-x64 linux-x64; do
-            chmod +x "alloy-$platform" "assay-$platform"
-            tar -czf "alloy-$platform.tar.gz" "alloy-$platform" "assay-$platform"
-            rm "alloy-$platform" "assay-$platform"
+            chmod +x "alloy-$platform" "assay-$platform" "smelt-$platform"
+            tar -czf "alloy-$platform.tar.gz" "alloy-$platform" "assay-$platform" "smelt-$platform"
+            rm "alloy-$platform" "assay-$platform" "smelt-$platform"
           done
 
           sha256sum ./* > SHA256SUMS.txt
@@ -145,6 +146,7 @@ jobs:
             release/alloy-linux-x64.tar.gz
             release/alloy-windows-x64.exe
             release/assay-windows-x64.exe
+            release/smelt-windows-x64.exe
             release/SHA256SUMS.txt
           generate_release_notes: true
 
@@ -165,7 +167,8 @@ jobs:
           for prefix in "v$version" latest; do
             for f in alloy-darwin-arm64.tar.gz alloy-darwin-x64.tar.gz \
                      alloy-linux-x64.tar.gz alloy-windows-x64.exe \
-                     assay-windows-x64.exe SHA256SUMS.txt; do
+                     assay-windows-x64.exe smelt-windows-x64.exe \
+                     SHA256SUMS.txt; do
               aws s3 cp "release/$f" "s3://$S3_BUCKET/$prefix/$f"
             done
           done
@@ -212,6 +215,7 @@ jobs:
                 def install
                   bin.install "alloy-darwin-arm64" => "alloy"
                   bin.install "assay-darwin-arm64" => "assay"
+                  bin.install "smelt-darwin-arm64" => "smelt"
                 end
               end
 
@@ -222,6 +226,7 @@ jobs:
                 def install
                   bin.install "alloy-darwin-x64" => "alloy"
                   bin.install "assay-darwin-x64" => "assay"
+                  bin.install "smelt-darwin-x64" => "smelt"
                 end
               end
             end
@@ -234,6 +239,7 @@ jobs:
                 def install
                   bin.install "alloy-linux-x64" => "alloy"
                   bin.install "assay-linux-x64" => "assay"
+                  bin.install "smelt-linux-x64" => "smelt"
                 end
               end
             end
@@ -241,6 +247,7 @@ jobs:
             test do
               assert_match version.to_s, shell_output("#{bin}/alloy --version")
               assert_match version.to_s, shell_output("#{bin}/assay --version")
+              assert_match version.to_s, shell_output("#{bin}/smelt --version")
             end
           end
           FORMULA

@@ -165,27 +165,53 @@ pub fn name_words(signal: &str) -> String {
         .join(" ")
 }
 
+/// Endings that do not say what the singular is, or that break the rule in
+/// [`singular`]. "Aliases" is one alias and "releases" is one release.
+const UNCLEAR: [&str; 13] = [
+    "series", "species", "caches", "niches", "cookies", "movies", "axes", "oes", "iases", "tuses",
+    "ruses", "nuses", "yses",
+];
+
+/// One of what a regular plural names, or `None` when the word is not a plural
+/// or its ending does not tell. "y" became "ies", and "es" was added after a
+/// hissing sound: "reaches" is one reach and "classes" is one class. Any other
+/// plural only added "s".
+fn singular(word: &str) -> Option<String> {
+    if word.len() < 4
+        || ["ss", "us", "is"].iter().any(|ending| word.ends_with(ending))
+        || UNCLEAR.iter().any(|ending| word.ends_with(ending))
+    {
+        return None;
+    }
+    if let Some(stem) = word.strip_suffix("ies") {
+        return Some(format!("{stem}y"));
+    }
+    let added_es = ["ches", "shes", "sses", "xes", "zzes"]
+        .iter()
+        .any(|ending| word.ends_with(ending));
+    word.strip_suffix(if added_es { "es" } else { "s" }).map(str::to_owned)
+}
+
 /// A signal name in plain words, as one thing: `owned_traits` is "owned
 /// trait", `members_without_lint_inheritance` is "member without lint
 /// inheritance". This is the kind of a finding. The name of a measure gives
 /// the same words as the signal it came from: "owned traits" is "owned
 /// trait" too.
+///
+/// A name that this cannot say as one thing is left as it is. One with "that"
+/// is such a name, because the verb after it would have to change too.
 pub fn kind_words(signal: &str) -> String {
-    const JOINERS: [&str; 8] = ["with", "without", "in", "of", "for", "at", "per", "by"];
+    const JOINERS: [&str; 9] = [
+        "with", "without", "in", "of", "for", "at", "per", "by", "not",
+    ];
     let mut words: Vec<String> = signal
         .split(['_', '-', ' '])
         .filter(|word| !word.is_empty())
         .map(str::to_owned)
         .collect();
-    let singular = |word: &str| -> Option<String> {
-        if let Some(stem) = word.strip_suffix("ies") {
-            Some(format!("{stem}y"))
-        } else if word.ends_with("ss") || word.ends_with("us") || word.len() < 4 {
-            None
-        } else {
-            word.strip_suffix('s').map(str::to_owned)
-        }
-    };
+    if words.iter().any(|word| word == "that") {
+        return words.join(" ");
+    }
     // The thing being counted is named just before the first joining word,
     // or last when there is none.
     let head = words
@@ -441,6 +467,33 @@ mod tests {
             ("has_ci", "has ci"),
             ("access", "access"),
             ("print macros", "print macro"),
+            ("fast_layer_reaches", "fast layer reach"),
+            ("failures_not_named", "failure not named"),
+            ("test_classes", "test class"),
+            ("flushes", "flush"),
+            ("regexes", "regex"),
+            ("broad_except_clauses", "broad except clause"),
+            ("releases", "release"),
+            ("sizes", "size"),
+        ] {
+            assert_eq!(kind_words(signal), words);
+        }
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_said_as_one_thing_is_left_as_it_is() {
+        for (signal, words) in [
+            // The verb would have to change too.
+            ("tests_that_assert_nothing", "tests that assert nothing"),
+            ("tests_that_reach_files", "tests that reach files"),
+            // The ending does not tell.
+            ("caches", "caches"),
+            ("expected_statuses", "expected statuses"),
+            ("aliases", "aliases"),
+            // Not plurals.
+            ("status", "status"),
+            ("analysis", "analysis"),
+            ("series", "series"),
         ] {
             assert_eq!(kind_words(signal), words);
         }

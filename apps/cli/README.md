@@ -88,11 +88,12 @@ Via the Homebrew tap (macOS arm64/x64, Linux x64):
 brew install svetzal/tap/alloy
 ```
 
-This installs [`assay`](../assay/README.md) too.
+This installs [`assay`](../assay/README.md) and [`smelt`](../smelt/README.md)
+too.
 
 Or download a binary from the [latest GitHub Release](https://github.com/svetzal/alloy/releases)
-(Unix as `.tar.gz` with both tools, Windows as `alloy-windows-x64.exe` and
-`assay-windows-x64.exe`); each release ships a
+(Unix as `.tar.gz` with all three tools, Windows as `alloy-windows-x64.exe`,
+`assay-windows-x64.exe` and `smelt-windows-x64.exe`); each release ships a
 `SHA256SUMS.txt` to verify the download.
 
 ## Releases
@@ -100,9 +101,9 @@ Or download a binary from the [latest GitHub Release](https://github.com/svetzal
 Pushing a `vX.Y.Z` tag triggers `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches the workspace version,
-2. cross-compiles `alloy` and `assay` for macOS (arm64 and x64), Linux x64 and
-   Windows x64,
-3. attaches one tarball with both tools for each Unix platform, the two Windows
+2. cross-compiles `alloy`, `assay` and `smelt` for macOS (arm64 and x64), Linux
+   x64 and Windows x64,
+3. attaches one tarball with all three tools for each Unix platform, the three Windows
    `.exe` files, and a `SHA256SUMS.txt` to a
    GitHub Release,
 4. mirrors the same assets to `s3://alloy-releases/v<version>/` and

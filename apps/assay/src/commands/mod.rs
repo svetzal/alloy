@@ -7,44 +7,11 @@ mod show;
 mod specialize;
 mod status;
 
-use crate::{
-    cli::{Cli, Command},
-    words,
-};
+use crate::cli::{Cli, Command};
 use alloy_graph::domain::Decision;
+use alloy_workbench::Answer;
 use anyhow::Result;
 use clap::CommandFactory;
-use serde_json::Value;
-
-/// What a command has to say.
-#[derive(Debug, Default)]
-pub struct Answer {
-    /// For standard output.
-    pub text: String,
-    /// For the person at the terminal, on standard error.
-    pub notices: Vec<String>,
-    /// The exit code.
-    pub code: u8,
-}
-
-impl Answer {
-    /// An answer as text, or as JSON when that was asked for.
-    fn new(as_json: bool, text: String, json: &Value, notices: Vec<String>) -> Self {
-        Self {
-            text: if as_json { format!("{json:#}\n") } else { text },
-            notices,
-            code: 0,
-        }
-    }
-
-    /// Say that a plan was not carried out, when it was one.
-    fn planned(mut self, changes: bool, applied: bool) -> Self {
-        if changes && !applied {
-            self.notices.push(words::PLAN_ONLY.into());
-        }
-        self
-    }
-}
 
 /// Run the command a person gave.
 pub fn run(cli: &Cli) -> Result<Answer> {
