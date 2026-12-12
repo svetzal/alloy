@@ -356,6 +356,56 @@ fn a_null_verdict_that_does_not_say_why_is_no_verdict() {
 const NO_CHECK_COUNT: &str = "more intents for this codebase have no check and no decision. List them with `assay status --all`.";
 
 #[test]
+fn every_way_an_intent_can_stand_has_its_own_word() {
+    // The word, what was decided, what was found, and what else the
+    // observation says.
+    let ways = [
+        ("held", "adopted", "borneOut", ""),
+        ("held_undecided", "", "borneOut", ""),
+        ("not_held", "adopted", "notBorneOut", ""),
+        ("drifted", "adopted", "notBorneOut", "o:heldBefore true ;"),
+        ("could_not_tell", "adopted", "undetermined", ""),
+        ("not_checked", "adopted", "", ""),
+        ("intent_changed", "adopted", "borneOut", "o:intentFingerprint 'sha256:0' ;"),
+        ("deferred", "deferred", "", ""),
+        ("declined", "declined", "", ""),
+        ("does_not_apply", "", "doesNotApply", ""),
+        ("no_record", "", "", ""),
+    ];
+    let world = World::new();
+    let keys = ways.map(|(word, ..)| format!("team/stands-{word}"));
+    world.teach(&keys.each_ref().map(|key| (key.as_str(), "")));
+    let mut records = String::from(
+        "@prefix i: <https://vetzal.com/ns/intent#> .
+         @prefix o: <https://vetzal.com/ns/observation#> .
+         @prefix intent: <https://vetzal.com/id/intent/> .
+         @prefix codebase: <https://vetzal.com/id/codebase/> .
+         @prefix observation: <https://vetzal.com/id/observation/> .
+         codebase:rates a i:Codebase .\n",
+    );
+    for (word, decided, found, more) in ways {
+        if !decided.is_empty() {
+            records.push_str(&format!(
+                "intent:local.rates.{word} a i:Intent ; i:specializes intent:team.stands-{word} ;
+                   i:appliesIn codebase:rates ; i:stance i:{decided} .\n"
+            ));
+        }
+        if !found.is_empty() {
+            records.push_str(&format!(
+                "observation:{word} a o:Observation ; o:of intent:team.stands-{word} ;
+                   o:inCodebase codebase:rates ; {more} o:found o:{found} .\n"
+            ));
+        }
+    }
+    world.write(".intent/records.ttl", &records);
+
+    for ((word, ..), key) in ways.iter().zip(&keys) {
+        let (_, shown) = world.json(&["show", key]);
+        assert_eq!(shown["intent"]["standing"], *word, "{key}");
+    }
+}
+
+#[test]
 fn what_nothing_checks_and_nobody_decided_about_is_counted_and_listed() {
     let world = World::described();
     world.teach(&[

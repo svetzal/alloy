@@ -17,7 +17,7 @@ use alloy_graph::{
     repository::FOLDER,
     vocab::{self, Kind},
 };
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use common::{
     CountingIds, FixedRevision, ask, build, build_standing, build_with_repo, column, copy_repo,
     found, passing, repo_with, reports, run,
@@ -331,6 +331,7 @@ fn the_fixture_shows_drift_an_unrecorded_hold_a_decline_and_an_unchecked_adoptio
     );
     assert_eq!(drifted.stance, Some(Decision::Adopted));
     assert_eq!(drifted.decided.as_deref(), Some("Decided by Stacey Vetzal on 18 Nov 2026."));
+    assert_eq!(drifted.decided_on, NaiveDate::from_ymd_opt(2026, 11, 18));
     assert_eq!(
         drifted.strategy.as_ref().unwrap().value,
         "Keep the pricing rules in the pricing crate, which depends on no I/O crate."
@@ -380,6 +381,61 @@ fn the_fixture_shows_drift_an_unrecorded_hold_a_decline_and_an_unchecked_adoptio
 
     // The intent page carries the same standing.
     assert_eq!(model.intent(&rust()).unwrap().here.unwrap().kind, drifted.kind);
+}
+
+#[test]
+fn a_check_of_an_intent_that_changed_since_is_in_doubt() {
+    let documented = vocab::instance(Kind::Intent, &["craftsperson/document-public-items"]);
+    let doubts = World::fixture().standing(&documented).observation.unwrap().doubts();
+    assert!(doubts.contains(&Doubt::IntentChanged), "{doubts:?}");
+}
+
+#[test]
+fn a_check_made_with_older_check_code_is_in_doubt() {
+    let mut world = World::fixture();
+    let doubts = |world: &World| world.standing(&rust()).observation.unwrap().doubts();
+    assert_eq!(doubts(&world), [Doubt::UncommittedCatalogue]);
+    world.reopen_as(FixedRevision::at(Some("def456")));
+    assert_eq!(doubts(&world), [Doubt::OlderCheckCode, Doubt::UncommittedCatalogue]);
+}
+
+#[test]
+fn findings_are_in_the_order_they_were_recorded_past_the_ninth() {
+    let findings: String = (1..=23)
+        .map(|n| {
+            format!(
+                "observation:a o:hasFinding <https://vetzal.com/id/finding/a.{n}> .
+                 <https://vetzal.com/id/finding/a.{n}> a o:Finding ; o:line {n} .\n"
+            )
+        })
+        .collect();
+    let world = World::records(&format!(
+        "observation:a a o:Observation ; o:of intent:craftsperson.rust.sparse ;
+           o:inCodebase codebase:sample ; o:found o:notBorneOut .\n{findings}"
+    ));
+    let found = world.standing(&sparse()).observation.unwrap().findings;
+    let lines: Vec<_> = found.iter().filter_map(|finding| finding.line).collect();
+    assert_eq!(lines, (1..=23).collect::<Vec<_>>());
+}
+
+#[test]
+fn an_intent_the_catalogue_does_not_have_keeps_its_decision_and_what_was_found() {
+    let world = World::records(
+        "intent:local.sample.craftsperson.gone a i:Intent ; i:stance i:adopted ;
+           i:specializes intent:craftsperson.gone ; i:appliesIn codebase:sample .
+         observation:a a o:Observation ; o:of intent:craftsperson.gone ;
+           o:inCodebase codebase:sample ; o:found o:notBorneOut .",
+    );
+    let model = world.model();
+    let gone = vocab::instance(Kind::Intent, &["craftsperson/gone"]);
+    assert!(model.intent(&gone).is_none());
+    let [standing] = model.codebase().unwrap().standings.as_slice() else {
+        panic!("expected one standing");
+    };
+    assert_eq!(standing.intent, gone);
+    assert_eq!(standing.stance, Some(Decision::Adopted));
+    assert_eq!(standing.kind, StandingKind::NotHeld { drifted: false });
+    assert_eq!(standing.observation.as_ref().unwrap().outcome, Some(Outcome::NotBorneOut));
 }
 
 #[test]
