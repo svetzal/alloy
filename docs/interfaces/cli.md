@@ -91,6 +91,22 @@ alloy trace ingest my-project <event-id>
 Looks up the Foundry trace and updates run feedback. See [[trace-feedback]] for
 how ingested traces flow back into Alloy.
 
+## Tools that work beside the code
+
+Two more tools work in a repository, without the web app:
+
+- `assay` runs the checks of the catalogue of intents against the code, and
+  keeps the repository's `.intent/` records: what the codebase decided about
+  each intent, and what was last found.
+- `smelt` is not built yet. It will turn the intents a codebase has adopted into
+  guidance for its agents.
+
+```bash
+assay check            # show which intents the code holds
+assay check --apply    # record what was found in .intent/
+assay status           # show how each intent stands, from the records
+```
+
 Up: [[interfaces]] · Related: [[api]]
 
 *Source: Product Brief §21 (API and CLI Seed).*

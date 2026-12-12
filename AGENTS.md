@@ -2,8 +2,8 @@
 
 Alloy is a product for capturing and refining **engineering intent**. It
 sits above the Rust "Foundry" execution engine and integrates with it
-through versioned artifacts. This is a **monorepo** with two apps, the Rust
-library behind them and a documentation site.
+through versioned artifacts. This is a **monorepo** with three apps, the Rust
+library behind two of them and a documentation site.
 
 > **The product spec lives in `docs/`.** It is the authoritative source
 > of truth for the domain. Start at `docs/index.md`, then
@@ -26,6 +26,7 @@ context:**
 |--------------|-----------------------|--------------------------------|
 | `apps/web/`  | `apps/web/AGENTS.md`  | `elixir-phoenix-craftsperson`  |
 | `apps/cli/`  | `apps/cli/AGENTS.md`  | `rust-craftsperson`            |
+| `apps/assay/` | `apps/assay/AGENTS.md` | `rust-craftsperson`            |
 | `crates/alloy-graph/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 | `apps/web/native/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 
@@ -34,6 +35,9 @@ context:**
 - **`apps/cli/`** — the `alloy` thin-client Rust CLI. It ships in
   releases and via Homebrew, and talks to the web app's `/api/v1` JSON
   API. It holds no local data.
+- **`apps/assay/`** is the `assay` Rust CLI. It runs the catalogue's checks
+  against a codebase and keeps the repository's `.intent/` records. It talks to
+  no server.
 - **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
   built from the catalogue and a repository's `.intent/` records, and the read
   model.
@@ -43,7 +47,7 @@ context:**
 **`crates/alloy-graph/` is the one place for rules about how an intent
 stands.** Whether an intent is held, has drifted, has changed since it was
 checked, or rests on a check that can no longer be trusted is worked out there
-and nowhere else. The web app and the command line show what it says. Do not
+and nowhere else. The web app and `assay` show what it says. Do not
 work a standing out again in Elixir, in SQL or in a command.
 
 ## Repo layout
@@ -61,12 +65,16 @@ alloy/
 │   │   ├── assets/         # Tailwind + esbuild sources
 │   │   ├── usage-rules.md  # Phoenix/Elixir framework guidance
 │   │   └── AGENTS.md       # Elixir/Phoenix gate + guidance
-│   └── cli/                # Rust CLI (`alloy` command; its Cargo.toml has the version)
+│   ├── assay/              # Rust CLI (`assay` command): checks code, keeps .intent/
+│   │   ├── src/            # catalogue, checks, commands
+│   │   ├── tests/          # the program run against a small catalogue
+│   │   └── AGENTS.md       # rules of the tool
+│   └── cli/                # Rust CLI (`alloy` command)
 │       ├── src/            # command logic (Api gateway trait) + HttpApi
 │       ├── skills/         # embedded agent-skill files (include_str!'d)
 │       └── AGENTS.md       # Rust gate + guidance
 ├── crates/
-│   └── alloy-graph/        # the intent graph library (Rust), called by the web app
+│   └── alloy-graph/        # the intent graph library (Rust), used by the web app and assay
 │       ├── ontology/       # knowledge, intent and observation vocabularies
 │       ├── shapes/         # SHACL proposal; nothing loads it yet
 │       ├── tests/fixtures/ # a small catalogue and a repository with records
@@ -74,7 +82,7 @@ alloy/
 ├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
 │   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar
 ├── .github/workflows/      # ci.yml (per-app gates + docs check), docs.yml, release.yml
-├── Cargo.toml              # cargo workspace: members, lints and build profiles
+├── Cargo.toml              # cargo workspace: members, version of both CLIs, lints, profiles
 ├── Cargo.lock              # one lock file for every Rust crate
 ├── package.json            # Bun-managed VitePress toolchain (docs only)
 └── AGENTS.md               # this file (shared concerns + routing table)
@@ -129,9 +137,9 @@ PR to `main`:
 
 `.github/workflows/docs.yml` deploys the docs site to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the
-tag matches `apps/cli/Cargo.toml`, cross-compiles the `alloy` CLI for
-macOS (arm64/x64), Linux x64, and Windows x64, attaches the binaries plus
-a `SHA256SUMS.txt` to a GitHub Release, mirrors them to
+tag matches the workspace version in the root `Cargo.toml`, cross-compiles
+`alloy` and `assay` for macOS (arm64/x64), Linux x64, and Windows x64, attaches
+them (both in one archive for each Unix platform) plus a `SHA256SUMS.txt` to a GitHub Release, mirrors them to
 `s3://alloy-releases/`, and updates `Formula/alloy.rb` in the shared
 `svetzal/homebrew-tap` (needs `HOMEBREW_TAP_TOKEN` and `AWS_ACCESS_KEY_ID` /
 `AWS_SECRET_ACCESS_KEY` secrets; the tap update is skipped for pre-release
@@ -139,7 +147,7 @@ tags).
 
 ## How we build (engineering philosophy)
 
-Both apps share the same spine:
+The apps share the same spine:
 
 - **Functional core, imperative shell.** Pure business logic has no side
   effects; I/O — DB, HTTP, the filesystem, the eventual Foundry boundary

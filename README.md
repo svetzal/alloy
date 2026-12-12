@@ -13,12 +13,16 @@ this repo — stack, commands, the quality gate, and conventions — see
 
 ## Layout
 
-This is a monorepo with two apps, the Rust library behind them and a docs site:
+This is a monorepo with three apps, the Rust library behind two of them and a
+docs site:
 
 - [`apps/web/`](apps/web/) — the Phoenix/LiveView app and PostgreSQL data
   layer ([`apps/web/AGENTS.md`](apps/web/AGENTS.md)).
 - [`apps/cli/`](apps/cli/) — the `alloy` thin-client Rust CLI
   ([`apps/cli/AGENTS.md`](apps/cli/AGENTS.md)).
+- [`apps/assay/`](apps/assay/README.md): the `assay` CLI. It checks whether a
+  codebase's code holds its intents, and keeps the records in its `.intent/`
+  folder ([`apps/assay/AGENTS.md`](apps/assay/AGENTS.md)).
 - [`crates/alloy-graph/`](crates/alloy-graph/): the intent graph, and the rules
   for how an intent stands in a codebase
   ([`crates/alloy-graph/AGENTS.md`](crates/alloy-graph/AGENTS.md)).

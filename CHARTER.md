@@ -64,21 +64,25 @@ guards against it.
 
 ## What Alloy Is Made Of
 
-Alloy is the one home for engineering intent. It has four parts:
+Alloy is the one home for engineering intent. It has these parts:
 
 - **The catalogue:** the shared intents, with their reasons and the checks that
   go with them. The guidelines repository is the master copy of the catalogue
   until Alloy can replace it. The two are never both edited by hand.
 - **The web app:** where people read, question and change intent, and see how
   their codebases stand against it.
-- **The `alloy` command line:** works beside the code. It reads and writes a
-  repository's records and, in time, builds agent guidance and runs the checks.
+- **The `alloy` command line:** talks to the web app, for people and agents who
+  work from a terminal.
+- **The `assay` command line:** works beside the code. It checks whether the
+  code holds its intents, and keeps the records in the repository.
+- **The `smelt` command line** (not built yet): will work beside the code too,
+  and turn the intents a codebase has adopted into guidance for its agents.
 - **The records in each repository:** the `.intent/` folder holds, in Turtle,
   what the codebase has decided about each intent and what was last found.
   Alloy's tools write it. Developers commit it and do not edit it by hand.
 
-The graph and its rules are one Rust library that the web app and the command
-line both use, so that an intent stands the same way wherever it is looked at.
+The graph and its rules are one Rust library that the web app and `assay` both
+use, so that an intent stands the same way wherever it is looked at.
 The web app runs the library inside the Phoenix application. It is not a
 separate service. PostgreSQL stores accounts, projects and the history of
 edits, and the graph is rebuilt from them.
