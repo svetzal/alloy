@@ -17,3 +17,6 @@ codebase:alloy a i:Codebase ;
 
 agent:assay a prov:SoftwareAgent ;
     rdfs:label "assay 0.1.0" .
+
+agent:stacey-vetzal a prov:Agent ;
+    rdfs:label "Stacey Vetzal" .

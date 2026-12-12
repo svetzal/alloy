@@ -1,0 +1,132 @@
+# What this codebase commits to, and what it decided against.
+#
+# Written by Alloy. Commit it, but do not edit it by hand. The comment lines at
+# the top are kept when the file is written again. Everything below them is
+# written in a fixed order.
+
+@prefix k: <https://vetzal.com/ns/knowledge#> .
+@prefix i: <https://vetzal.com/ns/intent#> .
+@prefix intent: <https://vetzal.com/id/intent/> .
+@prefix claim: <https://vetzal.com/id/claim/> .
+@prefix codebase: <https://vetzal.com/id/codebase/> .
+@prefix observation: <https://vetzal.com/id/observation/> .
+@prefix agent: <https://vetzal.com/id/agent/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+intent:local.alloy.craftsperson.cover-edge-cases-and-failure-paths a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.cover-edge-cases-and-failure-paths ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.elixir.phoenix.keep-ecto-queries-in-contexts ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.elixir.phoenix.protect-system-owned-fields-from-cast ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.elixir.prevent-unbounded-atom-creation a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.elixir.prevent-unbounded-atom-creation ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.elixir.prevent-untrusted-code-evaluation a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.elixir.prevent-untrusted-code-evaluation ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.elixir.synchronize-tests-with-process-signals a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.elixir.synchronize-tests-with-process-signals ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.centralize-curated-lint-policy a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.centralize-curated-lint-policy ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal ;
+    prov:wasDerivedFrom observation:alloy.craftsperson.rust.centralize-curated-lint-policy .
+
+intent:local.alloy.craftsperson.rust.compile-public-documentation a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.compile-public-documentation ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal ;
+    prov:wasDerivedFrom observation:alloy.craftsperson.rust.compile-public-documentation .
+
+intent:local.alloy.craftsperson.rust.isolate-functional-core-from-effects a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.isolate-functional-core-from-effects ;
+    i:stance i:deferred ;
+    i:restsOn claim:local.alloy.d6eb8850-1521-4591-826f-62a8c4f628ce ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.prefer-fakes-at-boundaries a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.prefer-fakes-at-boundaries ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.put-gateways-at-effect-boundaries a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.put-gateways-at-effect-boundaries ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal ;
+    prov:wasDerivedFrom observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries .
+
+intent:local.alloy.craftsperson.rust.use-purpose-specific-test-layers a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.use-purpose-specific-test-layers ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.use-results-for-recoverable-library-errors a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.use-results-for-recoverable-library-errors ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.use-structured-tracing a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.use-structured-tracing ;
+    i:stance i:declined ;
+    i:restsOn claim:local.alloy.426e1932-e288-4196-a05c-ed71073db311 ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.test-observable-behavior a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.test-observable-behavior ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+claim:local.alloy.426e1932-e288-4196-a05c-ed71073db311 a k:Expectation ;
+    k:statement "Alloy's Rust code is command-line tools and the libraries behind them. No running service needs tracing." .
+
+claim:local.alloy.d6eb8850-1521-4591-826f-62a8c4f628ce a k:Expectation ;
+    k:statement "Nobody has said yet which values in Alloy's code are business rules, and the check needs to know." .
