@@ -151,6 +151,9 @@ PR to `main`:
   `cargo test --workspace`.
 - **Docs build (link check)** — `bun run docs:build` at the repo root.
 
+`.hone-gates.json` at the root lists the same gates, with `cargo audit`. Run all
+of them before you push. The nightly maintenance run uses that file.
+
 `.github/workflows/docs.yml` deploys the docs site to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the
 tag matches the workspace version in the root `Cargo.toml`, cross-compiles

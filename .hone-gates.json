@@ -1,0 +1,45 @@
+{
+  "gates": [
+    {
+      "name": "rust-fmt",
+      "command": "cargo fmt --all --check",
+      "required": true,
+      "fix_command": "cargo fmt --all"
+    },
+    {
+      "name": "rust-clippy",
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "required": true
+    },
+    {
+      "name": "rust-test",
+      "command": "cargo test --workspace",
+      "required": true
+    },
+    {
+      "name": "rust-audit",
+      "command": "cargo audit",
+      "required": true
+    },
+    {
+      "name": "web-quality",
+      "command": "cd apps/web && mix deps.get && mix deps.unlock --check-unused && mix quality",
+      "required": true
+    },
+    {
+      "name": "web-deps-audit",
+      "command": "cd apps/web && mix deps.get && mix deps.audit && mix hex.audit",
+      "required": true
+    },
+    {
+      "name": "web-dialyzer",
+      "command": "cd apps/web && mix deps.get && mix dialyzer",
+      "required": true
+    },
+    {
+      "name": "docs-build",
+      "command": "bun install --frozen-lockfile && bun run docs:build",
+      "required": true
+    }
+  ]
+}

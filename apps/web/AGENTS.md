@@ -77,8 +77,8 @@ selects an entry.
 Dev/test DB credentials are environment-overridable and default to the
 local OS user for trust-auth Postgres:
 
-- `DB_USER` (default: `$USER`, else `postgres`)
-- `DB_PASSWORD` (default: empty)
+- `DB_USER` (default: `$USER`, else `postgres`. In tests: `postgres`)
+- `DB_PASSWORD` (default: empty. In tests: `postgres`)
 - `DB_HOST` (default: `localhost`)
 - `DB_NAME` (default: `alloy_dev`)
 
