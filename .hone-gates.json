@@ -45,6 +45,11 @@
       "name": "docs-build",
       "command": "bun install --frozen-lockfile && bun run docs:build",
       "required": true
+    },
+    {
+      "name": "intents",
+      "command": "cargo run --quiet -p assay -- check",
+      "required": true
     }
   ]
 }

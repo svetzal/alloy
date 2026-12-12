@@ -152,8 +152,11 @@ PR to `main`:
   and `cargo doc --workspace --no-deps` with warnings as errors.
 - **Docs build (link check)** — `bun run docs:build` at the repo root.
 
-`.hone-gates.json` at the root lists the same gates, with `cargo audit`. Run all
-of them before you push. The nightly maintenance run uses that file.
+`.hone-gates.json` at the root lists the same gates, with `cargo audit` and
+`intents`. Run all of them before you push. The nightly maintenance run uses that
+file. `intents` runs this repository's own `assay` on its code, and fails when an
+adopted intent is not held. It needs `ALLOY_CATALOGUE_DIR` (see
+`apps/assay/README.md`).
 
 `.github/workflows/docs.yml` deploys the docs site to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the
