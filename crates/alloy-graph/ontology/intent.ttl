@@ -1,0 +1,245 @@
+# Intent ontology (provisional).
+#
+# The `k:` and `i:` prefix declarations are not written in this file. The loader
+# adds them from the namespace constants in
+# crates/alloy-graph/src/vocab.rs, so each provisional namespace is
+# defined in one place. To get standalone RDF, use `GraphStore::export`.
+#
+# Design rule: intent refers to knowledge, never the reverse.
+
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+# Classes
+
+i:Intent a rdfs:Class ;
+    rdfs:label "Intent" ;
+    rdfs:comment "A commitment to act in a stated way." .
+
+i:Capability a rdfs:Class ;
+    rdfs:label "Capability" ;
+    rdfs:comment "Something a team or system can do. An intent pursues a capability." .
+
+i:EvidenceRequirement a rdfs:Class ;
+    rdfs:label "Evidence requirement" ;
+    rdfs:comment "Evidence that shows an intent is held." .
+
+i:Example a rdfs:Class ;
+    rdfs:label "Example" ;
+    rdfs:comment "A good and a bad illustration of an intent in one language." .
+
+i:Source a rdfs:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Source" ;
+    rdfs:comment "A document, commit or observation an intent was derived from." .
+
+i:ChangeSet a rdfs:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Change set" ;
+    rdfs:comment "One committed edit. Its IRI is also the named graph that holds the statements it added." .
+
+# Intent to knowledge
+
+i:restsOn a rdf:Property ;
+    rdfs:label "rests on" ;
+    rdfs:comment "A claim the intent depends on." ;
+    rdfs:domain i:Intent ;
+    rdfs:range k:Claim .
+
+i:accepts a rdf:Property ;
+    rdfs:label "accepts" ;
+    rdfs:comment "A tradeoff the intent takes on." ;
+    rdfs:domain i:Intent ;
+    rdfs:range k:Tradeoff .
+
+# Intent structure
+
+i:pursues a rdf:Property ;
+    rdfs:label "pursues" ;
+    rdfs:domain i:Intent ;
+    rdfs:range i:Capability .
+
+i:strategy a rdf:Property ;
+    rdfs:label "strategy" ;
+    rdfs:comment "How the intent is carried out." ;
+    rdfs:domain i:Intent ;
+    rdfs:range xsd:string .
+
+i:specializes a rdf:Property ;
+    rdfs:label "specializes" ;
+    rdfs:comment "The intent makes a more general intent concrete." ;
+    rdfs:domain i:Intent ;
+    rdfs:range i:Intent .
+
+i:supersedes a rdf:Property ;
+    rdfs:label "supersedes" ;
+    rdfs:domain i:Intent ;
+    rdfs:range i:Intent .
+
+i:serves a rdf:Property ;
+    rdfs:label "serves" ;
+    rdfs:comment "Something the intent is for." ;
+    rdfs:domain i:Intent .
+
+i:requiresEvidence a rdf:Property ;
+    rdfs:label "requires evidence" ;
+    rdfs:domain i:Intent ;
+    rdfs:range i:EvidenceRequirement .
+
+i:hasExample a rdf:Property ;
+    rdfs:label "has example" ;
+    rdfs:domain i:Intent ;
+    rdfs:range i:Example .
+
+i:category a rdf:Property ;
+    rdfs:label "category" ;
+    rdfs:comment "The primary area of concern." ;
+    rdfs:range skos:Concept .
+
+i:tag a rdf:Property ;
+    rdfs:label "tag" ;
+    rdfs:comment "A topical facet." ;
+    rdfs:range skos:Concept .
+
+i:status a rdf:Property ;
+    rdfs:label "status" .
+
+i:confidence a rdf:Property ;
+    rdfs:label "confidence" ;
+    rdfs:comment "A number from 0 to 1." .
+
+# Scope
+
+i:scopeProject a rdf:Property ;
+    rdfs:label "scope project" ;
+    rdfs:domain i:Intent .
+
+i:scopePath a rdf:Property ;
+    rdfs:label "scope path" ;
+    rdfs:domain i:Intent .
+
+# Evidence requirements
+
+i:evidenceType a rdf:Property ;
+    rdfs:label "evidence type" ;
+    rdfs:domain i:EvidenceRequirement .
+
+i:evidenceDescription a rdf:Property ;
+    rdfs:label "evidence description" ;
+    rdfs:domain i:EvidenceRequirement .
+
+i:evidenceRequired a rdf:Property ;
+    rdfs:label "evidence required" ;
+    rdfs:domain i:EvidenceRequirement ;
+    rdfs:range xsd:boolean .
+
+i:evidenceLanguage a rdf:Property ;
+    rdfs:label "evidence language" ;
+    rdfs:comment "The source language a static check reads." ;
+    rdfs:domain i:EvidenceRequirement .
+
+i:evidenceRun a rdf:Property ;
+    rdfs:label "evidence run" ;
+    rdfs:comment "The path of the validator that decides the evidence." ;
+    rdfs:domain i:EvidenceRequirement .
+
+# Examples
+
+i:exampleLanguage a rdf:Property ;
+    rdfs:label "example language" ;
+    rdfs:domain i:Example .
+
+i:exampleGood a rdf:Property ;
+    rdfs:label "good example" ;
+    rdfs:domain i:Example .
+
+i:exampleBad a rdf:Property ;
+    rdfs:label "bad example" ;
+    rdfs:domain i:Example .
+
+# Sources of an intent
+
+i:sourceType a rdf:Property ;
+    rdfs:label "source type" ;
+    rdfs:domain i:Source .
+
+i:sourceRef a rdf:Property ;
+    rdfs:label "source reference" ;
+    rdfs:domain i:Source .
+
+i:sourceSummary a rdf:Property ;
+    rdfs:label "source summary" ;
+    rdfs:domain i:Source .
+
+i:sourceConfidence a rdf:Property ;
+    rdfs:label "source confidence" ;
+    rdfs:domain i:Source .
+
+# Provenance of this graph
+
+i:sourcePath a rdf:Property ;
+    rdfs:label "source path" ;
+    rdfs:comment "The file a named graph was read from, as a path relative to the root of the atlas or of the repository. A literal, because a file in a checkout is not a resource this graph describes." ;
+    rdfs:range xsd:string .
+
+i:removed a rdf:Property ;
+    rdfs:label "removed" ;
+    rdfs:comment "A statement the change set removed, described as an rdf:Statement." ;
+    rdfs:domain i:ChangeSet ;
+    rdfs:range rdf:Statement .
+
+i:removedFrom a rdf:Property ;
+    rdfs:label "removed from" ;
+    rdfs:comment "A named graph that held the removed statement. Absent when the removal was stale." ;
+    rdfs:domain rdf:Statement .
+
+# The repository layer
+#
+# The atlas holds shared intents. A repository holds its own: an intent that
+# applies in one codebase and specializes a shared intent, with its own
+# strategy, reasons and costs. A decision not to take up a shared intent is
+# also a local intent, with the stance `i:declined` and a reason.
+
+i:Codebase a rdfs:Class ;
+    rdfs:label "Codebase" ;
+    rdfs:comment "One repository." .
+
+i:Product a rdfs:Class ;
+    rdfs:label "Product" ;
+    rdfs:comment "An Epilogue Tracker product: the actors, goals, interactions and journeys a codebase exists for." .
+
+i:realizes a rdf:Property ;
+    rdfs:label "realizes" ;
+    rdfs:comment "The product a codebase exists for. One codebase realizes one product, as a starting assumption." ;
+    rdfs:domain i:Codebase ;
+    rdfs:range i:Product .
+
+i:appliesIn a rdf:Property ;
+    rdfs:label "applies in" ;
+    rdfs:comment "The codebase a local intent belongs to. A shared intent has none." ;
+    rdfs:domain i:Intent ;
+    rdfs:range i:Codebase .
+
+i:Stance a rdfs:Class ;
+    rdfs:label "Stance" ;
+    rdfs:comment "What a codebase decided about an intent." .
+
+i:stance a rdf:Property ;
+    rdfs:label "stance" ;
+    rdfs:domain i:Intent ;
+    rdfs:range i:Stance .
+
+i:adopted a i:Stance ;
+    rdfs:label "adopted" ;
+    rdfs:comment "The codebase commits to this intent." .
+
+i:deferred a i:Stance ;
+    rdfs:label "deferred" ;
+    rdfs:comment "The codebase means to take this up later." .
+
+i:declined a i:Stance ;
+    rdfs:label "declined" ;
+    rdfs:comment "The codebase decided not to take this up." .

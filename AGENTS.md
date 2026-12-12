@@ -2,8 +2,8 @@
 
 Alloy is a product for capturing and refining **engineering intent**. It
 sits above the Rust "Foundry" execution engine and integrates with it
-through versioned artifacts. This is a **monorepo** with two apps and a
-shared documentation site.
+through versioned artifacts. This is a **monorepo** with two apps, the Rust
+library they share and a documentation site.
 
 > **The product spec lives in `docs/`.** It is the authoritative source
 > of truth for the domain. Start at `docs/index.md`, then
@@ -26,12 +26,22 @@ context:**
 |--------------|-----------------------|--------------------------------|
 | `apps/web/`  | `apps/web/AGENTS.md`  | `elixir-phoenix-craftsperson`  |
 | `apps/cli/`  | `apps/cli/AGENTS.md`  | `rust-craftsperson`            |
+| `crates/alloy-graph/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 
 - **`apps/web/`** — the Phoenix 1.8 / LiveView 1.1 application and its
   PostgreSQL data layer. This is where the domain model and UI live.
 - **`apps/cli/`** — the `alloy` thin-client Rust CLI. It ships in
   releases and via Homebrew, and talks to the web app's `/api/v1` JSON
   API. It holds no local data.
+- **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
+  built from the catalogue and a repository's `.intent/` records, and the read
+  model.
+
+**`crates/alloy-graph/` is the one place for rules about how an intent
+stands.** Whether an intent is held, has drifted, has changed since it was
+checked, or rests on a check that can no longer be trusted is worked out there
+and nowhere else. The web app and the command line show what it says. Do not
+work a standing out again in Elixir, in SQL or in a command.
 
 ## Repo layout
 
@@ -51,6 +61,12 @@ alloy/
 │       ├── src/            # command logic (Api gateway trait) + HttpApi
 │       ├── skills/         # embedded agent-skill files (include_str!'d)
 │       └── AGENTS.md       # Rust gate + guidance
+├── crates/
+│   └── alloy-graph/        # the intent graph library (Rust), used by both apps
+│       ├── ontology/       # knowledge, intent and observation vocabularies
+│       ├── shapes/         # SHACL proposal; nothing loads it yet
+│       ├── tests/fixtures/ # a small catalogue and a repository with records
+│       └── AGENTS.md       # rules of the graph
 ├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
 │   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar
 ├── .github/workflows/      # ci.yml (per-app gates + docs check), docs.yml, release.yml

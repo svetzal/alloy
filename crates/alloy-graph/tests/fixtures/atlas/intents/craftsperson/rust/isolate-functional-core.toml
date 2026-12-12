@@ -1,0 +1,18 @@
+id = "fixture.intent.isolate-functional-core"
+title = "Isolate the functional core in Rust"
+category = "architecture"
+tags = ["rust", "functional-core"]
+relations = [
+  { type = "specializes", target = "craftsperson/isolate-functional-core" },
+  { type = "related-to", target = "craftsperson/rust/sparse" },
+]
+status = "hypothesized"
+confidence = 1
+capability = "Rust business rules can be tested without real input or output."
+threat = "Async and I/O types leak into domain functions."
+expectation = "Rust services will keep adding integrations."
+strategy = "Put gateways behind traits and keep the core free of them."
+evidence = [{ type = "static-check", description = "Core crates do not depend on I/O crates.", required = true, language = "rust", run = "checks/rust/core-has-no-io.py" }]
+tradeoff = "Trait boundaries add indirection."
+scope = { project = "fixture", paths = ["docs/rust.md"] }
+sources = [{ type = "document", ref = "docs/rust.md#core", summary = "Rust form of the rule.", confidence = 1.0 }]

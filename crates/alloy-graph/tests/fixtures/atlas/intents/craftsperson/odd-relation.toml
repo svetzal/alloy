@@ -1,0 +1,3 @@
+id = "fixture.intent.odd-relation"
+title = "A record with an unmapped relation"
+relations = [{ type = "contradicts", target = "craftsperson/isolate-functional-core" }]

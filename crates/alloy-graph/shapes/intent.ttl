@@ -1,0 +1,274 @@
+# Shapes for the intent model. A proposal: the library does not load this file.
+#
+# The ontology says what the words mean. These shapes say what a complete and
+# valid record is. They cover intents, their parts, the claims they rest on,
+# and a codebase's own intents. They do not cover observations yet.
+#
+# Two kinds of intent share the class i:Intent:
+# - A shared intent has no i:appliesIn. It is a whole Alloy record.
+# - A codebase's own intent has i:appliesIn. It specializes a shared intent and
+#   states only what differs.
+# Alloy's record has one threat, one expectation and one tradeoff. Here an
+# intent has at least one of each and may have more: many atlas records hold
+# two independent claims in one sentence. This is a deliberate extension.
+#
+# k:caseOf is a second addition: a threat may say which broader
+# threats it is a case of. It is about the claim, so the Alloy record of an
+# intent stays as it is.
+#
+# A rule for one kind only is written "either the intent is the other kind,
+# or the rule holds", so that SHACL Core can run it and the message names the
+# field at fault.
+#
+# Validate the atlas, the repository's records and the ontology as one graph:
+# a codebase's intent points at a shared intent in the atlas.
+
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix shape: <https://vetzal.com/ns/shape#> .
+@prefix k: <https://vetzal.com/ns/knowledge#> .
+@prefix i: <https://vetzal.com/ns/intent#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+# --- 1. Values that are used more than once ---------------------------------
+
+shape:Text a sh:NodeShape ;
+    sh:datatype xsd:string ;
+    sh:pattern "\\S" .
+
+shape:Confidence a sh:NodeShape ;
+    sh:datatype xsd:double ;
+    sh:minInclusive 0.0 ;
+    sh:maxInclusive 1.0 .
+
+# --- 2. Every intent --------------------------------------------------------
+
+# Closed: an intent carries these statements and no others. A field that Alloy
+# does not have is a failure until someone adds it to this list on purpose.
+shape:Intent a sh:NodeShape ;
+    sh:targetClass i:Intent ;
+    sh:closed true ;
+    sh:ignoredProperties ( rdf:type ) ;
+    # Alloy's record
+    sh:property [ sh:path dcterms:title ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path dcterms:identifier ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:pursues ; sh:maxCount 1 ; sh:class i:Capability ] ;
+    sh:property [ sh:path i:strategy ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:accepts ; sh:class k:Tradeoff ;
+        sh:message "An intent accepts tradeoffs only." ] ;
+    sh:property [ sh:path i:restsOn ; sh:or ( [ sh:class k:Threat ] [ sh:class k:Expectation ] ) ;
+        sh:message "An intent rests on threats and expectations only." ] ;
+    sh:property [ sh:path i:requiresEvidence ; sh:class i:EvidenceRequirement ] ;
+    sh:property [ sh:path i:scopeProject ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:scopePath ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:status ; sh:maxCount 1 ;
+        sh:in ( "hypothesized" "proposed" "accepted" "active" "deprecated" "contradicted" "superseded" ) ;
+        sh:message "The status is one of Alloy's seven states." ] ;
+    sh:property [ sh:path i:confidence ; sh:maxCount 1 ; sh:node shape:Confidence ;
+        sh:message "The confidence is one number from 0 to 1." ] ;
+    sh:property [ sh:path prov:wasDerivedFrom ] ;
+    # What the atlas adds to Alloy's record
+    sh:property [ sh:path i:category ; sh:maxCount 1 ; sh:class skos:Concept ] ;
+    sh:property [ sh:path i:tag ; sh:class skos:Concept ] ;
+    sh:property [ sh:path i:hasExample ; sh:class i:Example ] ;
+    sh:property [ sh:path i:specializes ; sh:maxCount 1 ; sh:class i:Intent ;
+        sh:message "An intent specializes at most one intent, and that intent exists." ] ;
+    sh:property [ sh:path i:supersedes ; sh:class i:Intent ] ;
+    sh:property [ sh:path i:serves ] ;
+    sh:property [ sh:path skos:related ; sh:class i:Intent ;
+        sh:message "A related intent exists." ] ;
+    # What a codebase's own intent adds
+    sh:property [ sh:path i:appliesIn ; sh:maxCount 1 ; sh:class i:Codebase ] ;
+    sh:property [ sh:path i:stance ; sh:maxCount 1 ; sh:in ( i:adopted i:deferred i:declined ) ] ;
+    sh:property [ sh:path dcterms:date ; sh:maxCount 1 ; sh:datatype xsd:date ] ;
+    sh:property [ sh:path prov:wasAttributedTo ; sh:maxCount 1 ] .
+
+# --- 3. A shared intent is a whole Alloy record -----------------------------
+
+shape:SharedTitle a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent has a title." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ] [ sh:path dcterms:title ; sh:minCount 1 ] ) .
+
+shape:SharedCapability a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent names the capability it protects." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ] [ sh:path i:pursues ; sh:minCount 1 ] ) .
+
+shape:SharedThreat a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent names at least one threat to that capability." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ]
+            [ sh:path i:restsOn ; sh:qualifiedValueShape [ sh:class k:Threat ] ; sh:qualifiedMinCount 1 ] ) .
+
+shape:SharedExpectation a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent states at least one expectation that makes a threat matter." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ]
+            [ sh:path i:restsOn ; sh:qualifiedValueShape [ sh:class k:Expectation ] ; sh:qualifiedMinCount 1 ] ) .
+
+shape:SharedStrategy a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent states its strategy." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ] [ sh:path i:strategy ; sh:minCount 1 ] ) .
+
+shape:SharedEvidence a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent asks for at least one required piece of evidence." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ]
+            [ sh:path i:requiresEvidence ;
+              sh:qualifiedValueShape [ sh:path i:evidenceRequired ; sh:hasValue true ] ;
+              sh:qualifiedMinCount 1 ] ) .
+
+shape:SharedTradeoff a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent states at least one tradeoff it accepts." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ] [ sh:path i:accepts ; sh:minCount 1 ] ) .
+
+shape:SharedScope a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent says which project and paths it covers." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ]
+            [ sh:property [ sh:path i:scopeProject ; sh:minCount 1 ] , [ sh:path i:scopePath ; sh:minCount 1 ] ] ) .
+
+shape:SharedStanding a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent has a status and a confidence." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ]
+            [ sh:property [ sh:path i:status ; sh:minCount 1 ] , [ sh:path i:confidence ; sh:minCount 1 ] ] ) .
+
+shape:SharedSource a sh:NodeShape ; sh:targetClass i:Intent ;
+    sh:message "A shared intent names at least one source." ;
+    sh:or ( [ sh:path i:appliesIn ; sh:minCount 1 ]
+            [ sh:path prov:wasDerivedFrom ; sh:qualifiedValueShape [ sh:class i:Source ] ; sh:qualifiedMinCount 1 ] ) .
+
+# A decision belongs to a codebase, so a shared intent does not carry one.
+shape:SharedUndecided a sh:NodeShape ; sh:targetSubjectsOf i:stance ;
+    sh:message "Only a codebase's own intent carries a decision." ;
+    sh:property [ sh:path i:appliesIn ; sh:minCount 1 ] .
+
+# --- 4. A codebase's own intent ---------------------------------------------
+
+shape:CodebaseIntent a sh:NodeShape ;
+    sh:targetSubjectsOf i:appliesIn ;
+    sh:property [ sh:path i:specializes ; sh:minCount 1 ;
+        sh:message "A codebase's intent specializes a shared intent." ] ;
+    sh:property [ sh:path ( i:specializes i:appliesIn ) ; sh:maxCount 0 ;
+        sh:message "A codebase's intent specializes a shared intent, not another codebase's." ] ;
+    sh:property [ sh:path i:stance ; sh:minCount 1 ;
+        sh:message "A codebase's intent says what was decided: adopted, deferred or declined." ] ;
+    sh:property [ sh:path dcterms:date ; sh:minCount 1 ;
+        sh:message "A decision has a date." ] ;
+    sh:property [ sh:path prov:wasAttributedTo ; sh:minCount 1 ;
+        sh:message "A decision names who made it." ] ;
+    sh:property [ sh:path i:scopeProject ; sh:maxCount 0 ;
+        sh:message "A codebase's intent takes its project from the codebase it applies in." ] .
+
+shape:ReasonForNotAdopting a sh:NodeShape ;
+    sh:targetSubjectsOf i:appliesIn ;
+    sh:message "Declining or deferring an intent needs a reason." ;
+    sh:or ( [ sh:path i:stance ; sh:hasValue i:adopted ] [ sh:path i:restsOn ; sh:minCount 1 ] ) .
+
+# --- 5. Claims --------------------------------------------------------------
+
+# A claim is a threat, an expectation or a tradeoff, and only one of them.
+# Several intents may share it. Closed: a claim never points at an intent.
+shape:Claim a sh:NodeShape ;
+    sh:targetClass k:Claim , k:Threat , k:Expectation , k:Tradeoff ;
+    sh:targetObjectsOf i:restsOn , i:accepts ;
+    sh:closed true ;
+    sh:ignoredProperties ( rdf:type ) ;
+    sh:xone ( [ sh:class k:Threat ] [ sh:class k:Expectation ] [ sh:class k:Tradeoff ] ) ;
+    sh:property [ sh:path k:statement ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ;
+        sh:message "A claim has one statement." ] ;
+    sh:property [ sh:path k:supportedBy ] ;
+    sh:property [ sh:path k:contestedBy ] ;
+    sh:property [ sh:path k:caseOf ; sh:class k:Threat ;
+        sh:message "What a threat is a case of is a threat." ] ;
+    sh:property [ sh:path skos:closeMatch ] ;
+    sh:property [ sh:path dcterms:replaces ] .
+
+# An expectation or a tradeoff is not a case of anything.
+shape:CaseOfAThreat a sh:NodeShape ;
+    sh:targetSubjectsOf k:caseOf ;
+    sh:class k:Threat ;
+    sh:message "Only a threat is a case of a broader threat." .
+
+# What is left of a claim that was merged into another of the same kind: the
+# two texts as they stood, and no kind. It may have a statement again, when its
+# atlas record changed after the merge.
+shape:MergedClaim a sh:NodeShape ;
+    sh:targetSubjectsOf k:wordingAtMerge , k:rewordedAs ;
+    sh:closed true ;
+    sh:property [ sh:path rdf:type ; sh:maxCount 0 ;
+        sh:message "A merged claim is no longer a claim." ] ;
+    sh:property [ sh:path k:statement ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path k:wordingAtMerge ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ;
+        sh:message "A merged claim keeps the one text it had." ] ;
+    sh:property [ sh:path k:rewordedAs ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ;
+        sh:message "A merged claim keeps the one text it was said to match." ] ;
+    sh:property [ sh:path [ sh:inversePath dcterms:replaces ] ; sh:minCount 1 ;
+        sh:message "A merged claim has a claim that replaces it." ] .
+
+# --- 6. The parts of an intent ----------------------------------------------
+
+shape:Capability a sh:NodeShape ;
+    sh:targetClass i:Capability ;
+    sh:property [ sh:path dcterms:description ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] .
+
+shape:EvidenceRequirement a sh:NodeShape ;
+    sh:targetClass i:EvidenceRequirement ;
+    sh:closed true ;
+    sh:ignoredProperties ( rdf:type ) ;
+    sh:property [ sh:path i:evidenceType ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:evidenceType ; sh:pattern "^[a-z]+(_[a-z]+)*$" ; sh:severity sh:Warning ;
+        sh:message "An evidence type is lower-case words joined with underscores." ] ;
+    sh:property [ sh:path i:evidenceDescription ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:evidenceRequired ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:boolean ] ;
+    sh:property [ sh:path i:evidenceLanguage ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:evidenceRun ; sh:maxCount 1 ; sh:node shape:Text ] .
+
+shape:CheckThatRuns a sh:NodeShape ;
+    sh:targetSubjectsOf i:evidenceRun , i:evidenceLanguage ;
+    sh:message "A check names both the validator it runs and the language it reads." ;
+    sh:property [ sh:path i:evidenceRun ; sh:minCount 1 ] ;
+    sh:property [ sh:path i:evidenceLanguage ; sh:minCount 1 ] .
+
+shape:Source a sh:NodeShape ;
+    sh:targetClass i:Source ;
+    sh:property [ sh:path i:sourceType ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:sourceRef ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:sourceSummary ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:sourceConfidence ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Confidence ] .
+
+shape:Example a sh:NodeShape ;
+    sh:targetClass i:Example ;
+    sh:property [ sh:path i:exampleLanguage ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:exampleGood ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:exampleBad ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] .
+
+# --- 7. Rules across intents and across threats ------------------------------
+
+shape:SupersededByWhat a sh:NodeShape ;
+    sh:targetSubjectsOf i:status ;
+    sh:message "A superseded intent has an intent that supersedes it." ;
+    sh:or ( [ sh:not [ sh:path i:status ; sh:hasValue "superseded" ] ]
+            [ sh:path [ sh:inversePath i:supersedes ] ; sh:minCount 1 ] ) .
+
+# The two rules about circles need SHACL-SPARQL. Core cannot compare a node
+# with what its own path reaches.
+shape:NoCircles a sh:NodeShape ;
+    sh:targetSubjectsOf i:specializes , i:supersedes ;
+    sh:sparql [
+        sh:message "An intent does not specialize or supersede itself, directly or through others." ;
+        sh:select """
+            SELECT $this WHERE {
+                { $this <https://vetzal.com/ns/intent#specializes>+ $this }
+                UNION
+                { $this <https://vetzal.com/ns/intent#supersedes>+ $this }
+            }"""
+    ] .
+
+shape:NoCirclesOfThreats a sh:NodeShape ;
+    sh:targetSubjectsOf k:caseOf ;
+    sh:sparql [
+        sh:message "A threat is not a case of itself, directly or through others." ;
+        sh:select """
+            SELECT $this WHERE {
+                $this <https://vetzal.com/ns/knowledge#caseOf>+ $this
+            }"""
+    ] .

@@ -1,0 +1,7 @@
+id = "fixture.intent.document-public-items"
+title = "Document public items"
+capability = "A reader can use a public item without reading its body."
+threat = "A public item with no description is used in ways it was not made for."
+expectation = "More people will call this code than wrote it."
+strategy = "Give every public item a doc comment that says what it is for and when it fails."
+evidence = [{ type = "static-check", description = "Every public item has a doc comment.", required = true }]

@@ -1,0 +1,67 @@
+# Knowledge ontology (provisional).
+#
+# The `k:` and `i:` prefix declarations are not written in this file. The loader
+# adds them from the namespace constants in
+# crates/alloy-graph/src/vocab.rs, so each provisional namespace is
+# defined in one place. To get standalone RDF, use `GraphStore::export`.
+#
+# Design rule: intent refers to knowledge. Nothing in this file refers to `i:`.
+
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+k:Claim a rdfs:Class ;
+    rdfs:label "Claim" ;
+    rdfs:comment "A statement about software engineering that an intent can rest on or accept. A claim can be supported or contested. It is never marked as proven." .
+
+k:Threat a rdfs:Class ;
+    rdfs:subClassOf k:Claim ;
+    rdfs:label "Threat" ;
+    rdfs:comment "A claim that something goes wrong when a condition holds." .
+
+k:Expectation a rdfs:Class ;
+    rdfs:subClassOf k:Claim ;
+    rdfs:label "Expectation" ;
+    rdfs:comment "A claim about how conditions will develop." .
+
+k:Tradeoff a rdfs:Class ;
+    rdfs:subClassOf k:Claim ;
+    rdfs:label "Tradeoff" ;
+    rdfs:comment "A claim that a choice has a cost." .
+
+k:statement a rdf:Property ;
+    rdfs:label "statement" ;
+    rdfs:comment "The text of the claim." ;
+    rdfs:domain k:Claim ;
+    rdfs:range xsd:string .
+
+k:supportedBy a rdf:Property ;
+    rdfs:label "supported by" ;
+    rdfs:comment "Something that gives a reason to hold the claim." ;
+    rdfs:domain k:Claim .
+
+k:contestedBy a rdf:Property ;
+    rdfs:label "contested by" ;
+    rdfs:comment "Something that gives a reason to doubt the claim." ;
+    rdfs:domain k:Claim .
+
+k:caseOf a rdf:Property ;
+    rdfs:label "case of" ;
+    rdfs:comment "A broader threat that this threat is a case of: one way the broader threat comes about. It is stated on the narrower threat, which can be a case of several broader threats. Only a threat has it: an expectation or a tradeoff does not. Nothing in an Alloy record matches it." ;
+    rdfs:domain k:Threat ;
+    rdfs:range k:Threat .
+
+# A merge takes a claim away: it has no kind and no statement after it, and the
+# claim that stayed says dcterms:replaces. When the two were of the same kind,
+# the next two properties keep both texts as they stood.
+
+k:wordingAtMerge a rdf:Property ;
+    rdfs:label "wording at merge" ;
+    rdfs:comment "The text this claim had when it was merged into another claim of the same kind. What has this property is no longer a claim." ;
+    rdfs:range xsd:string .
+
+k:rewordedAs a rdf:Property ;
+    rdfs:label "reworded as" ;
+    rdfs:comment "The text of the claim that this one was merged into, as it stood at the merge. The person who merged them said that this text and the wording at merge say the same thing. It says nothing about a text that either claim had before or takes later. Stated only when the two were of the same kind." ;
+    rdfs:range xsd:string .

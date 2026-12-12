@@ -1,0 +1,30 @@
+id = "fixture.intent.isolate-functional-core"
+title = "Isolate the functional core"
+category = "architecture"
+tags = ["functional-core", "testing"]
+status = "hypothesized"
+confidence = 0.9
+capability = "Business rules can be tested without real input or output."
+threat = "Logic tangled with effects is slow and fragile to test."
+expectation = "Rules will change more often than the systems around them."
+strategy = "Keep decisions in pure functions and push effects to the edges."
+evidence = [{ type = "code_review", description = "Core modules import no I/O libraries.", required = true }]
+tradeoff = "Data must be passed in and out of the core explicitly."
+scope = { project = "fixture", paths = ["docs/core.md", "docs/shell.md"] }
+sources = [
+  { type = "document", ref = "docs/core.md#rules", summary = "States the pure core rule.", confidence = 1.0 },
+  { type = "field_observation", ref = "notes/2026", summary = "Seen in three projects.", confidence = 0.6 },
+]
+
+[examples.rust]
+good = '''
+fn total(lines: &[Line]) -> Cents { lines.iter().map(Line::cents).sum() }
+'''
+bad = '''
+fn total(db: &Db) -> Cents { db.query("select sum(cents)").unwrap() }
+'''
+
+[examples.python]
+good = '''
+def total(lines): return sum(line.cents for line in lines)
+'''

@@ -1,0 +1,45 @@
+# What this codebase decided about the shared intents.
+
+@prefix k: <https://vetzal.com/ns/knowledge#> .
+@prefix i: <https://vetzal.com/ns/intent#> .
+@prefix intent: <https://vetzal.com/id/intent/> .
+@prefix claim: <https://vetzal.com/id/claim/> .
+@prefix codebase: <https://vetzal.com/id/codebase/> .
+@prefix agent: <https://vetzal.com/id/agent/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+intent:local.sample.craftsperson.document-public-items a i:Intent ;
+    i:specializes intent:craftsperson.document-public-items ;
+    i:appliesIn codebase:sample ;
+    i:stance i:adopted ;
+    dcterms:date "2026-11-18"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.sample.craftsperson.odd-relation a i:Intent ;
+    i:specializes intent:craftsperson.odd-relation ;
+    i:appliesIn codebase:sample ;
+    i:stance i:adopted ;
+    dcterms:date "2026-11-18"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.sample.craftsperson.rust.isolate-functional-core a i:Intent ;
+    i:strategy "Keep the pricing rules in the pricing crate, which depends on no I/O crate." ;
+    i:specializes intent:craftsperson.rust.isolate-functional-core ;
+    i:appliesIn codebase:sample ;
+    i:stance i:adopted ;
+    i:scopePath "crates/pricing" ;
+    dcterms:date "2026-11-18"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.sample.craftsperson.rust.sparse a i:Intent ;
+    i:restsOn claim:local.sample.sparse-reason ;
+    i:specializes intent:craftsperson.rust.sparse ;
+    i:appliesIn codebase:sample ;
+    i:stance i:declined ;
+    dcterms:date "2026-11-18"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+claim:local.sample.sparse-reason a k:Expectation ;
+    k:statement "This service has one record type, so the rule has nothing to act on." .

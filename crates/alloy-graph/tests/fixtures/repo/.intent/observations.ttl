@@ -1,0 +1,84 @@
+# What was found in this codebase.
+#
+# One observation of each intent: the latest. The check of the Rust intent
+# took the place of one that found it held. It read an atlas that was not yet
+# committed. The check of the documentation intent was made before the
+# intent was changed: the fingerprint it keeps is of what the intent asked
+# then, which is not what it asks now.
+
+@prefix o: <https://vetzal.com/ns/observation#> .
+@prefix intent: <https://vetzal.com/id/intent/> .
+@prefix codebase: <https://vetzal.com/id/codebase/> .
+@prefix observation: <https://vetzal.com/id/observation/> .
+@prefix measure: <https://vetzal.com/id/measure/> .
+@prefix finding: <https://vetzal.com/id/finding/> .
+@prefix agent: <https://vetzal.com/id/agent/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+observation:sample.craftsperson.document-public-items a o:Observation ;
+    o:of intent:craftsperson.document-public-items ;
+    o:inCodebase codebase:sample ;
+    o:atRevision "1111111aaaaa0000000000000000000000000000" ;
+    o:intentFingerprint "sha256:0000000000000000000000000000000000000000000000000000000000000000" ;
+    o:required true ;
+    o:found o:borneOut ;
+    o:observedBy agent:cmv ;
+    o:method o:toolRun ;
+    o:observedAt "2026-11-20T09:00:00Z"^^xsd:dateTime ;
+    o:hasMeasure measure:sample.craftsperson.document-public-items.1 ,
+        measure:sample.craftsperson.document-public-items.2 .
+
+measure:sample.craftsperson.document-public-items.1 a o:Measure ;
+    o:name "public items" ;
+    o:value 41 .
+
+measure:sample.craftsperson.document-public-items.2 a o:Measure ;
+    o:name "undocumented public items" ;
+    o:value 0 .
+
+observation:sample.craftsperson.rust.isolate-functional-core a o:Observation ;
+    o:of intent:craftsperson.rust.isolate-functional-core ;
+    o:inCodebase codebase:sample ;
+    o:atRevision "2222222bbbbb0000000000000000000000000000" ;
+    o:nextAfterAtlasRevision "abc123" ;
+    o:required true ;
+    o:found o:notBorneOut ;
+    o:heldBefore true ;
+    o:observedBy agent:cmv ;
+    o:method o:toolRun ;
+    o:observedAt "2026-12-02T16:30:00Z"^^xsd:dateTime ;
+    o:note "1 core crate depends on an I/O crate." ;
+    o:hasMeasure measure:sample.craftsperson.rust.isolate-functional-core.1 ,
+        measure:sample.craftsperson.rust.isolate-functional-core.2 ;
+    o:hasFinding finding:sample.craftsperson.rust.isolate-functional-core.1 ,
+        finding:sample.craftsperson.rust.isolate-functional-core.2 .
+
+measure:sample.craftsperson.rust.isolate-functional-core.1 a o:Measure ;
+    o:name "core crates" ;
+    o:value 2 .
+
+measure:sample.craftsperson.rust.isolate-functional-core.2 a o:Measure ;
+    o:name "core crates with an I/O dependency" ;
+    o:value 1 .
+
+finding:sample.craftsperson.rust.isolate-functional-core.1 a o:Finding ;
+    o:kind "core crate with an I/O dependency" ;
+    o:value "pricing" ;
+    o:path "crates/pricing/Cargo.toml" ;
+    o:line 14 ;
+    o:detail "depends on reqwest" .
+
+finding:sample.craftsperson.rust.isolate-functional-core.2 a o:Finding ;
+    o:kind "location" ;
+    o:path "crates/pricing/src/rates.rs" ;
+    o:line 3 .
+
+observation:sample.craftsperson.isolate-functional-core a o:Observation ;
+    o:of intent:craftsperson.isolate-functional-core ;
+    o:inCodebase codebase:sample ;
+    o:nextAfterRevision "2222222bbbbb0000000000000000000000000000" ;
+    o:found o:borneOut ;
+    o:observedBy agent:stacey-vetzal ;
+    o:method o:review ;
+    o:observedAt "2026-12-03T10:15:00Z"^^xsd:dateTime ;
+    o:note "The pricing and tax rules are plain functions. Only the HTTP handlers touch the database." .

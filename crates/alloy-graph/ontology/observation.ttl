@@ -1,0 +1,276 @@
+# Observation ontology (provisional).
+#
+# Knowledge is what we believe. Intent is what we commit to. Observation is
+# what we found when we looked at a codebase.
+#
+# The `k:`, `i:` and `o:` prefix declarations are not written in this file. The
+# loader adds them from the namespace constants in
+# crates/alloy-graph/src/vocab.rs.
+#
+# Design rules:
+# - Observation refers to intent and to knowledge. Neither refers back, with
+#   one exception: a claim may cite an observation through `k:supportedBy` or
+#   `k:contestedBy`. That exception is how experience returns to theory.
+# - Not having looked is the absence of an observation. There is no "untested"
+#   outcome.
+#
+# The outcomes and methods carry `skos:closeMatch` links to EARL 1.0 (W3C
+# Working Group Note, 2 February 2017) so that EARL readers can follow them.
+# EARL's structure is not adopted.
+
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix earl: <http://www.w3.org/ns/earl#> .
+
+# Classes
+
+o:Observation a rdfs:Class ;
+    rdfs:label "Observation" ;
+    rdfs:comment "What someone or something found when they looked at one thing in one codebase at one revision. A codebase keeps one observation of each thing: the latest. A new one replaces it, and git is the history of the file." .
+
+o:Outcome a rdfs:Class ;
+    rdfs:label "Outcome" ;
+    rdfs:comment "What an observation found." .
+
+o:Method a rdfs:Class ;
+    rdfs:label "Method" ;
+    rdfs:comment "How an observation was made." .
+
+# What was looked at, and where
+
+o:of a rdf:Property ;
+    rdfs:label "of" ;
+    rdfs:comment "What was observed. An intent (is the strategy followed here?), a capability (did we get it?), a claim (did it show up here?), or a product entity (does it exist for the actor?)." ;
+    rdfs:domain o:Observation .
+
+o:inCodebase a rdf:Property ;
+    rdfs:label "in codebase" ;
+    rdfs:domain o:Observation ;
+    rdfs:range i:Codebase .
+
+# Where a tree stood in its history
+#
+# A revision pointer is one of two things, and a subject states exactly one of
+# each pair. "At" a commit: the tree was that commit, with nothing waiting to
+# be committed. "Next after" a commit: the tree was the pending next commit
+# after that one, which is that commit plus changes not yet committed. The
+# value is the full commit name.
+#
+# The first pair is about the subject's own tree: the codebase an observation
+# looked at, the checkout an import activity read, or the file a named graph
+# was read from. The second pair is about the atlas whose check code an
+# observation was made with.
+
+o:atRevision a rdf:Property ;
+    rdfs:label "at revision" ;
+    rdfs:comment "The tree was this commit, with nothing waiting to be committed. For an observation, the codebase that was looked at. For an import activity or a named graph read from a file, what was read." ;
+    rdfs:range xsd:string .
+
+o:nextAfterRevision a rdf:Property ;
+    rdfs:label "next after revision" ;
+    rdfs:comment "The tree was the pending next commit after this one: this commit plus changes not yet committed. Stated in place of o:atRevision, never with it." ;
+    rdfs:range xsd:string .
+
+o:atAtlasRevision a rdf:Property ;
+    rdfs:label "at atlas revision" ;
+    rdfs:comment "The atlas the check was read from was this commit, with nothing waiting to be committed. An observation made with check code that differs from the check code of the atlas loaded now is out of date." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:string .
+
+o:nextAfterAtlasRevision a rdf:Property ;
+    rdfs:label "next after atlas revision" ;
+    rdfs:comment "The atlas the check was read from was the pending next commit after this one: this commit plus changes not yet committed. Stated in place of o:atAtlasRevision, never with it. Such a check is never counted as a check of exactly this commit." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:string .
+
+# What a "next after" pointer looked at
+#
+# A commit that does not exist yet has no name. A fingerprint is kept with a
+# "next after" pointer so the commit can be found once it exists: the commit
+# that follows the named one and whose files have the same fingerprint. The
+# pointer then becomes an "at" pointer and the fingerprint is dropped. An "at"
+# pointer never carries one.
+#
+# A fingerprint is a hash over the sorted list of path and git blob hash for
+# every file of the tree: tracked files, and untracked files that are not
+# ignored. A codebase's own records in its .intent folder are left out. Of the
+# atlas, only the checks folder is counted: the check code. What an intent
+# said when it was checked is kept apart, as o:intentFingerprint.
+
+o:treeFingerprint a rdf:Property ;
+    rdfs:label "tree fingerprint" ;
+    rdfs:comment "The fingerprint of the codebase's files when it was looked at on the pending next commit. Stated only with o:nextAfterRevision." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:string .
+
+o:atlasTreeFingerprint a rdf:Property ;
+    rdfs:label "atlas tree fingerprint" ;
+    rdfs:comment "The fingerprint of the atlas's check code when it was read on the pending next commit. Stated only with o:nextAfterAtlasRevision. One written before the intent records were left out of it covers them too, and matches nothing now." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:string .
+
+# What the intent asked when it was checked
+#
+# Intent leads and code follows. When an intent is changed, the code that met
+# it has a new target to reach, and a check made before the change says
+# nothing about the intent as it is now. So an observation keeps a fingerprint
+# of what the intent asked of the codebase when it was made. When the intent
+# asks something else now, the observation is of the earlier intent.
+
+o:intentFingerprint a rdf:Property ;
+    rdfs:label "intent fingerprint" ;
+    rdfs:comment "The fingerprint of what the intent asked of the codebase when it was checked: a hash over its capability, threats, expectations, strategy, evidence requirements, tradeoffs and scope, as the shared intent and the codebase's own intent state them. Nothing else counts: not its title, status, sources, examples or relations to other intents, and not the codebase's decision. A claim merged into another of the same kind since then is a rewording and not a change to what was asked: see k:rewordedAs. An observation without one makes no claim about which form of the intent it checked." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:string .
+
+o:answers a rdf:Property ;
+    rdfs:label "answers" ;
+    rdfs:comment "The evidence requirement the observation answers. Optional. An intent can have several requirements, and an observation answers at most one." ;
+    rdfs:domain o:Observation ;
+    rdfs:range i:EvidenceRequirement .
+
+o:required a rdf:Property ;
+    rdfs:label "required" ;
+    rdfs:comment "True when the check was required, false when it was optional." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:boolean .
+
+# What was found
+
+o:found a rdf:Property ;
+    rdfs:label "found" ;
+    rdfs:domain o:Observation ;
+    rdfs:range o:Outcome .
+
+o:heldBefore a rdf:Property ;
+    rdfs:label "held before" ;
+    rdfs:comment "True when an observation this one replaced found the subject borne out, or said the same of one before it. It is the one thing an observation keeps of those it replaced, and it is what lets a subject that is no longer borne out be told as drifted. Stated only when true, and not on an observation that is itself borne out." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:boolean .
+
+o:note a rdf:Property ;
+    rdfs:label "note" ;
+    rdfs:comment "What the looker wrote. For a tool run, the reason and the evidence sentences the verifier gave." ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:string .
+
+# Measures: what an observation counted. A verifier reports named signals.
+# Each signal is kept as one measure: how many things it listed, the number it
+# gave, or its yes or no. The things themselves are not listed. A measure has
+# an IRI of its own, never a blank node, so that an edit can address it.
+
+o:Measure a rdfs:Class ;
+    rdfs:label "Measure" ;
+    rdfs:comment "One thing an observation counted or answered, such as \"public items\" with the value 717, or \"tracing declared\" with the value false." .
+
+o:hasMeasure a rdf:Property ;
+    rdfs:label "has measure" ;
+    rdfs:domain o:Observation ;
+    rdfs:range o:Measure .
+
+o:name a rdf:Property ;
+    rdfs:label "name" ;
+    rdfs:comment "What was counted or asked, as the name of the signal in plain words, such as \"undocumented public items\"." ;
+    rdfs:domain o:Measure ;
+    rdfs:range xsd:string .
+
+o:value a rdf:Property ;
+    rdfs:label "value" ;
+    rdfs:comment "For a measure, the count or number, or true or false. For a finding, what was seen, such as a name. Optional on a finding." .
+
+# Findings: the places an observation points at. A verifier's findings are
+# kept only when the outcome is `o:notBorneOut`, one for each place it says
+# needs work. Any other outcome carries measures and no findings. A finding
+# has an IRI of its own, never a blank node, so that an edit can address it.
+
+o:Finding a rdfs:Class ;
+    rdfs:label "Finding" ;
+    rdfs:comment "One place an observation points at, with what kind of thing is there and what was seen." .
+
+o:hasFinding a rdf:Property ;
+    rdfs:label "has finding" ;
+    rdfs:domain o:Observation ;
+    rdfs:range o:Finding .
+
+o:kind a rdf:Property ;
+    rdfs:label "kind" ;
+    rdfs:comment "What sort of thing was seen, as the name of the signal in plain words for one thing, such as \"print macro\", or \"location\" when the verifier gave only a place." ;
+    rdfs:domain o:Finding ;
+    rdfs:range xsd:string .
+
+o:path a rdf:Property ;
+    rdfs:label "path" ;
+    rdfs:comment "The file the finding is about, relative to the root of the codebase. Optional." ;
+    rdfs:domain o:Finding ;
+    rdfs:range xsd:string .
+
+o:line a rdf:Property ;
+    rdfs:label "line" ;
+    rdfs:comment "The line in the file, counted from one. Optional. Used with `o:path`." ;
+    rdfs:domain o:Finding ;
+    rdfs:range xsd:integer .
+
+o:detail a rdf:Property ;
+    rdfs:label "detail" ;
+    rdfs:comment "Anything else the verifier said about the finding. Optional." ;
+    rdfs:domain o:Finding ;
+    rdfs:range xsd:string .
+
+# Who looked, how and when
+
+o:observedBy a rdf:Property ;
+    rdfs:label "observed by" ;
+    rdfs:comment "The person or tool that made the observation." ;
+    rdfs:domain o:Observation ;
+    rdfs:range prov:Agent .
+
+o:method a rdf:Property ;
+    rdfs:label "method" ;
+    rdfs:domain o:Observation ;
+    rdfs:range o:Method .
+
+o:observedAt a rdf:Property ;
+    rdfs:label "observed at" ;
+    rdfs:domain o:Observation ;
+    rdfs:range xsd:dateTime .
+
+# Outcomes. The display words depend on what was observed:
+# an intent is held or not held, a capability is delivered or not delivered,
+# a claim is seen or not seen, a product entity is realized or not realized.
+
+o:borneOut a o:Outcome ;
+    rdfs:label "borne out" ;
+    skos:closeMatch earl:passed .
+
+o:notBorneOut a o:Outcome ;
+    rdfs:label "not borne out" ;
+    skos:closeMatch earl:failed .
+
+o:undetermined a o:Outcome ;
+    rdfs:label "undetermined" ;
+    rdfs:comment "Someone looked and could not decide." ;
+    skos:closeMatch earl:cantTell .
+
+o:doesNotApply a o:Outcome ;
+    rdfs:label "does not apply" ;
+    rdfs:comment "The subject has no bearing on this codebase." ;
+    skos:closeMatch earl:inapplicable .
+
+# Methods
+
+o:toolRun a o:Method ;
+    rdfs:label "tool run" ;
+    skos:closeMatch earl:automatic .
+
+o:review a o:Method ;
+    rdfs:label "review" ;
+    rdfs:comment "A person's judgement." ;
+    skos:closeMatch earl:manual .
+
+o:assistedReview a o:Method ;
+    rdfs:label "assisted review" ;
+    rdfs:comment "A person's judgement, informed by a tool run." ;
+    skos:closeMatch earl:semiAuto .

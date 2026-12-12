@@ -27,3 +27,6 @@ anyhow = "1"
 
 [dev-dependencies]
 # (in-memory fakes live in-crate; no extra deps needed)
+
+[lints]
+workspace = true
