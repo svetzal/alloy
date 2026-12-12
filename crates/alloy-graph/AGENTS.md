@@ -219,8 +219,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   views), `repository` (reading and writing a repository's Turtle records),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
   that reads them), `env` (injected effects), `ecosystems` (the projects of a
-  codebase and what each is written in), `catalogue` (what is wrong in a catalogue), `domain` and `report` (one codebase as plain data for a page; it
-  copies from the read model and decides nothing).
+  codebase and what each is written in), `catalogue` (what is wrong in a
+  catalogue) and `domain`.
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still
   counts, `cases` for broader threats, `arrange` for sorting threats from a
