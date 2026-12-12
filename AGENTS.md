@@ -2,8 +2,9 @@
 
 Alloy is a product for capturing and refining **engineering intent**. It
 sits above the Rust "Foundry" execution engine and integrates with it
-through versioned artifacts. This is a **monorepo** with four apps, two Rust
-libraries behind them and a documentation site.
+through versioned artifacts. This is a **monorepo** with two command-line tools,
+two Rust libraries behind them and a documentation site. There is no server, no
+database and no web app: Stacey Vetzal retired them on 2026-12-12.
 
 > **The product spec lives in `docs/`.** It is the authoritative source
 > of truth for the domain. Start at `docs/index.md`, then
@@ -24,19 +25,11 @@ context:**
 
 | Working in   | Agent file            | Suggested subagent             |
 |--------------|-----------------------|--------------------------------|
-| `apps/web/`  | `apps/web/AGENTS.md`  | `elixir-phoenix-craftsperson`  |
-| `apps/cli/`  | `apps/cli/AGENTS.md`  | `rust-craftsperson`            |
 | `apps/assay/` | `apps/assay/AGENTS.md` | `rust-craftsperson`            |
 | `apps/smelt/` | `apps/smelt/AGENTS.md` | `rust-craftsperson`            |
 | `crates/alloy-graph/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 | `crates/alloy-workbench/` | `crates/alloy-workbench/AGENTS.md` | `rust-craftsperson` |
-| `apps/web/native/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 
-- **`apps/web/`** — the Phoenix 1.8 / LiveView 1.1 application and its
-  PostgreSQL data layer. This is where the domain model and UI live.
-- **`apps/cli/`** — the `alloy` thin-client Rust CLI. It ships in
-  releases and via Homebrew, and talks to the web app's `/api/v1` JSON
-  API. It holds no local data.
 - **`apps/assay/`** is the `assay` Rust CLI. It runs the catalogue's checks
   against a codebase and keeps the repository's `.intent/` records. It talks to
   no server.
@@ -50,44 +43,27 @@ context:**
 - **`crates/alloy-workbench/`** is what the command lines that work beside the
   code share: the common options, the catalogue at a commit, the settings file
   and finding an intent by name. `assay` and `smelt` use it.
-- **`apps/web/native/alloy_graph_nif/`** lets the web app call that library as
-  `Alloy.Graph.Native`. It copies fields and decides nothing.
-
 **`crates/alloy-graph/` is the one place for rules about how an intent
 stands.** Whether an intent is held, has drifted, has changed since it was
 checked, or rests on a check that can no longer be trusted is worked out there
-and nowhere else. The web app, `assay` and `smelt` show what it says. Do not
-work a standing out again in Elixir, in SQL or in a command.
+and nowhere else. `assay` and `smelt` show what it says. Do not work a standing
+out again in a command.
 
 ## Repo layout
 
 ```text
 alloy/
 ├── apps/
-│   ├── web/                # Phoenix/LiveView app (mix.exs here)
-│   │   ├── lib/alloy/      # functional core: contexts, schemas, gateways
-│   │   ├── lib/alloy_web/  # web shell: LiveViews, controllers, components
-│   │   ├── priv/repo/      # migrations + seeds
-│   │   ├── native/         # alloy_graph_nif: alloy-graph as Alloy.Graph.Native
-│   │   ├── test/           # ExUnit; test/support has DataCase / ConnCase
-│   │   ├── config/         # Elixir/Phoenix config
-│   │   ├── assets/         # Tailwind + esbuild sources
-│   │   ├── usage-rules.md  # Phoenix/Elixir framework guidance
-│   │   └── AGENTS.md       # Elixir/Phoenix gate + guidance
 │   ├── assay/              # Rust CLI (`assay` command): checks code, keeps .intent/
 │   │   ├── src/            # checks, commands, output
 │   │   ├── tests/          # the program run against a small catalogue
 │   │   └── AGENTS.md       # rules of the tool
-│   ├── cli/                # Rust CLI (`alloy` command)
-│   │   ├── src/            # command logic (Api gateway trait) + HttpApi
-│   │   ├── skills/         # embedded agent-skill files (include_str!'d)
-│   │   └── AGENTS.md       # Rust gate + guidance
 │   └── smelt/              # Rust CLI (`smelt` command): guidance for coding agents
 │       ├── src/            # the section, the words, the files
 │       ├── tests/          # the program run in temporary repositories
 │       └── AGENTS.md       # rules of the tool
 ├── crates/
-│   ├── alloy-graph/        # the intent graph library (Rust), used by the web app, assay and smelt
+│   ├── alloy-graph/        # the intent graph library (Rust), used by assay and smelt
 │   │   ├── ontology/       # knowledge, intent and observation vocabularies
 │   │   ├── shapes/         # SHACL proposal; nothing loads it yet
 │   │   ├── tests/fixtures/ # a small catalogue and a repository with records
@@ -97,7 +73,7 @@ alloy/
 │       └── AGENTS.md       # what belongs there
 ├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
 │   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar
-├── .github/workflows/      # ci.yml (per-app gates + docs check), docs.yml, release.yml
+├── .github/workflows/      # ci.yml (Rust gate + docs check), docs.yml, release.yml
 ├── Cargo.toml              # cargo workspace: members, version of the CLIs, lints, profiles
 ├── Cargo.lock              # one lock file for every Rust crate
 ├── package.json            # Bun-managed VitePress toolchain (docs only)
@@ -132,19 +108,13 @@ Conventions for `docs/` content:
   `[[wikilink]]` breaks CI. Adding a page is enough for it to appear.
 
 `docs.yml` builds and deploys on push to `main` (paths `docs/**`); `ci.yml`
-also builds the site on PRs as a link-check. ExDoc (`mix docs` in
-`apps/web/`) remains the generator for **code/API** reference — separate
-concern from this prose site.
+also builds the site on PRs as a link-check.
 
 ## CI
 
-`.github/workflows/ci.yml` runs three independent jobs on every push and
+`.github/workflows/ci.yml` runs two independent jobs on every push and
 PR to `main`:
 
-- **Elixir quality gate** (`working-directory: apps/web`) — the full
-  `mix quality` gate against a Postgres service, with cached deps/PLT and a
-  Rust toolchain to compile `native/`,
-  plus `deps.audit`, `hex.audit`, and `dialyzer`.
 - **Rust quality gate** (the whole cargo workspace, at the repo root):
   `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
@@ -161,8 +131,8 @@ adopted intent is not held. It needs `ALLOY_CATALOGUE_DIR` (see
 `.github/workflows/docs.yml` deploys the docs site to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the
 tag matches the workspace version in the root `Cargo.toml`, cross-compiles
-`alloy`, `assay` and `smelt` for macOS (arm64/x64), Linux x64, and Windows x64, attaches
-them (all in one archive for each Unix platform) plus a `SHA256SUMS.txt` to a GitHub Release, mirrors them to
+`assay` and `smelt` for macOS (arm64/x64), Linux x64, and Windows x64, attaches
+them (both in one archive for each Unix platform) plus a `SHA256SUMS.txt` to a GitHub Release, mirrors them to
 `s3://alloy-releases/`, and updates `Formula/alloy.rb` in the shared
 `svetzal/homebrew-tap` (needs `HOMEBREW_TAP_TOKEN` and `AWS_ACCESS_KEY_ID` /
 `AWS_SECRET_ACCESS_KEY` secrets; the tap update is skipped for pre-release
@@ -173,7 +143,7 @@ tags).
 The apps share the same spine:
 
 - **Functional core, imperative shell.** Pure business logic has no side
-  effects; I/O — DB, HTTP, the filesystem, the eventual Foundry boundary
+  effects; I/O — the filesystem, git, processes, the eventual Foundry boundary
   — is pushed to thin **gateway** modules behind behaviours/traits.
 - **Gateways, not mocked internals.** Only mock gateway boundaries; never
   mock library internals. Don't write tests for thin gateways with no

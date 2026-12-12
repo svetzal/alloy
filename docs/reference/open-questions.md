@@ -13,11 +13,12 @@ faithful to the original wording. Up to [[reference]].
 
 ## From the Product Brief
 
-1. Should the canonical store be centralized PostgreSQL from the beginning, or
-   should the first version also support local repo-based records?
+1. ~~Should the canonical store be centralized, or should the first version also
+   support local repo-based records?~~ Answered 2026-12-12: the records are files
+   in git. See [[architectural-decision]].
 2. How should Alloy authenticate with Epilogue Tracker and Foundry? (See
    [[security-and-authority]].)
-3. What is the minimum useful bridge between Phoenix/LiveView Alloy and Rust
+3. What is the minimum useful bridge between Alloy and
    Foundry before native Foundry changes are warranted?
 4. Should [[formation-brief|Formation Briefs]] be signed in the MVP, or is
    digest verification enough?

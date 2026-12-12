@@ -26,7 +26,7 @@ de-duplicated.
 4. Define `FoundryExecutionRequest v1` as the first Foundry-facing contract (see
    [[foundry-execution-request]]).
 5. Define `FoundryRunResult v1` (see [[foundry-run-result]]).
-6. Define the minimum Phoenix/LiveView Alloy data model.
+6. Define the minimum Alloy data model.
 
 ## Build the projection-only MVP
 
@@ -34,13 +34,12 @@ de-duplicated.
    existing Foundry prompt or strategic prompt mechanisms — the first
    integration mode, projection through generated prompt packs and formation
    brief YAML.
-8. Add a minimal trace/result import screen to Alloy.
+8. Add a minimal trace/result import to Alloy.
 9. Draft three assistant interview flows.
 
 ## Choose the first runner and demo
 
-10. Decide whether the first runner is an Alloy CLI, a small Elixir mix task, a
-    Rust helper, or a Foundry subcommand.
+10. Decide whether the first runner is an Alloy CLI, a Rust helper, or a Foundry subcommand.
 11. Choose one real codebase as an archaeology pilot.
 12. Define one end-to-end demonstration using one real codebase and one Epilogue
     interaction:

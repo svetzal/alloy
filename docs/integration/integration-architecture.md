@@ -8,7 +8,7 @@ tags: [integration, architecture, boundary]
 
 # Integration Architecture
 
-Alloy is a user-facing engineering-intent administration system, implemented as a Phoenix/LiveView application backed by PostgreSQL. It is a living model that humans can inspect, refine, and keep current through a responsive web interface.
+Alloy is a catalogue of engineering intents, the records each codebase keeps about them, and the command-line tools that work beside the code. It is a living model that people inspect, refine and keep current in git.
 
 Foundry is different. Foundry is a Rust-based system-level execution engine for engineering automation. It runs as `foundryd`, is controlled by the `foundry` CLI over gRPC, and is built around immutable events, composable task blocks, throttle, gate execution, and traces.
 
@@ -35,14 +35,14 @@ Alloy's job is to compile intent into these artifacts. Foundry's job is to execu
 
 > Alloy owns meaning. Foundry owns execution. Formation Briefs are the boundary.
 
-This is a decision about responsibility boundaries, not about hosting. The architecture deliberately does **not** require a single deployment topology: Alloy may begin as a local or self-hosted Phoenix app and later become hosted, multi-tenant, or enterprise self-hosted; Foundry may run locally beside repositories, on a workstation, in a controlled runner environment, or in a project automation host. See [[ownership-boundary]] for how this seam is policed in practice.
+This is a decision about responsibility boundaries, not about hosting. Alloy runs wherever the code is, and has no server. Foundry may run locally beside repositories, on a workstation, in a controlled runner environment, or in a project automation host. See [[ownership-boundary]] for how this seam is policed in practice.
 
 ## In this section
 
-- [[architectural-decision]] — Alloy as a Phoenix product, Foundry as a Rust engine, joined by a versioned artifact-and-request boundary.
+- [[architectural-decision]] — Alloy as tools beside the code, Foundry as a separate engine, joined by a versioned artifact-and-request boundary.
 - [[boundary-principles]] — Alloy owns meaning, Foundry owns execution, and the rules against semantic and orchestration leakage.
 - [[system-roles]] — what Alloy, Foundry, Epilogue Tracker, the design intent system, and the runner each own.
-- [[runtime-topology]] — the recommended runner-initiated topology and its local, hosted, and enterprise variants.
+- [[runtime-topology]] — where Alloy's tools and Foundry run.
 - [[integration-modes]] — the phased path from manual file projection to native Foundry integration.
 - [[idempotency-and-correlation]] — how runs stay safely repeatable and traceable.
 - [[security-and-authority]] — where authority and credentials live.

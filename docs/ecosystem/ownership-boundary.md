@@ -19,8 +19,7 @@ The working architecture is a split system:
 
 ```text
 Alloy
-  Phoenix / LiveView / PostgreSQL
-  User-facing engineering intent administration
+  Catalogue, .intent/ records and command-line tools beside the code
   Intent graph, reviews, assistants, archaeology, briefs, prompt packs, evidence plans
 
         ↓ compiles and publishes

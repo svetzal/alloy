@@ -1,6 +1,6 @@
 ---
 title: Runtime Topology
-summary: The recommended runner-initiated topology and its local-only, hosted, and enterprise self-hosted variants.
+summary: Alloy's tools, the catalogue, the code and Foundry all run or live on the same computer, with no server between them.
 layer: leaf
 parent: integration-architecture
 tags: [topology, runner, deployment]
@@ -8,106 +8,46 @@ tags: [topology, runner, deployment]
 
 # Runtime Topology
 
-## Recommended topology
-
-The preferred topology is:
-
 ```text
-Alloy Web App
-  Phoenix / LiveView / PostgreSQL
-  Owns users, projects, intent graph, briefs, prompt packs, run requests
+The catalogue
+  A git checkout of shared intents and their checks
 
-        outbound/pull or secure API boundary
+        read by
 
-Alloy Runner / Foundry Bridge
-  Runs near codebase and foundryd
-  Owns local repo access, local secrets, local tools
+assay and smelt
+  Command-line tools, run by a person, an agent, a gate or a CI job
 
-        gRPC or CLI boundary
+        read and write
 
-Foundry Daemon
-  Rust engine
+The codebase
+  Source code, .intent/ records, AGENTS.md guidance
+
+        run by
+
+Foundry
+  Rust daemon
   Owns events, task blocks, throttle, gates, traces, side effects
-
-        filesystem/process/git boundary
-
-Repository and Toolchain
-  Source code, tests, package managers, linters, CI hooks
 ```
 
-The runner should usually initiate outbound communication to Alloy. That is safer than requiring a hosted Alloy server to reach directly into developer machines or internal networks.
+Everything is on one computer: a developer's, a build host or a CI runner. Nothing listens on a port for Alloy, and Alloy holds no credentials.
 
-## Why not direct hosted control
+Today Foundry meets Alloy at its gates. A project lists `assay check` as a gate, and the run fails when an adopted intent is not held.
 
-A hosted Alloy server should not directly SSH into workstations or mutate repositories by itself. That creates too much authority in the user-facing application layer.
+## Why not a server
 
-A runner model localizes authority:
+A server that started work in repositories would put too much authority a long way from the code. With tools beside the code:
 
 - Repository credentials stay near the repository.
 - Package managers and local toolchains stay local.
-- Network firewalls are easier to handle.
-- Foundry can continue operating as a local/system-level tool.
-- Alloy remains the administration and control-plane product.
+- Code, findings and intent records do not leave the computer, except through git.
 
 See [[security-and-authority]] for how authority and credentials are scoped across the seam.
-
-## Local-only topology
-
-For early development, Alloy may run locally beside Foundry:
-
-```text
-localhost: Alloy Phoenix app
-localhost: PostgreSQL
-localhost: foundryd
-localhost: repositories
-```
-
-This is likely the lowest-friction development topology. It avoids runner complexity while still preserving the logical boundary between Alloy and Foundry.
-
-## Hosted topology
-
-A later hosted topology would likely include:
-
-```text
-Alloy Cloud
-  Multi-tenant Phoenix app
-  Tenant/project authorization
-  Intent graph storage
-  Brief compilation
-  Run request queue
-
-Customer Runner
-  Registered with Alloy
-  Polls for run requests
-  Executes through Foundry
-  Posts trace/evidence back
-```
-
-This resembles GitHub Actions runners more than a centralized remote-control system.
-
-## Enterprise self-hosted topology
-
-An enterprise version may keep everything inside the customer's environment:
-
-```text
-Alloy Enterprise
-  Phoenix app in private infrastructure
-  PostgreSQL in private infrastructure
-
-Foundry Runners
-  Per team, repo group, or platform domain
-
-Foundry Daemons
-  Local or controlled automation hosts
-```
-
-This may be necessary where code, prompts, traces, and intent records are sensitive.
 
 ## Related
 
 - [[integration-architecture]] — section overview.
-- [[system-roles]] — what runs at each node, including the runner/bridge.
+- [[system-roles]] — what each system is responsible for.
 - [[security-and-authority]] — authority localization.
 - [[integration-modes]] — how the topology is reached in phases.
 
-*Source: Integration Architecture §6 (Runtime Topology).*
+*Source: Integration Architecture §6 (Runtime Topology). Rewritten when the web app was retired, 2026-12-12.*

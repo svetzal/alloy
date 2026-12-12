@@ -1,12 +1,6 @@
 # --- Repo-root .gitignore (shared concerns) ---
-# Build artifacts of the web app are ignored by its own .gitignore:
-#   apps/web/.gitignore   (Elixir/Phoenix: _build, deps, cover, plts, ...)
-
 # Rust build artifacts of the whole workspace. Cargo.lock IS committed.
 /target/
-
-# If the VM crashes anywhere, it generates a dump.
-erl_crash.dump
 
 # VitePress docs site (Bun-managed at the repo root).
 /node_modules/
@@ -16,9 +10,6 @@ erl_crash.dump
 # Local environment overrides.
 .env
 .envrc
-
-# Per-project CLI config — holds a bearer token secret.
-.alloy_env
 
 # Epilogue Tracker per-project CLI config — holds a bearer token secret.
 .et_env

@@ -1,31 +1,22 @@
 ---
 title: Interfaces
-summary: Alloy exposes a developer CLI and an HTTP API for working with intent, briefs, runs, and integrations.
+summary: People, agents and gates use Alloy through its command-line tools and the files in git.
 layer: section
 parent: index
-tags: [interfaces, cli, api]
+tags: [interfaces, cli]
 ---
 
 # Interfaces
 
-Alloy provides two surfaces for interacting with the system: a developer-facing
-command-line tool and an HTTP API.
+Alloy has two surfaces:
 
-- The **[[cli|CLI]]** supports developer workflows and Foundry integration —
-  initializing projects, discovering intent, reviewing hypotheses, creating
-  formation briefs, running through Foundry, and ingesting trace feedback.
-- The **[[api|HTTP API]]** supports runners and integrations — exposing intent
-  records, hypotheses, formation briefs, run requests, and Foundry run
-  observations.
+- The **[[cli|command-line tools]]**, `assay` and `smelt`. Each can print JSON,
+  and its exit code says what it found, so agents, gates and CI jobs can use it.
+- The **files in git**: the catalogue, the `.intent/` records of each codebase,
+  and the guidance in its `AGENTS.md`.
 
-Both surfaces operate over the same canonical store; the CLI's repo-local
-exports are projections rather than the source of truth.
-
-Continue to:
-
-- [[cli]] — the developer command-line tool
-- [[api]] — the HTTP API surfaces
+There is no HTTP API.
 
 Up: [[index]]
 
-*Source: Product Brief §21 (API and CLI Seed).*
+*Source: Product Brief §21 (API and CLI Seed). Rewritten when the web app was retired, 2026-12-12.*

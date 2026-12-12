@@ -370,7 +370,7 @@ Errors are text on standard error in every case.
 
 ## Install
 
-`assay` comes with `alloy` and [`smelt`](../smelt/README.md), in the same release and with the same version:
+`assay` comes with [`smelt`](../smelt/README.md), in the same release and with the same version:
 
 ```bash
 brew install svetzal/tap/alloy

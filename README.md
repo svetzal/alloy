@@ -1,10 +1,11 @@
 # Alloy
 
-Alloy is a Phoenix/LiveView administration product for capturing and
-refining **engineering intent** — the capabilities a team must preserve
-as software changes. It sits above the Rust "Foundry" execution engine
-and beside Epilogue Tracker, integrating with Foundry through versioned
-artifacts.
+Alloy keeps a team's **engineering intent**: the capabilities a codebase must
+preserve as it changes, with the reasons for them. It says which of those intents
+each codebase has adopted, checks whether the code holds them, and guides the
+coding agents that work on it.
+
+It is a set of command-line tools that work beside the code. There is no server.
 
 The authoritative product specification lives in [`docs/`](docs/index.md)
 and is published at <https://vetzal.com/alloy/>. For how to develop in
@@ -13,13 +14,9 @@ this repo — stack, commands, the quality gate, and conventions — see
 
 ## Layout
 
-This is a monorepo with four apps, two Rust libraries behind them and a docs
-site:
+This is a monorepo with two command-line tools, two Rust libraries behind them
+and a docs site:
 
-- [`apps/web/`](apps/web/) — the Phoenix/LiveView app and PostgreSQL data
-  layer ([`apps/web/AGENTS.md`](apps/web/AGENTS.md)).
-- [`apps/cli/`](apps/cli/) — the `alloy` thin-client Rust CLI
-  ([`apps/cli/AGENTS.md`](apps/cli/AGENTS.md)).
 - [`apps/assay/`](apps/assay/README.md): the `assay` CLI. It checks whether a
   codebase's code holds its intents, and keeps the records in its `.intent/`
   folder ([`apps/assay/AGENTS.md`](apps/assay/AGENTS.md)).
@@ -29,7 +26,6 @@ site:
 - [`crates/alloy-graph/`](crates/alloy-graph/): the intent graph, and the rules
   for how an intent stands in a codebase
   ([`crates/alloy-graph/AGENTS.md`](crates/alloy-graph/AGENTS.md)).
-  The web app calls it through `apps/web/native/alloy_graph_nif`.
 - [`crates/alloy-workbench/`](crates/alloy-workbench/): what the command lines
   that work beside the code share, such as reading the catalogue at a commit
   ([`crates/alloy-workbench/AGENTS.md`](crates/alloy-workbench/AGENTS.md)).
@@ -37,31 +33,18 @@ site:
 
 ## Quick start
 
-You need Elixir, PostgreSQL and a Rust toolchain.
+You need a Rust toolchain, and a git checkout of a catalogue of intents.
 
 ```bash
-cd apps/web
-mix setup          # deps + database + assets
-mix phx.server     # http://localhost:4000
+cargo install --locked --path apps/assay
+cargo install --locked --path apps/smelt
+export ALLOY_CATALOGUE_DIR=~/guidelines   # the checkout of the catalogue
+
+cd your-project
+assay check        # which intents the code holds; writes nothing
 ```
-
-Database credentials default to the local OS user (trust-auth Postgres)
-and are overridable via `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_NAME`. The
-tests default to the user `postgres` with the password `postgres`.
-
-To see how a codebase on your machine stands against the shared intents, set
-`ALLOY_CATALOGUE_DIR` and `ALLOY_LOCAL_CODEBASES` before you start the server.
-This works in development only. See
-[the codebase page](apps/web/AGENTS.md#the-codebase-page).
 
 ## Quality gate
-
-```bash
-cd apps/web
-mix quality        # format, compile (warnings as errors), credo, sobelow, test
-mix dialyzer       # type analysis
-mix deps.audit     # dependency vulnerability scan
-```
 
 The Rust crates are one cargo workspace. Run its gate at the repo root:
 
@@ -73,12 +56,6 @@ RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 ```
 
 See [`AGENTS.md`](AGENTS.md) for the full gates and engineering philosophy.
-
-## Learn more
-
-- Phoenix: https://hexdocs.pm/phoenix/overview.html
-- Phoenix LiveView: https://hexdocs.pm/phoenix_live_view
-- Ecto: https://hexdocs.pm/ecto
 
 ## License
 

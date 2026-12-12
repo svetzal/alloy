@@ -132,7 +132,7 @@ formation brief, steering the agents that do the work. See [[prompt-pack]].
 ## R
 
 **Runner / Bridge** — The process or component that carries requests between
-Phoenix/LiveView Alloy and Rust Foundry and relays results back; its form
+Alloy and Foundry and relays results back; its form
 (separate process, Foundry subcommand, or Alloy CLI) is still open. See
 [[runtime-topology]].
 

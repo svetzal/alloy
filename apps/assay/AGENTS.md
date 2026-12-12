@@ -20,7 +20,7 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   common options, the catalogue and its cache, `assay.toml`, finding an intent
   by name, and how an answer leaves the program.
 - Which projects and ecosystems a codebase has, and which intents are for it, is for
-  `crates/alloy-graph/` to say, because the web app needs the same answer.
+  `crates/alloy-graph/` to say, because `smelt` needs the same answer.
 - What makes a catalogue sound is for `alloy_graph::catalogue` to say. `validate`
   finds the catalogue and prints. It reads the files on disk when no commit is
   named, unlike every other command, because an editor asks before the commit.
@@ -75,5 +75,5 @@ RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 cargo audit
 ```
 
-The version is in the root `Cargo.toml`, shared with `alloy` and
+The version is in the root `Cargo.toml`, shared with
 `smelt`.

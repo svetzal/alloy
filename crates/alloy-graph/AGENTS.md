@@ -2,8 +2,7 @@
 
 The graph of engineering intent, and the rules that work out how an intent
 stands in a codebase. It is an RDF graph in an embedded Oxigraph store, in
-memory. The web app calls it as `Alloy.Graph.Native`, through
-`apps/web/native/alloy_graph_nif/`. The `assay` and `smelt` command lines in
+memory. The `assay` and `smelt` command lines in
 `apps/` call it directly and through `crates/alloy-workbench/`. "Held", "out of
 date" and "changed since it was checked" must mean the same thing in all of them,
 so the rules stay here.
@@ -130,7 +129,7 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   what it is written in. It reads the catalogue's `ecosystems.toml`, the folders of
   the codebase, and the `ecosystems` and `leave_out` of its `assay.toml`, which a
   person wrote. With `ecosystems` there, the codebase is one project at its root. It
-  is here so that the web app and the command lines give one answer. It only reads.
+  is here so that every command line gives one answer. It only reads.
 - The outermost folder with an ecosystem stands for it in everything below it. An
   inner folder is a project only when it adds an ecosystem, and `Project::checked`
   has only those it adds.
@@ -201,7 +200,7 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 
 ### Code
 
-- `unsafe_code` is denied. A fault in this library can stop the web app.
+- `unsafe_code` is denied.
 - Time, identifiers, git and the author's name come in through
   `env::Environment`. Tests pass fixed ones.
 - Tests never write to `tests/fixtures/`. They copy what they change to a

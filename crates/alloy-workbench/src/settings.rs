@@ -1,6 +1,6 @@
 //! `assay.toml`: what only a person can say about a codebase. People write it
 //! and the command lines read it. What it says about the projects of the codebase
-//! is read by [`alloy_graph::ecosystems`], which the web app asks too.
+//! is read by [`alloy_graph::ecosystems`].
 use crate::names::Names;
 use alloy_graph::{DomainModel, model::NamedNode};
 use anyhow::{Context, Result, anyhow};

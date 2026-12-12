@@ -15,23 +15,12 @@ rewriting Foundry.
 
 ## MVP scope
 
-### 0. Phoenix/LiveView administration system
-
-Treat Alloy as a user-facing administration product from the beginning. The MVP
-should have a small Phoenix/LiveView surface for projects, engineering intent
-records, hypothesis review, [[formation-brief|Formation Brief]] review, and
-Foundry run feedback. This does not mean the integration must be deep in the
-MVP; it means the human-facing intent model should not be hidden in CLI-only
-files.
-
 ### 1. Engineering intent records
 
 - Create/edit/list records.
 - Fields: capability, threat, expectation, strategy, evidence, tradeoff, status,
   scope, source.
-- Store in PostgreSQL or local SQLite/Postgres-compatible model for early
-  development.
-- Export markdown/YAML projection.
+- Store in files in git, beside the code.
 
 ### 2. Assistant-led elicitation
 

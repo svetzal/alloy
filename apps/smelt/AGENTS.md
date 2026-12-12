@@ -56,4 +56,4 @@ writes, exit codes and JSON. Keep it true when you change any of them.
 ## Quality gate
 
 The gate is that of the whole workspace, in `crates/alloy-graph/AGENTS.md`. The
-version is in the root `Cargo.toml`, shared with `alloy` and `assay`.
+version is in the root `Cargo.toml`, shared with `assay`.

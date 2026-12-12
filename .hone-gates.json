@@ -27,21 +27,6 @@
       "required": true
     },
     {
-      "name": "web-quality",
-      "command": "cd apps/web && mix deps.get && mix deps.unlock --check-unused && mix quality",
-      "required": true
-    },
-    {
-      "name": "web-deps-audit",
-      "command": "cd apps/web && mix deps.get && mix deps.audit && mix hex.audit",
-      "required": true
-    },
-    {
-      "name": "web-dialyzer",
-      "command": "cd apps/web && mix deps.get && mix dialyzer",
-      "required": true
-    },
-    {
       "name": "docs-build",
       "command": "bun install --frozen-lockfile && bun run docs:build",
       "required": true

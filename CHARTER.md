@@ -1,10 +1,8 @@
 # Alloy — Product Charter
 
-> The same five-field structure as an Epilogue Tracker / `et` charter
-> (`mission`, `target_audience`, `problem_space`, `differentiators`,
-> `out_of_scope`), which Alloy mirrors natively (one charter per project).
-> This file is a readable projection of the charter; the canonical store is
-> Alloy's per-project charter, edited via `alloy charter set`.
+> The same five-field structure as an Epilogue Tracker charter (`mission`,
+> `target_audience`, `problem_space`, `differentiators`, `out_of_scope`). This
+> file is Alloy's charter. Edit it here.
 
 ## Mission
 
@@ -69,10 +67,6 @@ Alloy is the one home for engineering intent. It has these parts:
 - **The catalogue:** the shared intents, with their reasons and the checks that
   go with them. The guidelines repository is the master copy of the catalogue
   until Alloy can replace it. The two are never both edited by hand.
-- **The web app:** where people read, question and change intent, and see how
-  their codebases stand against it.
-- **The `alloy` command line:** talks to the web app, for people and agents who
-  work from a terminal.
 - **The `assay` command line:** works beside the code. It checks whether the
   code holds its intents, and keeps the records in the repository.
 - **The `smelt` command line:** works beside the code too. It turns what a
@@ -81,11 +75,10 @@ Alloy is the one home for engineering intent. It has these parts:
   what the codebase has decided about each intent and what was last found.
   Alloy's tools write it. Developers commit it and do not edit it by hand.
 
-The graph and its rules are one Rust library that the web app, `assay` and
-`smelt` all use, so that an intent stands the same way wherever it is looked at.
-The web app runs the library inside the Phoenix application. It is not a
-separate service. PostgreSQL stores accounts, projects and the history of
-edits, and the graph is rebuilt from them.
+The graph and its rules are one Rust library that `assay` and `smelt` both use,
+so that an intent stands the same way wherever it is looked at. The graph is built
+in memory from the catalogue and the records. Alloy has no server and no database:
+git keeps the files, their history and who changed them.
 
 ## Out of Scope
 
@@ -95,11 +88,7 @@ not a general-purpose project-management or ticketing tool — not "Jira with
 engineering-sounding nouns" — and not a static ADR repository where records are
 written once and forgotten. It does not treat principles as commandments without
 tradeoffs, does not auto-accept codebase inferences without human validation, and
-does not force every team into the same architecture. It does not make a
-repo-local `CHARTER.md` the canonical store; repo-local documents such as that
-one are projections of the intent graph, not its source of truth. The records in
-`.intent/` are different: they are the record of what that codebase decided and
-what was found in it, and they live with its code.
+does not force every team into the same architecture. It is not a hosted service.
 
 Alloy does not install or update agents and skills in coding assistants. That is
 Context Mixer's work. It does not hold actors, goals or interactions, and it

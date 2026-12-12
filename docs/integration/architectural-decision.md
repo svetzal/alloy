@@ -1,6 +1,6 @@
 ---
 title: Architectural Decision
-summary: Alloy is a Phoenix/LiveView product, Foundry is a Rust engine, and they integrate through a versioned artifact-and-request boundary.
+summary: Alloy is a catalogue, records beside the code and Rust command-line tools. Foundry is a separate Rust engine, and the two integrate through versioned artifacts.
 layer: leaf
 parent: integration-architecture
 tags: [decision, boundary, integration]
@@ -8,52 +8,32 @@ tags: [decision, boundary, integration]
 
 # Architectural Decision
 
-Alloy should be built as a Phoenix/LiveView product, not as another Rust subsystem inside Foundry. Its intent graph is a Rust library of its own, which runs inside the Phoenix app and has no connection to Foundry.
+Alloy is made of a catalogue of shared intents, records that live with each codebase, and command-line tools that work beside the code. It has no server, no database and no web app.
 
-Foundry should remain a Rust execution engine.
-
-The integration should use a versioned artifact-and-request boundary rather than direct internal coupling.
+Foundry remains a separate Rust execution engine. The two integrate through versioned artifacts and requests, never through shared internals.
 
 ## Decision statement
 
-Alloy will operate as a user-facing administration system for engineering intent. It will provide the UI, data model, assistant interactions, review workflows, and collaboration mechanisms needed to capture and refine developer intent.
+- **The catalogue** holds the intents a team shares, with their reasons and checks, in a git repository.
+- **The `.intent/` folder** of each codebase holds what it decided about those intents and what was last found, as Turtle files.
+- **`assay`** checks whether the code holds its intents and keeps those records.
+- **`smelt`** turns the decisions into guidance for coding agents.
 
-Foundry will continue to operate as a Rust daemon and CLI-controlled execution runtime. It will execute engineering automation through events, task blocks, gates, throttle, and traces.
-
-Alloy will feed Foundry by producing immutable runtime artifacts and narrow execution requests. Foundry will report traces and evidence back to Alloy. See [[alloy-and-foundry]] for the relationship in detail.
-
-## Why this split fits the forces
-
-Alloy needs fast product iteration. Its primary challenges are human-facing: elicitation, review, navigation, explanation, collaboration, dashboarding, and model refinement. Phoenix/LiveView is well suited to that because it makes stateful, responsive, server-rendered administration interfaces relatively cheap to build.
-
-Foundry needs runtime safety and execution discipline. Its primary challenges are system-facing: event handling, process execution, gate orchestration, retry, side-effect control, traceability, and safe concurrency. Rust is well suited to that because Foundry benefits from strong types, explicit side-effect boundaries, and compiler-enforced invariants.
-
-Trying to make Alloy a Rust UI or trying to make Foundry a Phoenix workflow engine would distort both products.
+Foundry executes engineering automation through events, task blocks, gates, throttle and traces. Alloy feeds it artifacts and checks. See [[alloy-and-foundry]] for the relationship in detail.
 
 ## The intent graph is a Rust library
 
-Alloy keeps engineering intent as an RDF graph. The graph, and the rules that work out how an intent stands in a codebase, are one Rust library with two users:
+Alloy keeps engineering intent as an RDF graph. The graph, and the rules that work out how an intent stands in a codebase, are one Rust library that `assay` and `smelt` both use.
 
-- The **web app** calls it inside the Phoenix application, through Rustler.
-- The **`alloy` command line** calls it on a developer's machine, beside the code.
+The reason is agreement. "Held", "out of date" and "changed since it was checked" must mean the same thing in every tool, so the rules are written once.
 
-The reason is agreement, not speed. "Held", "out of date" and "changed since it was checked" must mean the same thing on the server and beside the code, so the rules are written once.
+The graph is built in memory for each run, from the catalogue and the codebase's records. It is a derived view, never the only copy of anything. The files in git are.
 
-PostgreSQL stores accounts, projects and the history of edits. The graph is rebuilt in memory from that history and the catalogue. It is a derived view, never the only copy of anything.
+## Why there is no web app
 
-The library is not a separate service. A service adds a second process to deploy, secure and watch, and the catalogue is small enough to load in well under a second. These would be reasons to move it behind a network connection:
+Alloy began as a Phoenix and PostgreSQL application. Stacey Vetzal retired it on 2026-12-12. By then the catalogue, the records beside the code and the command-line tools did the work, and the application was a second place to keep the same kind of record, with a database and a web framework to maintain.
 
-- several servers must share one live graph
-- the graph no longer fits in the web app's memory
-- other products need to query it directly
-
-The cost of running it inside the app is that a serious fault in the Rust code can stop the whole web app, and a long call can hold up other work. The library therefore forbids unsafe code, and the web app runs graph work on schedulers set aside for long calls.
-
-## Non-decision
-
-This document does not require a single deployment topology. Alloy may begin as a local or self-hosted Phoenix app. It may later become hosted, multi-tenant, or enterprise self-hosted. Foundry may run locally beside repositories, on a workstation, in a controlled runner environment, or in a project automation host.
-
-The decision is about responsibility boundaries, not hosting. Those boundaries are spelled out in [[boundary-principles]].
+If people who do not use a terminal need to read about intent, a read-only site can be generated from the catalogue and the records. That needs no server.
 
 ## Related
 
@@ -61,4 +41,4 @@ The decision is about responsibility boundaries, not hosting. Those boundaries a
 - [[boundary-principles]] — the rules that keep the boundary clean.
 - [[alloy-and-foundry]] — the two-system relationship.
 
-*Source: Integration Architecture §3 (Architectural Decision). The intent graph section was added on Stacey Vetzal's direction, 2026-12-12.*
+*Source: Integration Architecture §3 (Architectural Decision). Rewritten when the web app was retired, 2026-12-12.*

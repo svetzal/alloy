@@ -28,6 +28,11 @@ Brief (Draft v0.2)** and the **Alloy / Foundry Runtime Integration Architecture
 (Draft v0.1)** — and reorganized into a layered wiki. Each page below is an
 overview that links down into detailed leaf pages.
 
+**What exists today:** the catalogue, the `.intent/` records beside the code, and
+the command-line tools `assay` and `smelt`. There is no server, database or web
+app (see [[architectural-decision]]). Formation briefs, prompt packs, run
+requests, interviews and codebase archaeology are designs that are not built.
+
 ---
 
 ## Map of the territory
@@ -92,7 +97,7 @@ Choosing the social shape of agent work from the intent at stake.
 → [[formation-patterns|Formation Patterns]]
 
 ### 7. [[integration-architecture|Integration Architecture]]
-The Phoenix/LiveView Alloy ↔ Rust Foundry boundary in depth.
+The boundary between Alloy and Foundry in depth.
 
 → [[architectural-decision|Architectural Decision]] ·
 [[boundary-principles|Boundary Principles]] ·
@@ -113,7 +118,7 @@ Turning Foundry traces back into intent updates.
 [[contradiction-detection|Contradiction Detection]]
 
 ### 9. [[data-model|Data Model]]
-The PostgreSQL-backed entities behind the intent graph and the runtime.
+The entities behind the intent graph and the runtime.
 
 → [[core-entities|Core Entities]] ·
 [[runtime-entities|Runtime Entities]] ·
@@ -122,7 +127,7 @@ The PostgreSQL-backed entities behind the intent graph and the runtime.
 ### 10. [[interfaces|Interfaces]]
 How humans and machines drive Alloy.
 
-→ [[cli|CLI]] · [[api|API]]
+→ [[cli|CLI]]
 
 ### 11. [[workflows|Workflows]]
 The end-to-end journeys Alloy supports.

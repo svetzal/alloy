@@ -4,7 +4,7 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
-  "description": "Documentation site for Alloy (built with VitePress). The Elixir/Phoenix application lives alongside this and is managed by mix.",
+  "description": "Documentation site for Alloy (built with VitePress).",
   "scripts": {
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",

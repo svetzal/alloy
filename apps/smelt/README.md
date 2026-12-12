@@ -137,7 +137,7 @@ Errors are text on standard error in every case.
 
 ## Install
 
-`smelt` comes with `alloy` and `assay`, in the same release and with the same
+`smelt` comes with `assay`, in the same release and with the same
 version:
 
 ```bash

@@ -3,13 +3,11 @@ members = [
     "crates/alloy-graph",
     "crates/alloy-workbench",
     "apps/assay",
-    "apps/cli",
     "apps/smelt",
-    "apps/web/native/alloy_graph_nif",
 ]
 resolver = "3"
 
-# The version of the command-line tools `alloy`, `assay` and `smelt`. They are released
+# The version of the command-line tools `assay` and `smelt`. They are released
 # together, and a release tag must match it.
 [workspace.package]
 version = "0.1.0"

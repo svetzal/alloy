@@ -20,7 +20,6 @@ Foundry changes.
 
 Build:
 
-- Phoenix/LiveView UI for intent records.
 - [[formation-brief|Formation Brief]] generation.
 - [[prompt-pack|Prompt Pack]] generation.
 - Repo-local `.alloy/` projection.
@@ -54,7 +53,7 @@ Build:
 
 ## Phase 3: Trace streaming and evidence observations
 
-Goal: make Alloy's UI reactive during Foundry runs.
+Goal: show intent and evidence while Foundry runs.
 
 Build:
 

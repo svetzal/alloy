@@ -2,7 +2,7 @@
 
 A library for the command lines that work beside the code: they read a codebase
 and a checkout of the catalogue on one computer, and talk to no server. `assay`
-and `smelt` use it. The `alloy` command line talks to the web app, so it does not.
+and `smelt` use it.
 
 **Suggested subagent:** `rust-craftsperson`.
 
@@ -24,7 +24,7 @@ and `smelt` use it. The `alloy` command line talks to the web app, so it does no
   and the shape of its JSON.
 - **Decide nothing about intents here.** How an intent stands, which projects
   a codebase has and which intents are for it are rules of
-  `crates/alloy-graph/`, because the web app needs the same answers.
+  `crates/alloy-graph/`, so that every tool gives the same answers.
 - **Never write to the catalogue.** Read it with `alloy_graph::git::read`, which
   takes no locks and ignores what a git hook sets.
 - The options, `assay.toml` and the folder in the cache are relied on by people
