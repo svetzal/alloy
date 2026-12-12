@@ -1,10 +1,11 @@
 name: Release
 
-# Tag-triggered: pushing a `vX.Y.Z` tag cross-compiles the `alloy` CLI for each
-# supported platform, attaches the binaries (Unix as `.tar.gz`, Windows as a raw
-# `.exe`) plus a SHA256SUMS file to a GitHub Release, and updates the shared
-# svetzal/homebrew-tap formula. The tag's version must match `apps/cli/Cargo.toml` so
-# the shipped binary's `--version` is truthful.
+# Tag-triggered: pushing a `vX.Y.Z` tag cross-compiles the `alloy` and `assay`
+# command-line tools for each supported platform, attaches them (Unix as one
+# `.tar.gz` with both, Windows as two raw `.exe` files) plus a SHA256SUMS file to
+# a GitHub Release, and updates the shared svetzal/homebrew-tap formula, which
+# installs both. The tag's version must match the workspace version in the root
+# `Cargo.toml`, which both tools share, so `--version` is truthful.
 
 on:
   push:
@@ -20,23 +21,23 @@ env:
 
 jobs:
   verify:
-    name: Verify tag matches crate version
+    name: Verify tag matches workspace version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
-      - name: Tag version equals apps/cli/Cargo.toml version
+      - name: Tag version equals the workspace version in Cargo.toml
         run: |
           tag="${GITHUB_REF#refs/tags/v}"
-          crate="$(grep -m1 '^version' apps/cli/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
+          crate="$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml | grep -m1 '^version' | sed -E 's/.*"(.*)".*/\1/')"
           echo "tag=$tag crate=$crate"
           if [ "$tag" != "$crate" ]; then
-            echo "::error::tag v$tag does not match apps/cli/Cargo.toml version $crate — bump the crate version before tagging"
+            echo "::error::tag v$tag does not match the workspace version $crate in Cargo.toml. Change it before tagging"
             exit 1
           fi
 
   build:
-    name: Build ${{ matrix.artifact }}
+    name: Build ${{ matrix.platform }}
     needs: verify
     strategy:
       fail-fast: false
@@ -44,25 +45,19 @@ jobs:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
-            artifact: alloy-darwin-arm64
-            bin: alloy
+            platform: darwin-arm64
           - os: macos-13
             target: x86_64-apple-darwin
-            artifact: alloy-darwin-x64
-            bin: alloy
+            platform: darwin-x64
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: alloy-linux-x64
-            bin: alloy
+            platform: linux-x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: alloy-windows-x64.exe
-            bin: alloy.exe
+            platform: windows-x64
+            exe: .exe
 
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: apps/cli
 
     steps:
       - uses: actions/checkout@v5
@@ -78,20 +73,23 @@ jobs:
           # The workspace root: target/ and Cargo.lock are there.
           workspaces: .
 
-      # Run in apps/cli, so cargo builds that package only. The binary goes to
-      # target/ at the workspace root.
-      - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+      - name: Build release binaries
+        run: cargo build --release --locked --target ${{ matrix.target }} -p alloy-cli -p assay
 
       - name: Stage artifact
         shell: bash
-        run: mv "../../target/${{ matrix.target }}/release/${{ matrix.bin }}" "${{ matrix.artifact }}"
+        run: |
+          mkdir staged
+          for tool in alloy assay; do
+            mv "target/${{ matrix.target }}/release/$tool${{ matrix.exe }}" \
+               "staged/$tool-${{ matrix.platform }}${{ matrix.exe }}"
+          done
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: apps/cli/${{ matrix.artifact }}
+          name: ${{ matrix.platform }}
+          path: staged/
 
   release:
     name: Publish GitHub Release
@@ -118,11 +116,13 @@ jobs:
           find dist -type f -exec cp {} release/ \;
           cd release
 
-          # Homebrew needs tarballs (raw binaries don't unpack reliably); each
-          # archive holds the single artifact-named binary, no path prefix.
-          for name in alloy-darwin-arm64 alloy-darwin-x64 alloy-linux-x64; do
-            tar -czf "$name.tar.gz" "$name"
-            rm "$name"
+          # Homebrew needs tarballs (raw binaries don't unpack reliably). Each
+          # archive is named for alloy and holds both tools, named for their
+          # platform, with no path prefix. Artifacts do not keep file modes.
+          for platform in darwin-arm64 darwin-x64 linux-x64; do
+            chmod +x "alloy-$platform" "assay-$platform"
+            tar -czf "alloy-$platform.tar.gz" "alloy-$platform" "assay-$platform"
+            rm "alloy-$platform" "assay-$platform"
           done
 
           sha256sum ./* > SHA256SUMS.txt
@@ -144,6 +144,7 @@ jobs:
             release/alloy-darwin-x64.tar.gz
             release/alloy-linux-x64.tar.gz
             release/alloy-windows-x64.exe
+            release/assay-windows-x64.exe
             release/SHA256SUMS.txt
           generate_release_notes: true
 
@@ -163,7 +164,8 @@ jobs:
           # rolling "latest".
           for prefix in "v$version" latest; do
             for f in alloy-darwin-arm64.tar.gz alloy-darwin-x64.tar.gz \
-                     alloy-linux-x64.tar.gz alloy-windows-x64.exe SHA256SUMS.txt; do
+                     alloy-linux-x64.tar.gz alloy-windows-x64.exe \
+                     assay-windows-x64.exe SHA256SUMS.txt; do
               aws s3 cp "release/$f" "s3://$S3_BUCKET/$prefix/$f"
             done
           done
@@ -197,7 +199,7 @@ jobs:
           # frozen_string_literal: true
 
           class Alloy < Formula
-            desc "Thin-client CLI for capturing and refining engineering intent"
+            desc "Capture engineering intent, and check that a codebase holds it"
             homepage "https://github.com/svetzal/alloy"
             version "${VERSION}"
             license "LicenseRef-Proprietary"
@@ -209,6 +211,7 @@ jobs:
 
                 def install
                   bin.install "alloy-darwin-arm64" => "alloy"
+                  bin.install "assay-darwin-arm64" => "assay"
                 end
               end
 
@@ -218,6 +221,7 @@ jobs:
 
                 def install
                   bin.install "alloy-darwin-x64" => "alloy"
+                  bin.install "assay-darwin-x64" => "assay"
                 end
               end
             end
@@ -229,12 +233,14 @@ jobs:
 
                 def install
                   bin.install "alloy-linux-x64" => "alloy"
+                  bin.install "assay-linux-x64" => "assay"
                 end
               end
             end
 
             test do
               assert_match version.to_s, shell_output("#{bin}/alloy --version")
+              assert_match version.to_s, shell_output("#{bin}/assay --version")
             end
           end
           FORMULA

@@ -39,12 +39,13 @@ cargo build --release      # verify the optimized binary builds
 
 ## Versioning & releases
 
-- **`apps/cli/Cargo.toml` is the single source of truth** for the version
-  `alloy --version` reports. Always `cargo build` after bumping it so the
+- **`[workspace.package]` in the root `Cargo.toml` is the single source of
+  truth** for the version that `alloy --version` and `assay --version` report.
+  The two are released together. Always `cargo build` after bumping it so the
   root `Cargo.lock` updates in the same commit.
 - A pushed `vX.Y.Z` tag triggers `.github/workflows/release.yml`, which
-  verifies the tag matches `apps/cli/Cargo.toml`, cross-compiles the
-  per-platform binaries, publishes a GitHub Release, mirrors assets to
+  verifies the tag matches that version, cross-compiles both tools for each
+  platform, publishes a GitHub Release, mirrors assets to
   `s3://alloy-releases/`, and updates the Homebrew formula. See
   `README.md` → Releases for the full pipeline and required secrets.
 
