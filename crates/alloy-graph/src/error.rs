@@ -45,6 +45,10 @@ pub enum Error {
     /// A command was refused. The message is written for the person editing.
     #[error("{0}")]
     Command(String),
+    /// What was asked for is missing or cannot be read. The message is written
+    /// for the person who asked.
+    #[error("{0}")]
+    Reading(String),
     /// The store failed.
     #[error("store: {0}")]
     Store(String),

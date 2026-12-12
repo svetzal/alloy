@@ -24,8 +24,8 @@ use crate::{
 pub use cases::{CaseView, StandingCounts, ThreatView};
 use chrono::{DateTime, Utc};
 pub use codebase::{
-    CodebaseView, Decision, FindingView, Measure, MeasureValue, Method, ObservationView, Outcome,
-    Standing, StandingGroup, StandingKind,
+    CodebaseView, Decision, Doubt, FindingView, Measure, MeasureValue, Method, ObservationView,
+    Outcome, Standing, StandingGroup, StandingKind,
 };
 use describe::Sentence;
 use oxigraph::model::{NamedNode, Term};

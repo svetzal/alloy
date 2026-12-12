@@ -278,6 +278,16 @@ fn assessor(report: &Value) -> String {
     version.map_or_else(|| "cmv".into(), |version| format!("cmv {version}"))
 }
 
+/// The name of a verifier and its version, from the name it goes by.
+pub(crate) fn name_and_version(assessor: &str) -> (&str, Option<&str>) {
+    match assessor.rsplit_once(' ') {
+        Some((name, version)) if version.starts_with(|c: char| c.is_ascii_digit()) => {
+            (name, Some(version))
+        }
+        _ => (assessor, None),
+    }
+}
+
 /// The atlas revision the checks were read at.
 fn atlas_revision(report: &Value) -> Option<String> {
     let atlas = report.get("atlas");
@@ -442,6 +452,13 @@ pub fn draft(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_version_is_split_from_a_verifiers_name_only_when_there_is_one() {
+        assert_eq!(name_and_version("cmv 3.4.0"), ("cmv", Some("3.4.0")));
+        assert_eq!(name_and_version("cmv"), ("cmv", None));
+        assert_eq!(name_and_version("the review bot"), ("the review bot", None));
+    }
 
     #[test]
     fn a_signal_name_becomes_the_words_for_one_thing() {

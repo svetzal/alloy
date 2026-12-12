@@ -4,9 +4,15 @@
 //! Standing is worked out, never stored. It comes from two recorded things:
 //! the stance of the codebase's own intent, and the observation of the
 //! intent. A codebase keeps one observation of each intent: the latest.
-use super::{ClaimKind, ClaimRef, DomainModel, T, Text, cmv};
-use crate::Revision;
-use chrono::{DateTime, Utc};
+use super::{
+    ClaimKind, ClaimRef, DomainModel, T, Text, cmv,
+    resolve::{Tree, Verdict},
+};
+use crate::{
+    Revision,
+    vocab::{self, Kind},
+};
+use chrono::{DateTime, NaiveDate, Utc};
 use oxigraph::model::{NamedNode, Term};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -207,6 +213,34 @@ impl FindingView {
     }
 }
 
+/// A reason not to rely on what an observation found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Doubt {
+    /// The intent asks something else now than it did when it was checked.
+    IntentChanged,
+    /// The check code has changed since, or cannot be compared.
+    OlderCheckCode,
+    /// The catalogue the check was read from had changes not yet committed.
+    UncommittedCatalogue,
+}
+
+impl Doubt {
+    /// The doubt as a sentence.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Self::IntentChanged => {
+                "This is what was found of the intent as it was then. Nobody has checked the intent as it is now."
+            }
+            Self::OlderCheckCode => {
+                "The check code in the catalogue has changed since, or cannot be compared with the code that was used."
+            }
+            Self::UncommittedCatalogue => {
+                "The check was read from a catalogue with changes not yet committed, so it may not be the check in any revision."
+            }
+        }
+    }
+}
+
 /// One time someone or something looked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationView {
@@ -229,6 +263,9 @@ pub struct ObservationView {
     pub fingerprint: Option<String>,
     /// Where the atlas stood when the intent and its check were read.
     pub atlas_revision: Option<Revision>,
+    /// True when the atlas had changes not yet committed when it was read, and
+    /// no later commit is known to be what was read.
+    pub atlas_uncommitted: bool,
     /// The fingerprint of the atlas's check code, kept the same way.
     pub atlas_fingerprint: Option<String>,
     /// The fingerprint of what the intent asked of the codebase when this
@@ -287,6 +324,30 @@ impl ObservationView {
             text.push_str(&format!(" {who}."));
         }
         text
+    }
+
+    /// Every reason not to rely on what was found. Empty when the check still
+    /// counts.
+    pub fn doubts(&self) -> Vec<Doubt> {
+        [
+            (self.intent_changed, Doubt::IntentChanged),
+            (self.stale, Doubt::OlderCheckCode),
+            (self.atlas_uncommitted, Doubt::UncommittedCatalogue),
+        ]
+        .into_iter()
+        .filter_map(|(applies, doubt)| applies.then_some(doubt))
+        .collect()
+    }
+
+    /// The tool or person that looked, and the tool's version when its name
+    /// carries one.
+    pub fn verifier(&self) -> Option<(&str, Option<&str>)> {
+        let by = self.by.as_deref()?;
+        Some(if self.method == Some(Method::ToolRun) {
+            cmv::name_and_version(by)
+        } else {
+            (by, None)
+        })
     }
 
     /// True when the note is what a reader of a list needs first: the check
@@ -417,6 +478,10 @@ pub struct Standing {
     pub stale: bool,
     /// The recorded decision.
     pub stance: Option<Decision>,
+    /// Who recorded the decision.
+    pub decided_by: Option<String>,
+    /// The day the decision was recorded.
+    pub decided_on: Option<NaiveDate>,
     /// Who recorded the decision and when, in a sentence.
     pub decided: Option<String>,
     /// What the codebase expects that makes the intent matter here, or not
@@ -692,6 +757,11 @@ impl DomainModel {
         let atlas_revision = pointer(self, iri, &T.at_atlas_revision, &T.next_after_atlas_revision);
         let atlas_fingerprint = words(self, iri, &T.atlas_tree_fingerprint);
         let loaded = self.context.atlas_revision.as_ref();
+        let atlas_matched = self.context.resolutions.iter().any(|resolution| {
+            resolution.observation == *iri
+                && resolution.tree == Tree::Atlas
+                && matches!(resolution.verdict, Verdict::Resolved(_))
+        });
         let intent_fingerprint = words(self, iri, &T.intent_fingerprint);
         let intent_changed = !self.made_of_what_is_asked(iri);
         let mut measures: Vec<(String, Measure)> = self
@@ -743,6 +813,8 @@ impl DomainModel {
             revision: pointer(self, iri, &T.at_revision, &T.next_after_revision),
             fingerprint: words(self, iri, &T.tree_fingerprint),
             stale: self.check_code_differs(atlas_revision.as_ref(), atlas_fingerprint.as_deref()),
+            atlas_uncommitted: !atlas_matched
+                && atlas_revision.as_ref().is_some_and(|read| !read.is_clean()),
             atlas_fingerprint,
             intent_fingerprint,
             intent_changed,
@@ -767,15 +839,21 @@ impl DomainModel {
         }
     }
 
+    fn decided_by(&self, local: &NamedNode) -> Option<String> {
+        self.nodes(local, &T.attributed_to)
+            .next()
+            .and_then(|who| self.recorded_name(who))
+    }
+
+    fn decided_on(&self, local: &NamedNode) -> Option<NaiveDate> {
+        words(self, local, &T.decided_on)
+            .and_then(|text| NaiveDate::parse_from_str(&text, "%Y-%m-%d").ok())
+    }
+
     /// Who recorded a decision and when, in a sentence.
     fn decided(&self, local: &NamedNode) -> Option<String> {
-        let by = self
-            .nodes(local, &T.attributed_to)
-            .next()
-            .and_then(|who| self.recorded_name(who));
-        let on = words(self, local, &T.decided_on)
-            .and_then(|text| chrono::NaiveDate::parse_from_str(&text, "%Y-%m-%d").ok())
-            .map(|date| date.format("%-d %b %Y").to_string());
+        let by = self.decided_by(local);
+        let on = self.decided_on(local).map(|date| date.format("%-d %b %Y").to_string());
         let inferred = self.nodes(local, &T.derived_from).any(|from| self.is_observation(from));
         let mut who = String::new();
         if let Some(by) = by {
@@ -856,6 +934,8 @@ impl DomainModel {
             kind,
             stale: observation.as_ref().is_some_and(|observation| observation.stale),
             stance,
+            decided_by: local.and_then(|local| self.decided_by(local)),
+            decided_on: local.and_then(|local| self.decided_on(local)),
             decided: local.and_then(|local| self.decided(local)),
             expectations: claims(&T.rests_on, ClaimKind::Expectation),
             threats: claims(&T.rests_on, ClaimKind::Threat),
@@ -885,7 +965,11 @@ impl DomainModel {
                 .get_or_insert(local.clone());
         }
         for (subject, observations) in self.observed() {
-            if self.is_intent(&subject) {
+            // An observation can be of a claim, which does not stand. One of an
+            // intent the atlas no longer has still says what was found.
+            let of_an_intent = self.is_intent(&subject)
+                || matches!(vocab::split(&subject), Some((Kind::Intent, _)));
+            if of_an_intent {
                 found.entry(subject).or_default().1 =
                     observations.first().map(|latest| self.observation(latest));
             }
@@ -972,6 +1056,7 @@ mod tests {
             atlas_fingerprint: None,
             intent_fingerprint: None,
             intent_changed: false,
+            atlas_uncommitted: false,
             pointer_notes: vec![],
             stale: false,
             exact: false,

@@ -6,8 +6,8 @@ mod common;
 use alloy_graph::{
     Draft, Error, GraphStore, Revision, TreeEntry,
     domain::{
-        ClaimKind, Decision, DomainModel, Measure, MeasureValue, Outcome, Standing, StandingGroup,
-        StandingKind,
+        ClaimKind, Decision, DomainModel, Doubt, Measure, MeasureValue, Outcome, Standing,
+        StandingGroup, StandingKind,
         cmv::{self, AtlasStood, Options},
         commands::{Command, FindingInput, IntentField, stage},
         resolve::{Tree, Verdict},
@@ -1771,6 +1771,8 @@ fn the_atlas_pointer_keeps_a_fingerprint_only_when_the_loaded_atlas_stands_for_t
         ..unsaved_atlas.clone()
     });
     assert!(world.store.resolutions().iter().all(|r| r.verdict == Verdict::Differs));
+    let doubts = |world: &World| world.standing(&rust()).observation.unwrap().doubts();
+    assert!(doubts(&world).contains(&Doubt::UncommittedCatalogue));
     // Only the validators count, so a later commit with the same ones
     // resolves it, whatever else it changed.
     world.reopen_as(FixedRevision {
@@ -1778,6 +1780,7 @@ fn the_atlas_pointer_keeps_a_fingerprint_only_when_the_loaded_atlas_stands_for_t
         commits: vec![("bbb222", ATLAS_COMMIT, atlas_files("c4ec", "ed17ed"))],
         ..unsaved_atlas
     });
+    assert_eq!(doubts(&world), [], "the commit that was read is known");
     let draft = world.store.resolve_draft().unwrap();
     world.store.commit(&draft).unwrap();
     let text = world.file("observations.ttl");
