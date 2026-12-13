@@ -16,7 +16,7 @@
 observation:alloy.craftsperson.cover-edge-cases-and-failure-paths a o:Observation ;
     o:of intent:craftsperson.cover-edge-cases-and-failure-paths ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:248d24652c3cef34897ad075a873581e6337530b0eb033e9d96f30798fc91842" ;
     o:answers evidence:craftsperson.cover-edge-cases-and-failure-paths.2 ;
@@ -24,8 +24,8 @@ observation:alloy.craftsperson.cover-edge-cases-and-failure-paths a o:Observatio
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
-    o:note "none of the 484 test(s) accepts just any failure. A check cannot tell which edge cases and failures matter here, or whether a test covers them." ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
+    o:note "none of the 493 test(s) accepts just any failure. A check cannot tell which edge cases and failures matter here, or whether a test covers them." ;
     o:hasMeasure measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.1 ,
         measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 .
 
@@ -35,12 +35,12 @@ measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.1 a o:Measure ;
 
 measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 a o:Measure ;
     o:name "tests" ;
-    o:value 484 .
+    o:value 493 .
 
 observation:alloy.craftsperson.rust.centralize-curated-lint-policy a o:Observation ;
     o:of intent:craftsperson.rust.centralize-curated-lint-policy ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:f56b23d696c141b00bff48a71909da86e3a98f9a3dbec1daf1bc29e1694d569a" ;
     o:answers evidence:craftsperson.rust.centralize-curated-lint-policy.2 ;
@@ -48,7 +48,7 @@ observation:alloy.craftsperson.rust.centralize-curated-lint-policy a o:Observati
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.centralize-curated-lint-policy.1 ,
         measure:alloy.craftsperson.rust.centralize-curated-lint-policy.2 ,
         measure:alloy.craftsperson.rust.centralize-curated-lint-policy.3 ,
@@ -83,7 +83,7 @@ measure:alloy.craftsperson.rust.centralize-curated-lint-policy.6 a o:Measure ;
 observation:alloy.craftsperson.rust.compile-public-documentation a o:Observation ;
     o:of intent:craftsperson.rust.compile-public-documentation ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:68bfec96d7b6b7cc0f26ee69f16b64cbb1448e367564b9573107ae269198c7b9" ;
     o:answers evidence:craftsperson.rust.compile-public-documentation.2 ;
@@ -91,7 +91,7 @@ observation:alloy.craftsperson.rust.compile-public-documentation a o:Observation
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.compile-public-documentation.1 ,
         measure:alloy.craftsperson.rust.compile-public-documentation.2 ,
         measure:alloy.craftsperson.rust.compile-public-documentation.3 ,
@@ -112,7 +112,7 @@ measure:alloy.craftsperson.rust.compile-public-documentation.3 a o:Measure ;
 
 measure:alloy.craftsperson.rust.compile-public-documentation.4 a o:Measure ;
     o:name "public items" ;
-    o:value 416 .
+    o:value 420 .
 
 measure:alloy.craftsperson.rust.compile-public-documentation.5 a o:Measure ;
     o:name "undocumented public items" ;
@@ -135,7 +135,7 @@ observation:alloy.craftsperson.rust.isolate-functional-core-from-effects a o:Obs
 observation:alloy.craftsperson.rust.prefer-fakes-at-boundaries a o:Observation ;
     o:of intent:craftsperson.rust.prefer-fakes-at-boundaries ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:57f82a6acbd08c3be4d776e3419c979b5b78c974c6aab24b056e63833ae172a0" ;
     o:answers evidence:craftsperson.rust.prefer-fakes-at-boundaries.2 ;
@@ -143,7 +143,7 @@ observation:alloy.craftsperson.rust.prefer-fakes-at-boundaries a o:Observation ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
     o:note "3 of 3 owned trait(s) have a fake. A check cannot tell whether the tests use the fakes well, or whether a trait without one needs it." ;
     o:hasMeasure measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.1 ,
         measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.2 .
@@ -159,7 +159,7 @@ measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.2 a o:Measure ;
 observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries a o:Observation ;
     o:of intent:craftsperson.rust.put-gateways-at-effect-boundaries ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:c660e8ce0f0c68d21cd2dcd1d891304b86dfdfee4b98abe1f7425ff000010e8b" ;
     o:answers evidence:craftsperson.rust.put-gateways-at-effect-boundaries.2 ;
@@ -167,7 +167,7 @@ observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries a o:Observ
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.1 ,
         measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.2 ,
         measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.3 ,
@@ -183,7 +183,7 @@ measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.2 a o:Measure 
 
 measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.3 a o:Measure ;
     o:name "effectful modules" ;
-    o:value 23 .
+    o:value 22 .
 
 measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.4 a o:Measure ;
     o:name "trait implementations" ;
@@ -192,7 +192,7 @@ measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.4 a o:Measure 
 observation:alloy.craftsperson.rust.use-purpose-specific-test-layers a o:Observation ;
     o:of intent:craftsperson.rust.use-purpose-specific-test-layers ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:3d297368748e46ec3b6d0b2724e756cb8763b5a1899989d97f4e64d25db83f70" ;
     o:answers evidence:craftsperson.rust.use-purpose-specific-test-layers.2 ;
@@ -200,7 +200,7 @@ observation:alloy.craftsperson.rust.use-purpose-specific-test-layers a o:Observa
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
     o:note "unit tests and integration tests are both present, and no test under src was found to call the file system, the network, another process, the clock, sleep or randomness itself. A check cannot tell whether each behavior is tested in the layer that suits it, or whether the code a test runs reaches outside." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.1 ,
         measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.2 ,
@@ -217,7 +217,7 @@ measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.2 a o:Measure ;
 
 measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.3 a o:Measure ;
     o:name "inline unit modules" ;
-    o:value 23 .
+    o:value 25 .
 
 measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.4 a o:Measure ;
     o:name "integration test files" ;
@@ -226,7 +226,7 @@ measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.4 a o:Measure ;
 observation:alloy.craftsperson.rust.use-results-for-recoverable-library-errors a o:Observation ;
     o:of intent:craftsperson.rust.use-results-for-recoverable-library-errors ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:202e2224b12c40cee4e435056c94de4911c6655a0bd10bb1455282ce184843ca" ;
     o:answers evidence:craftsperson.rust.use-results-for-recoverable-library-errors.2 ;
@@ -234,7 +234,7 @@ observation:alloy.craftsperson.rust.use-results-for-recoverable-library-errors a
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
     o:note "95 public function(s) return a Result, and no unwrap, expect or panicking macro outside test code lacks a stated reason. 0 place(s) rest on a stated reason why the code cannot fail. A check cannot tell whether a stated reason is true, or whether a failure the caller should hear about is dropped or replaced by a default." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.1 ,
         measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.2 ,
@@ -314,7 +314,7 @@ measure:alloy.craftsperson.rust.use-structured-tracing.8 a o:Measure ;
 observation:alloy.craftsperson.test-observable-behavior a o:Observation ;
     o:of intent:craftsperson.test-observable-behavior ;
     o:inCodebase codebase:alloy ;
-    o:atRevision "da314427335a58b5c52c40eabd04e48e03acd03d" ;
+    o:atRevision "d4d9ed7c50666183797ab5bba2f819f4411ed2c9" ;
     o:atAtlasRevision "b2f1ca7c78e3cb74983d4fbfca6a91b9a91c9131" ;
     o:intentFingerprint "sha256:98d15650f8ff9a437afabf47e64e7ef2e5eb89c0ce04405c653f0c23b6001639" ;
     o:answers evidence:craftsperson.test-observable-behavior.2 ;
@@ -322,14 +322,14 @@ observation:alloy.craftsperson.test-observable-behavior a o:Observation ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-13T03:16:12Z"^^xsd:dateTime ;
-    o:note "each of the 484 test(s) can fail on an outcome. A check cannot tell whether a test asserts the behavior that matters, or only how the code is built." ;
+    o:observedAt "2026-12-13T17:12:26Z"^^xsd:dateTime ;
+    o:note "each of the 493 test(s) can fail on an outcome. A check cannot tell whether a test asserts the behavior that matters, or only how the code is built." ;
     o:hasMeasure measure:alloy.craftsperson.test-observable-behavior.1 ,
         measure:alloy.craftsperson.test-observable-behavior.2 .
 
 measure:alloy.craftsperson.test-observable-behavior.1 a o:Measure ;
     o:name "tests" ;
-    o:value 484 .
+    o:value 493 .
 
 measure:alloy.craftsperson.test-observable-behavior.2 a o:Measure ;
     o:name "tests that assert nothing" ;
