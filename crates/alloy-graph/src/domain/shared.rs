@@ -29,15 +29,17 @@ pub struct NewClaim {
     pub text: String,
     /// The broader threats it is a case of, when it is a threat.
     pub case_of: Vec<NamedNode>,
+    /// The threats that are cases of it from the start, when it is a threat.
+    pub cases: Vec<NamedNode>,
 }
 
 /// How many words of a claim its proposed name has at most.
 const NAME_WORDS: usize = 5;
 
 /// Words that say little in a name.
-const SMALL_WORDS: [&str; 24] = [
+const SMALL_WORDS: [&str; 25] = [
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "for", "from", "in", "is", "it", "its",
-    "of", "on", "or", "that", "the", "to", "what", "when", "with",
+    "of", "on", "or", "that", "the", "to", "what", "when", "will", "with",
 ];
 
 /// The folder that is proposed for the first claims of a catalogue.
@@ -54,6 +56,17 @@ fn link_of(kind: ClaimKind) -> &'static NamedNode {
 /// True for a claim that has a file of its own in the catalogue.
 pub(super) fn stands_alone(claim: &NamedNode) -> bool {
     vocab::shared_claim_key(claim).is_some()
+}
+
+/// Refuse a link between threats when one end is something else.
+fn only_a_threat(kind: ClaimKind, text: &str) -> Result<(), Error> {
+    if kind == ClaimKind::Threat {
+        return Ok(());
+    }
+    refuse(format!(
+        "Only a threat can be a case of another threat. '{text}' is {}.",
+        kind.noun()
+    ))
 }
 
 fn folder(key: &str) -> &str {
@@ -182,6 +195,19 @@ impl Stager<'_> {
         for broader in &new.case_of {
             self.check_case(new.kind, &text, broader)?;
             self.add(&claim, &T.case_of, broader.clone());
+        }
+        for case in &new.cases {
+            let (kind, case_text) = self.claim(case)?;
+            for (kind, text) in [(kind, &case_text), (new.kind, &text)] {
+                only_a_threat(kind, text)?;
+            }
+            let narrower = self.model.all_cases(case);
+            if new.case_of.iter().any(|broader| broader == case || narrower.contains(broader)) {
+                return refuse(format!(
+                    "'{text}' cannot be a case of '{case_text}' and have it as a case."
+                ));
+            }
+            self.add(case, &T.case_of, claim.clone());
         }
         Ok(claim)
     }
@@ -388,12 +414,7 @@ impl Stager<'_> {
     ) -> Result<String, Error> {
         let (broader_kind, broader_text) = self.claim(broader)?;
         for (kind, text) in [(kind, text), (broader_kind, &broader_text)] {
-            if kind != ClaimKind::Threat {
-                return refuse(format!(
-                    "Only a threat can be a case of another threat. '{text}' is {}.",
-                    kind.noun()
-                ));
-            }
+            only_a_threat(kind, text)?;
         }
         if !stands_alone(broader) {
             return refuse(format!(

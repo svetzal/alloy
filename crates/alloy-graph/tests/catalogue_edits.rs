@@ -1475,7 +1475,8 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
         }
     }
 
-    let mut fractions = 0;
+    let claim_files = files_of(&desk.inputs.atlas.join("claims"));
+    let (mut fractions, mut still_cases) = (0, 0);
     let (mut made, mut lines) = (BTreeMap::new(), BTreeMap::new());
     for round in &rounds {
         let mut waiting: Vec<_> = round.iter().collect();
@@ -1513,11 +1514,22 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
             desk.store.commit(&back).unwrap();
             for (key, edit) in &held {
                 let (text, original) = (desk.text(key), &originals[key]);
-                if text != *original {
+                if text == *original {
+                    continue;
+                }
+                std::fs::write(desk.path(key), original).unwrap();
+                if edit.0 == "threat" && without_cases(&text) == without_cases(original) {
+                    // All of them used one claim for a while, so it was a case of
+                    // everything that each of their threats is a case of. Each
+                    // threat stays a case of what the claim was a case of.
+                    still_cases += 1;
+                } else {
                     assert_eq!((edit.0, &text), ("confidence", &with_a_fraction(original)));
                     fractions += 1;
-                    std::fs::write(desk.path(key), original).unwrap();
                 }
+            }
+            for (path, text) in &claim_files {
+                std::fs::write(path, text).unwrap();
             }
             waiting = later;
             desk.reopen();
@@ -1525,7 +1537,23 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     }
     println!("{} records. Edits, each then put back: {made:?}", keys.len());
     println!("Byte for byte, except {fractions} whole numbers that now have a fraction.");
+    println!("{still_cases} threats that stay a case of what the claim they used was a case of.");
     println!("Lines that went or came, and in how many edits: {lines:?}");
+}
+
+/// The files in the folders of a folder, with their text.
+fn files_of(folder: &Path) -> Vec<(PathBuf, String)> {
+    let entries = |folder: &Path| std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path());
+    let files = entries(folder).flat_map(|folder| entries(&folder).collect::<Vec<_>>());
+    files
+        .map(|file| (file.clone(), std::fs::read_to_string(file).unwrap()))
+        .collect()
+}
+
+/// The text of a record without the line that names broader threats.
+fn without_cases(text: &str) -> String {
+    let lines = text.lines().filter(|line| !line.starts_with("threat_case_of"));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// True when an edit is about this intent too.

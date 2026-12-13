@@ -59,6 +59,7 @@ fn new_claim(key: &str, text: &str, case_of: &[&str]) -> Command {
         kind: ClaimKind::Threat,
         text: text.into(),
         case_of: case_of.iter().map(|key| shared(key)).collect(),
+        cases: vec![],
     }))
 }
 
@@ -753,6 +754,43 @@ fn a_claim_needs_a_name_in_a_folder_that_is_free() {
     assert_eq!(
         desk.refuses(new_claim(PURPOSE, "Something.", &[])),
         "The catalogue has claims/comprehension/purpose.toml already. Choose another name."
+    );
+}
+
+#[test]
+fn a_new_threat_has_its_cases_from_the_start() {
+    let mut desk = Desk::new();
+    let new = |kind, case_of: &[&str], cases: &[NamedNode]| {
+        Command::CreateClaim(Box::new(NewClaim {
+            key: "general/cost".into(),
+            kind,
+            text: "Change costs too much.".into(),
+            case_of: case_of.iter().map(|key| shared(key)).collect(),
+            cases: cases.to_vec(),
+        }))
+    };
+    let cases = [shared(UNDERSTANDING), own(GENERAL, "threat")];
+    for (kind, case_of, cases, why) in [
+        (ClaimKind::Cost, &[][..], &cases[..], "Only a threat can be a case"),
+        (
+            ClaimKind::Threat,
+            &[],
+            &[own(GENERAL, "tradeoff")],
+            "Only a threat can be a case",
+        ),
+        (ClaimKind::Threat, &[PURPOSE], &cases, "and have it as a case"),
+    ] {
+        let refusal = desk.refuses(new(kind, case_of, cases));
+        assert!(refusal.contains(why), "{refusal}");
+    }
+    let mut saved = desk.save(&[new(ClaimKind::Threat, &[], &cases)]);
+    assert_eq!(saved.remove(1).0, "claims/general/cost.toml");
+    assert_eq!(
+        saved,
+        [
+            lines("claims/comprehension/understanding.toml", &["+case_of = [\"general/cost\"]"]),
+            lines(&record(GENERAL), &["+threat_case_of = [\"general/cost\"]"]),
+        ]
     );
 }
 

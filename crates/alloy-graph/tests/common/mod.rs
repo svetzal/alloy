@@ -460,6 +460,7 @@ impl Desk {
             kind,
             text: text.into(),
             case_of: vec![],
+            cases: vec![],
         })))
         .unwrap()
     }

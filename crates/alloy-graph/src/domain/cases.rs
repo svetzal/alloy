@@ -147,11 +147,14 @@ impl DomainModel {
 
     /// The threats that a threat can be marked as a case of: every threat that
     /// stands on its own but itself, the ones it is marked with already, and
-    /// its own cases.
+    /// its own cases. The ones with the most cases come first.
     pub fn possible_broader(&self, threat: &NamedNode) -> Vec<&ClaimRow> {
         let mut left_out = self.all_cases(threat);
         left_out.extend(self.broader_than(threat));
-        self.other_threats(threat, &left_out).filter(|row| row.stands_alone).collect()
+        let mut broader: Vec<&ClaimRow> =
+            self.other_threats(threat, &left_out).filter(|row| row.stands_alone).collect();
+        broader.sort_by_key(|row| std::cmp::Reverse(row.cases));
+        broader
     }
 
     /// The threats that can be marked as a case of a threat. There are none
