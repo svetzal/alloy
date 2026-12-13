@@ -97,8 +97,8 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let repository = repository.map(|copy| copy(dir.path()));
         let store = match &repository {
-            Some(root) => common::build_with_repo(root, 7),
-            None => common::build_fixture(7),
+            Some(root) => common::build_with_repo(root),
+            None => common::build_fixture(),
         };
         Self {
             _dir: dir,
@@ -426,7 +426,7 @@ claim:craftsperson.rust.isolate-functional-core.threat
 "#,
         )],
     );
-    let store = common::build_with_repo(&root, 7);
+    let store = common::build_with_repo(&root);
     assert!(common::ask(&store, "ASK { ?a k:caseOf ?b . ?b k:caseOf ?a FILTER (?a != ?b) }"));
     let model = store.domain().unwrap();
     for (key, other) in [(GENERAL, LEAKS), (RUST, TANGLED)] {

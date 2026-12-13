@@ -60,7 +60,7 @@ impl std::ops::DerefMut for World {
 
 impl World {
     fn new() -> Self {
-        Self(Desk::new(common::build_fixture(7)))
+        Self(Desk::new(common::build_fixture()))
     }
 
     /// The sentences a command gives when staged alone.
@@ -117,7 +117,7 @@ fn an_intent_view_reads_every_section_of_a_full_record() {
     assert_eq!(view.project.as_deref(), Some("fixture"));
     assert_eq!(view.applies_to, ["docs/core.md", "docs/shell.md"]);
     assert_eq!(view.imported_from.as_deref(), Some("craftsperson/isolate-functional-core"));
-    assert!(view.issues.is_empty() && view.history.is_empty());
+    assert!(view.issues.is_empty());
     assert_eq!(view.title.origin, Origin::Imported);
 }
 

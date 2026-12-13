@@ -7,7 +7,7 @@ use alloy_graph::{
 use common::{INTENT, RUST_INTENT, SPARSE, ask, column};
 
 fn store() -> GraphStore {
-    common::build_fixture(1)
+    common::build_fixture()
 }
 
 #[test]
@@ -255,11 +255,10 @@ fn a_missing_atlas_is_an_error() {
     let result = GraphStore::build(
         &alloy_graph::Inputs {
             atlas: dir.path().join("nowhere"),
-            journal: None,
             editable: false,
             repository: None,
         },
-        common::environment(1),
+        common::environment(),
     );
     assert!(matches!(result, Err(Error::Io { .. })));
 }

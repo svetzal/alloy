@@ -62,7 +62,7 @@ impl World {
             &[("records.ttl", turtle)]
         };
         let root = repo_with(dir.path(), files);
-        let store = build_from(&atlas, &root, 7, revisions);
+        let store = build_from(&atlas, &root, revisions);
         Self {
             _dir: dir,
             atlas,
@@ -78,7 +78,7 @@ impl World {
     }
 
     fn reopen_as(&mut self, revisions: FixedRevision) {
-        self.store = build_from(&self.atlas, &self.root, 8, revisions);
+        self.store = build_from(&self.atlas, &self.root, revisions);
     }
 
     fn model(&self) -> DomainModel {

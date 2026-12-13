@@ -146,7 +146,6 @@ impl Desk {
             dir,
             Inputs {
                 atlas,
-                journal: None,
                 editable: true,
                 repository: Some(root),
             },
@@ -154,7 +153,7 @@ impl Desk {
     }
 
     fn open(dir: tempfile::TempDir, inputs: Inputs) -> Self {
-        let store = GraphStore::build(&inputs, environment(7)).unwrap();
+        let store = GraphStore::build(&inputs, environment()).unwrap();
         Self {
             dir,
             inputs,
@@ -177,7 +176,7 @@ impl Desk {
     }
 
     fn reopen(&mut self) {
-        self.store = GraphStore::build(&self.inputs, environment(8)).unwrap();
+        self.store = GraphStore::build(&self.inputs, environment()).unwrap();
     }
 
     fn model(&self) -> DomainModel {
@@ -1371,7 +1370,6 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     }
     let inputs = Inputs {
         atlas,
-        journal: None,
         editable: true,
         repository: None,
     };

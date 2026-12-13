@@ -20,11 +20,9 @@ mod without_record;
 use crate::{
     Revision,
     edit::Draft,
-    journal::ChangeSet,
     vocab::{self, Kind},
 };
 pub use cases::{CaseView, StandingCounts, ThreatView};
-use chrono::{DateTime, Utc};
 pub use codebase::{
     CodebaseView, Decision, Doubt, FindingView, LeftOut, Measure, MeasureValue, Method,
     ObservationView, Outcome, Standing, StandingGroup, StandingKind, StandingState,
@@ -36,7 +34,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, LazyLock},
 };
-use uuid::Uuid;
 pub(crate) use without_record::folders_of_key;
 pub use without_record::{NoRecordReason, WithoutRecord};
 
@@ -217,13 +214,6 @@ pub const GENERAL: &str = "general";
 pub enum Origin {
     /// Imported from the atlas and unchanged since.
     Imported,
-    /// Added or changed in Alloy.
-    Edited {
-        /// Who saved the edit.
-        by: String,
-        /// When it was saved.
-        at: DateTime<Utc>,
-    },
     /// Changed in Alloy and not saved yet.
     Pending,
     /// One of the open repository's own records.
@@ -673,17 +663,6 @@ impl ClaimIssue {
     }
 }
 
-/// One saved edit that touched a resource, for its history.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HistoryLine {
-    /// When it was saved.
-    pub when: DateTime<Utc>,
-    /// Who saved it.
-    pub who: String,
-    /// What changed.
-    pub text: String,
-}
-
 /// Everything an intent page shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntentView {
@@ -737,8 +716,6 @@ pub struct IntentView {
     pub imported_from: Option<String>,
     /// How it stands in the open codebase. `None` when no repository is open.
     pub here: Option<Standing>,
-    /// Saved edits that touched it, newest first.
-    pub history: Vec<HistoryLine>,
     /// What needs attention.
     pub issues: Vec<IntentIssue>,
 }
@@ -782,8 +759,6 @@ pub struct ClaimView {
     pub merged_from: usize,
     /// True when some of it was imported from the atlas.
     pub imported: bool,
-    /// Saved edits that touched it, newest first.
-    pub history: Vec<HistoryLine>,
     /// What needs attention.
     pub issues: Vec<ClaimIssue>,
 }
@@ -882,21 +857,6 @@ pub struct TwinGroup {
     pub exact: bool,
 }
 
-/// One saved edit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ActivityEntry {
-    /// The change set. Shown only in the details of the Activity page.
-    pub id: Uuid,
-    /// When it was saved.
-    pub when: DateTime<Utc>,
-    /// Who saved it.
-    pub who: String,
-    /// The author's note.
-    pub note: Option<String>,
-    /// What changed, in sentences.
-    pub sentences: Vec<Sentence>,
-}
-
 /// What needs attention across the whole atlas.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Overview {
@@ -934,19 +894,15 @@ pub(crate) type Facts = HashMap<NamedNode, Vec<Fact>>;
 #[derive(Debug, Clone, Default)]
 pub struct DomainModel {
     facts: Facts,
-    change_sets: Arc<Vec<ChangeSet>>,
     context: Arc<Context>,
     codebase: Option<CodebaseView>,
     /// For each resource, the subjects and predicates that point at it.
     incoming: HashMap<NamedNode, Vec<(NamedNode, NamedNode)>>,
     /// For each claim, the other claims with the same normalised text.
     twins: HashMap<NamedNode, Vec<NamedNode>>,
-    /// Names resources had in saved edits, for ones that no longer exist.
-    past_names: HashMap<NamedNode, String>,
     intent_rows: Vec<IntentRow>,
     claim_rows: Vec<ClaimRow>,
     overview: Overview,
-    activity: Vec<ActivityEntry>,
 }
 
 /// Text reduced to what makes two statements the same idea: lower case
@@ -978,12 +934,8 @@ const UNTITLED: &str = "Untitled intent";
 const NO_TEXT: &str = "Claim with no text yet";
 
 impl DomainModel {
-    /// Build the model from facts keyed by subject and the saved change sets.
-    pub(crate) fn from_facts(
-        mut facts: Facts,
-        change_sets: Arc<Vec<ChangeSet>>,
-        context: Arc<Context>,
-    ) -> Self {
+    /// Build the model from facts keyed by subject.
+    pub(crate) fn from_facts(mut facts: Facts, context: Arc<Context>) -> Self {
         facts.retain(|_, list| !list.is_empty());
         for list in facts.values_mut() {
             list.sort_by_cached_key(|fact| {
@@ -1006,22 +958,10 @@ impl DomainModel {
         for list in incoming.values_mut() {
             list.sort();
         }
-        let mut past_names = HashMap::new();
-        for change_set in change_sets.iter() {
-            for statement in change_set.removes.iter().chain(&change_set.adds) {
-                if is_naming(&statement.predicate)
-                    && let Term::Literal(literal) = &statement.object
-                {
-                    past_names.insert(statement.subject.clone(), literal.value().to_owned());
-                }
-            }
-        }
         let mut model = Self {
             facts,
-            change_sets,
             context,
             incoming,
-            past_names,
             ..Self::default()
         };
         model.derive();
@@ -1055,7 +995,7 @@ impl DomainModel {
                 });
             }
         }
-        Self::from_facts(facts, self.change_sets.clone(), self.context.clone())
+        Self::from_facts(facts, self.context.clone())
     }
 
     fn derive(&mut self) {
@@ -1159,19 +1099,6 @@ impl DomainModel {
         self.claim_rows = claim_rows;
         self.overview = overview;
         self.codebase = self.codebase_view();
-
-        let change_sets = self.change_sets.clone();
-        self.activity = change_sets
-            .iter()
-            .rev()
-            .map(|change_set| ActivityEntry {
-                id: change_set.id,
-                when: change_set.timestamp,
-                who: change_set.agent.clone(),
-                note: change_set.note.clone(),
-                sentences: describe::describe(&change_set.adds, &change_set.removes, self),
-            })
-            .collect();
     }
 
     pub(crate) fn facts(&self, subject: &NamedNode) -> &[Fact] {
@@ -1299,7 +1226,7 @@ impl DomainModel {
                 (name(subject), facts)
             })
             .collect();
-        Self::from_facts(facts, self.change_sets.clone(), self.context.clone())
+        Self::from_facts(facts, self.context.clone())
     }
 
     /// True when the intent belongs to one codebase.
@@ -1319,10 +1246,7 @@ impl DomainModel {
 
     /// The recorded name of any resource, when it has one.
     pub(crate) fn recorded_name(&self, iri: &NamedNode) -> Option<String> {
-        naming_predicates()
-            .iter()
-            .find_map(|predicate| self.string(iri, predicate))
-            .or_else(|| self.past_names.get(iri).cloned())
+        naming_predicates().iter().find_map(|predicate| self.string(iri, predicate))
     }
 
     fn intent_ref(&self, iri: &NamedNode) -> IntentRef {
@@ -1452,35 +1376,10 @@ impl DomainModel {
         &self.overview
     }
 
-    /// Saved edits, newest first.
-    pub fn activity(&self) -> &[ActivityEntry] {
-        &self.activity
-    }
-
-    /// A saved change set, for the details of an Activity entry.
-    pub fn change_set(&self, id: &Uuid) -> Option<&ChangeSet> {
-        self.change_sets.iter().find(|change_set| change_set.id == *id)
-    }
-
     /// The sentences that describe a draft laid over this model. Call it on
     /// the model that already includes the draft.
     pub fn describe_draft(&self, draft: &Draft) -> Vec<Sentence> {
         describe::describe(draft.adds(), draft.removes(), self)
-    }
-
-    fn history(&self, iri: &NamedNode) -> Vec<HistoryLine> {
-        self.activity
-            .iter()
-            .flat_map(|entry| {
-                entry.sentences.iter().filter(|sentence| sentence.about.contains(iri)).map(
-                    |sentence| HistoryLine {
-                        when: entry.when,
-                        who: entry.who.clone(),
-                        text: sentence.text.clone(),
-                    },
-                )
-            })
-            .collect()
     }
 
     fn reason_card(&self, intent: &NamedNode, fact: &Fact) -> Option<ReasonCard> {
@@ -1631,7 +1530,6 @@ impl DomainModel {
             sources,
             imported_from: imported.then(|| intent_key(iri).unwrap_or_default()),
             here: self.standing(iri),
-            history: self.history(iri),
             issues: self.intent_issues(iri),
         })
     }
@@ -1702,7 +1600,6 @@ impl DomainModel {
             same_idea,
             merged_from: self.objects(iri, &T.replaces).count(),
             imported: self.facts(iri).iter().any(|fact| fact.origin == Origin::Imported),
-            history: self.history(iri),
             issues,
         })
     }

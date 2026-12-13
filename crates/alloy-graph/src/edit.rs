@@ -1,26 +1,14 @@
 //! The pending change set: edits staged but not yet committed.
-use crate::{journal::ChangeSet, statement::Statement};
+use crate::statement::Statement;
 
 /// Staged adds and removes. Committing a draft writes one change set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
     adds: Vec<Statement>,
     removes: Vec<Statement>,
-    /// An optional note stored with the change set.
-    pub note: String,
 }
 
 impl Draft {
-    /// The draft that undoes a committed change set: it removes what the change
-    /// set added and adds back what it removed.
-    pub fn inverse_of(change_set: &ChangeSet) -> Self {
-        Self {
-            adds: change_set.removes.clone(),
-            removes: change_set.adds.clone(),
-            note: "Undo an earlier edit".into(),
-        }
-    }
-
     /// Statements staged to be added.
     pub fn adds(&self) -> &[Statement] {
         &self.adds
@@ -126,14 +114,5 @@ mod tests {
         let mut draft = Draft::default();
         draft.stage_change(statement("\"same\""), statement("\"same\""));
         assert!(draft.is_empty());
-    }
-
-    #[test]
-    fn clearing_drops_the_note_too() {
-        let mut draft = Draft::default();
-        draft.stage_add(statement("\"a\""));
-        draft.note = "why".into();
-        draft.clear();
-        assert_eq!(draft, Draft::default());
     }
 }

@@ -94,7 +94,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let root = repo_with(dir.path(), &[("records.ttl", &format!("{PREFIXES}{turtle}"))]);
         let atlas = common::copy_atlas(dir.path());
-        let store = build_from(&atlas, &root, 7, revisions);
+        let store = build_from(&atlas, &root, revisions);
         Self {
             _dir: dir,
             atlas,
@@ -107,12 +107,12 @@ impl World {
     /// Build again from what is on disk, with the trees standing as given:
     /// time has passed and commits may have been made.
     fn reopen_as(&mut self, revisions: FixedRevision) {
-        self.store = build_from(&self.atlas, &self.root, 8, revisions);
+        self.store = build_from(&self.atlas, &self.root, revisions);
     }
 
     fn open(dir: tempfile::TempDir, root: PathBuf) -> Self {
         let atlas = common::copy_atlas(dir.path());
-        let store = build_from(&atlas, &root, 7, FixedRevision::at(Some("abc123")));
+        let store = build_from(&atlas, &root, FixedRevision::at(Some("abc123")));
         Self {
             _dir: dir,
             atlas,
@@ -124,7 +124,7 @@ impl World {
 
     /// Build again from what is on disk.
     fn reopen(&mut self) {
-        self.store = build_from(&self.atlas, &self.root, 8, FixedRevision::at(Some("abc123")));
+        self.store = build_from(&self.atlas, &self.root, FixedRevision::at(Some("abc123")));
     }
 
     fn model(&self) -> DomainModel {
@@ -276,7 +276,7 @@ fn a_record_file_that_cannot_be_read_is_reported_and_the_rest_still_load() {
 
 #[test]
 fn with_no_repository_open_there_is_no_codebase_and_no_standing() {
-    let store = common::build_fixture(1);
+    let store = common::build_fixture();
     let model = store.domain().unwrap();
     assert!(model.codebase().is_none());
     assert!(model.standing(&general()).is_none());
@@ -1858,7 +1858,7 @@ fn a_tool_that_reports_under_a_new_name_keeps_one_name() {
 
 #[test]
 fn a_run_cannot_be_recorded_with_no_repository_open() {
-    let store = common::build_fixture(1);
+    let store = common::build_fixture();
     let model = store.domain().unwrap();
     let error = check::draft(&reports(&model), &model, &run(4)).unwrap_err();
     assert!(error.to_string().contains("No repository is open"), "{error}");

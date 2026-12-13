@@ -1,9 +1,6 @@
 //! Effects the core needs from outside: time, identifiers, the atlas revision
 //! and the name of the person making edits. Tests supply fixed versions.
-use crate::{
-    git::GitRevision,
-    revision::{Revision, Scope, TreeEntry},
-};
+use crate::revision::{Revision, Scope, TreeEntry};
 use chrono::{DateTime, Utc};
 use std::path::Path;
 use uuid::Uuid;
@@ -45,25 +42,8 @@ pub trait RevisionGateway: Send + Sync {
 pub struct Environment {
     /// Time for change sets and the import activity.
     pub clock: Box<dyn Clock>,
-    /// Identifiers for change sets and new resources.
-    pub ids: Box<dyn IdSource>,
     /// The atlas revision reader.
     pub revisions: Box<dyn RevisionGateway>,
-    /// The name recorded as the author of change sets.
-    pub agent: String,
-}
-
-impl Environment {
-    /// The real effects: the system clock, random identifiers and git.
-    /// `agent` is recorded as the author of change sets.
-    pub fn real(agent: impl Into<String>) -> Self {
-        Self {
-            clock: Box::new(SystemClock),
-            ids: Box::new(RandomIds),
-            revisions: Box::new(GitRevision),
-            agent: agent.into(),
-        }
-    }
 }
 
 /// The system clock.

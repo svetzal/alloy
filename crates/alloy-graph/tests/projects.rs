@@ -40,11 +40,10 @@ fn projects(declared: &str, root: &Path) -> Result<Vec<ecosystems::Project>, Err
     write(atlas.path(), &[("intents/team/a.toml", check), (ecosystems::FILE, declared)]);
     let inputs = Inputs {
         atlas: atlas.path().into(),
-        journal: None,
         editable: false,
         repository: Some(root.into()),
     };
-    let model = GraphStore::build(&inputs, environment(1)).unwrap().domain().unwrap();
+    let model = GraphStore::build(&inputs, environment()).unwrap().domain().unwrap();
     ecosystems::of_codebase(atlas.path(), root, &model)
 }
 

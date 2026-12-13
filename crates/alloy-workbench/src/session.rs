@@ -126,15 +126,11 @@ fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
         &Inputs {
             atlas: catalogue.folder.clone(),
             editable: catalogue.is_working_files(),
-            journal: None,
             repository: root.map(Path::to_owned),
         },
         Environment {
             clock: Box::new(SystemClock),
-            ids: Box::new(RandomIds),
             revisions: catalogue.revisions(),
-            // Names who saved an edit in the journal, and no journal is open.
-            agent: "alloy-workbench".into(),
         },
     )?;
     if let Some(failure) = store.report().repository_failures.first() {

@@ -13,7 +13,6 @@ use crate::{
     edit::Draft,
     env::Environment,
     error::Error,
-    journal::{self, ChangeSet},
     projection::{self, ParseFailure},
     repository::{self, RecordFile},
     revision::{self, Revision, Scope},
@@ -34,7 +33,6 @@ use std::{
     path::PathBuf,
     sync::Arc,
 };
-use uuid::Uuid;
 
 const KNOWLEDGE_TTL: &str = include_str!("../ontology/knowledge.ttl");
 const INTENT_TTL: &str = include_str!("../ontology/intent.ttl");
@@ -49,21 +47,9 @@ pub struct Inputs {
     /// the catalogue is written to them. A copy of what a commit holds is only
     /// read.
     pub editable: bool,
-    /// The journal file. It need not exist yet. `None` when there is none to
-    /// replay and edits that need one are refused.
-    pub journal: Option<PathBuf>,
     /// Root of the repository whose own records are open, when one is. Its
     /// records are the Turtle files under `.intent/`.
     pub repository: Option<PathBuf>,
-}
-
-/// A remove that found nothing to delete.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct StaleRemove {
-    /// The change set that asked for the remove.
-    pub change_set: Uuid,
-    /// The statement that was not present.
-    pub statement: Statement,
 }
 
 /// What happened while the store was built.
@@ -75,8 +61,6 @@ pub struct BuildReport {
     pub parse_failures: Vec<ParseFailure>,
     /// Parts of records that were skipped.
     pub warnings: Vec<String>,
-    /// Removes that found nothing to delete, at replay or at commit.
-    pub stale_removes: Vec<StaleRemove>,
     /// The folder name of the open repository, when one is open.
     pub repository: Option<String>,
     /// Record files of the open repository that could not be read.
@@ -116,18 +100,6 @@ pub struct Written {
     pub catalogue: Vec<String>,
     /// The records of the open codebase.
     pub codebase: Vec<String>,
-}
-
-/// The result of a commit to the journal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommitOutcome {
-    /// The change set that was written to the journal. `None` when every
-    /// edit belonged to the repository's own records.
-    pub change_set: Option<ChangeSet>,
-    /// Removes in it that found nothing to delete.
-    pub stale: Vec<Statement>,
-    /// The repository record files that were written, relative to its root.
-    pub written: Vec<String>,
 }
 
 /// The open repository: where it is and which record files it has.
@@ -210,8 +182,6 @@ pub struct GraphStore {
     inputs: Inputs,
     env: Arc<Environment>,
     texts: Texts,
-    journal_path: Option<PathBuf>,
-    change_sets: Vec<ChangeSet>,
     report: BuildReport,
     atlas_revision: Option<Revision>,
     atlas_fingerprint: Option<String>,
@@ -381,13 +351,10 @@ impl GraphStore {
             inputs: inputs.clone(),
             env,
             texts: projection.texts,
-            journal_path: inputs.journal.clone(),
-            change_sets: vec![],
             report: BuildReport {
                 records: projection.records,
                 parse_failures: projection.failures,
                 warnings: projection.warnings,
-                stale_removes: vec![],
                 repository: repository.as_ref().map(|open| open.name.clone()),
                 repository_failures,
             },
@@ -398,85 +365,8 @@ impl GraphStore {
             resolutions: vec![],
             repository,
         };
-        let saved = inputs.journal.as_deref().map(journal::read).transpose()?;
-        for change_set in saved.unwrap_or_default() {
-            built.apply(&change_set)?;
-            built.change_sets.push(change_set);
-        }
         built.settle()?;
         Ok(built)
-    }
-
-    /// Apply one change set: removes first, then adds, then its provenance.
-    /// Replay and live commits both come through here, which is what makes a
-    /// rebuild reach the live state.
-    fn apply(&mut self, change_set: &ChangeSet) -> Result<Vec<Statement>, Error> {
-        let graph = vocab::change_set(&change_set.id);
-        let provenance = GraphName::from(vocab::provenance_graph());
-        let mut stale = vec![];
-        let mut records: Vec<Quad> = vec![];
-        let mut record = |subject: &NamedNode, predicate: NamedNode, object: Term| {
-            records.push(Quad::new(subject.clone(), predicate, object, provenance.clone()));
-        };
-        let mut transaction = self.store.start_transaction().map_err(Error::store)?;
-
-        for (index, statement) in change_set.removes.iter().enumerate() {
-            let held: Vec<Quad> = transaction
-                .quads_for_pattern(
-                    Some((&statement.subject).into()),
-                    Some((&statement.predicate).into()),
-                    Some((&statement.object).into()),
-                    None,
-                )
-                .collect::<Result<_, _>>()
-                .map_err(Error::store)?;
-            let removal = vocab::removal(&change_set.id, index + 1);
-            record(&graph, vocab::i("removed"), removal.clone().into());
-            record(&removal, vocab::rdf("type"), vocab::rdf("Statement").into());
-            record(&removal, vocab::rdf("subject"), statement.subject.clone().into());
-            record(&removal, vocab::rdf("predicate"), statement.predicate.clone().into());
-            record(&removal, vocab::rdf("object"), statement.object.clone());
-            if held.is_empty() {
-                stale.push(statement.clone());
-            }
-            for quad in held {
-                if let GraphName::NamedNode(from) = &quad.graph_name {
-                    record(&removal, vocab::i("removedFrom"), from.clone().into());
-                }
-                transaction.remove(&quad);
-            }
-        }
-        for statement in &change_set.adds {
-            transaction.insert(&Quad::new(
-                statement.subject.clone(),
-                statement.predicate.clone(),
-                statement.object.clone(),
-                graph.clone(),
-            ));
-        }
-
-        let agent = vocab::agent(&change_set.agent);
-        record(&graph, vocab::rdf("type"), vocab::prov("Entity").into());
-        record(&graph, vocab::rdf("type"), vocab::i("ChangeSet").into());
-        record(&graph, vocab::prov("wasAttributedTo"), agent.clone().into());
-        record(
-            &graph,
-            vocab::prov("generatedAtTime"),
-            timestamp_literal(&change_set.timestamp).into(),
-        );
-        if let Some(note) = &change_set.note {
-            record(&graph, vocab::rdfs("comment"), text(note).into());
-        }
-        record(&agent, vocab::rdf("type"), vocab::prov("Agent").into());
-        record(&agent, vocab::rdfs("label"), text(&change_set.agent).into());
-        transaction.extend(&records);
-        transaction.commit().map_err(Error::store)?;
-
-        self.report.stale_removes.extend(stale.iter().map(|statement| StaleRemove {
-            change_set: change_set.id,
-            statement: statement.clone(),
-        }));
-        Ok(stale)
     }
 
     /// Save a draft. An edit to what the shared catalogue says is written to
@@ -747,67 +637,6 @@ impl GraphStore {
 
     /// Commit a draft. Each edit goes to its home.
     ///
-    /// An edit to the open repository's own data (the codebase, its local
-    /// intents and their reasons, observations and findings) is written to
-    /// the repository's record files, because the repository is the source of
-    /// truth for them and git is their history. Every other edit is one line
-    /// appended to the journal. The repository files are written first. Each
-    /// write is checked before anything is replaced, so a refused edit
-    /// changes nothing.
-    pub fn commit_to_journal(&mut self, draft: &Draft) -> Result<CommitOutcome, Error> {
-        let outcome = self.commit_edits(draft)?;
-        self.settle()?;
-        Ok(outcome)
-    }
-
-    fn commit_edits(&mut self, draft: &Draft) -> Result<CommitOutcome, Error> {
-        if draft.is_empty() {
-            return Err(Error::EmptyChangeSet);
-        }
-        let local = self.local_subjects(draft);
-        let ours = |statement: &Statement| local.contains(&statement.subject);
-        let (local_adds, adds): (Vec<_>, Vec<_>) = draft.adds().iter().cloned().partition(ours);
-        let (local_removes, removes): (Vec<_>, Vec<_>) =
-            draft.removes().iter().cloned().partition(ours);
-
-        let for_journal = !(adds.is_empty() && removes.is_empty());
-        if for_journal && self.journal_path.is_none() {
-            return Err(Error::Command(
-                "No journal is open, so there is nowhere to write this.".into(),
-            ));
-        }
-
-        let written = if local_adds.is_empty() && local_removes.is_empty() {
-            vec![]
-        } else {
-            self.write_records(local_adds, &local_removes)?
-        };
-        let Some(journal) = self.journal_path.clone().filter(|_| for_journal) else {
-            return Ok(CommitOutcome {
-                change_set: None,
-                stale: vec![],
-                written,
-            });
-        };
-        let note = draft.note.trim();
-        let change_set = ChangeSet {
-            id: self.env.ids.next_id(),
-            timestamp: self.env.clock.now(),
-            agent: self.env.agent.clone(),
-            note: (!note.is_empty()).then(|| note.to_owned()),
-            adds,
-            removes,
-        };
-        journal::append(&journal, &change_set)?;
-        let stale = self.apply(&change_set)?;
-        self.change_sets.push(change_set.clone());
-        Ok(CommitOutcome {
-            change_set: Some(change_set),
-            stale,
-            written,
-        })
-    }
-
     fn repository_graphs(&self) -> Vec<&NamedNode> {
         self.repository
             .iter()
@@ -826,47 +655,6 @@ impl GraphStore {
                     .is_some()
             })
             .cloned()
-    }
-
-    /// The subjects in a draft whose home is the open repository: those its
-    /// record files already describe, every codebase, observation, measure
-    /// and finding, everything minted as local to a codebase, and an agent that a
-    /// local resource names in the same draft.
-    fn local_subjects(&self, draft: &Draft) -> HashSet<NamedNode> {
-        let mut local = HashSet::new();
-        if self.repository.is_none() {
-            return local;
-        }
-        let statements = || draft.adds().iter().chain(draft.removes());
-        for statement in statements() {
-            let subject = &statement.subject;
-            if local.contains(subject) {
-                continue;
-            }
-            let by_kind = vocab::split(subject).is_some_and(|(kind, name)| {
-                matches!(kind, Kind::Codebase | Kind::Observation | Kind::Measure | Kind::Finding)
-                    || name.starts_with(vocab::LOCAL_PART)
-            });
-            if by_kind || self.record_graph_of(subject).is_some() {
-                local.insert(subject.clone());
-            }
-        }
-        let named: HashSet<NamedNode> = draft
-            .adds()
-            .iter()
-            .filter(|statement| local.contains(&statement.subject))
-            .filter_map(|statement| match &statement.object {
-                Term::NamedNode(node) => Some(node.clone()),
-                _ => None,
-            })
-            .collect();
-        for statement in statements() {
-            let subject = &statement.subject;
-            if named.contains(subject) && matches!(vocab::split(subject), Some((Kind::Agent, _))) {
-                local.insert(subject.clone());
-            }
-        }
-        local
     }
 
     /// The codebase the open repository's records describe: the one they
@@ -1037,23 +825,6 @@ impl GraphStore {
         })
     }
 
-    /// Write edits to the repository's record files and bring the store in
-    /// line.
-    fn write_records(
-        &mut self,
-        adds: Vec<Statement>,
-        removes: &[Statement],
-    ) -> Result<Vec<String>, Error> {
-        let plan = SavePlan {
-            catalogue: vec![],
-            codebase: Some(self.plan_records(adds, removes)?),
-        };
-        self.write(&plan)?;
-        let written = plan.files().codebase;
-        self.take_in(plan.codebase.unwrap_or_default())?;
-        Ok(written)
-    }
-
     /// Bring the store in line with record files that were written.
     fn take_in(&mut self, plan: RecordPlan) -> Result<(), Error> {
         let RecordPlan {
@@ -1171,21 +942,6 @@ impl GraphStore {
         Ok(resolve::draft(&self.domain()?, &self.resolutions))
     }
 
-    /// The draft that undoes a committed change set. Nothing is written until
-    /// the draft is committed, and the journal is never rewritten.
-    pub fn revert_draft(&self, id: &Uuid) -> Result<Draft, Error> {
-        self.change_sets
-            .iter()
-            .find(|change_set| change_set.id == *id)
-            .map(Draft::inverse_of)
-            .ok_or(Error::UnknownChangeSet(*id))
-    }
-
-    /// Change sets in journal order, oldest first.
-    pub fn change_sets(&self) -> &[ChangeSet] {
-        &self.change_sets
-    }
-
     /// What happened during the build, plus stale removes seen since.
     pub fn report(&self) -> &BuildReport {
         &self.report
@@ -1245,17 +1001,6 @@ impl GraphStore {
     pub fn domain(&self) -> Result<DomainModel, Error> {
         let provenance = vocab::provenance_graph();
         let ontology = vocab::ontology_graph();
-        let authored: HashMap<NamedNode, domain::Origin> = self
-            .change_sets
-            .iter()
-            .map(|change_set| {
-                let origin = domain::Origin::Edited {
-                    by: change_set.agent.clone(),
-                    at: change_set.timestamp,
-                };
-                (vocab::change_set(&change_set.id), origin)
-            })
-            .collect();
         let local: HashSet<NamedNode> = self.repository_graphs().into_iter().cloned().collect();
         let mut facts = domain::Facts::new();
         for quad in &self.store {
@@ -1272,7 +1017,7 @@ impl GraphStore {
             let origin = if local.contains(&graph) {
                 domain::Origin::Local
             } else {
-                authored.get(&graph).cloned().unwrap_or(domain::Origin::Imported)
+                domain::Origin::Imported
             };
             let list = facts.entry(subject).or_default();
             // A statement held by an import and by an edit counts as imported,
@@ -1318,11 +1063,7 @@ impl GraphStore {
                 },
             ),
         };
-        Ok(DomainModel::from_facts(
-            facts,
-            Arc::new(self.change_sets.clone()),
-            Arc::new(context),
-        ))
+        Ok(DomainModel::from_facts(facts, Arc::new(context)))
     }
 }
 

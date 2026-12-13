@@ -113,15 +113,10 @@ impl RevisionGateway for FixedRevision {
     }
 }
 
-pub fn environment(seed: u32) -> Environment {
+pub fn environment() -> Environment {
     Environment {
         clock: Box::new(FixedClock),
-        ids: Box::new(CountingIds {
-            seed,
-            next: AtomicU32::new(1),
-        }),
         revisions: Box::new(FixedRevision::at(Some("abc123"))),
-        agent: "Test Author".into(),
     }
 }
 
@@ -133,16 +128,8 @@ pub fn atlas() -> PathBuf {
 pub fn fixture() -> Inputs {
     Inputs {
         atlas: atlas(),
-        journal: None,
         editable: false,
         repository: None,
-    }
-}
-
-pub fn inputs(journal: &Path) -> Inputs {
-    Inputs {
-        journal: Some(journal.into()),
-        ..fixture()
     }
 }
 
@@ -181,12 +168,12 @@ pub fn repo_with(dir: &Path, files: &[(&str, &str)]) -> PathBuf {
 }
 
 /// The fixture atlas with a repository open.
-pub fn build_with_repo(repository: &Path, seed: u32) -> GraphStore {
+pub fn build_with_repo(repository: &Path) -> GraphStore {
     let inputs = Inputs {
         repository: Some(repository.into()),
         ..fixture()
     };
-    GraphStore::build(&inputs, environment(seed)).unwrap()
+    GraphStore::build(&inputs, environment()).unwrap()
 }
 
 /// Copy a file, or a folder with everything in it.
@@ -210,32 +197,22 @@ pub fn copy_atlas(dir: &Path) -> PathBuf {
 
 /// An atlas of the caller's own, to edit, with a repository open, the trees
 /// standing as given.
-pub fn build_from(
-    atlas: &Path,
-    repository: &Path,
-    seed: u32,
-    revisions: FixedRevision,
-) -> GraphStore {
+pub fn build_from(atlas: &Path, repository: &Path, revisions: FixedRevision) -> GraphStore {
     let inputs = Inputs {
         atlas: atlas.into(),
-        journal: None,
         editable: true,
         repository: Some(repository.into()),
     };
     let env = Environment {
         revisions: Box::new(revisions),
-        ..environment(seed)
+        ..environment()
     };
     GraphStore::build(&inputs, env).unwrap()
 }
 
 /// The fixture atlas alone.
-pub fn build_fixture(seed: u32) -> GraphStore {
-    GraphStore::build(&fixture(), environment(seed)).unwrap()
-}
-
-pub fn build(journal: &Path, seed: u32) -> GraphStore {
-    GraphStore::build(&inputs(journal), environment(seed)).unwrap()
+pub fn build_fixture() -> GraphStore {
+    GraphStore::build(&fixture(), environment()).unwrap()
 }
 
 pub fn ask(store: &GraphStore, sparql: &str) -> bool {

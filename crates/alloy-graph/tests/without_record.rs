@@ -33,11 +33,10 @@ fn catalogue(folder: &Path, records: &[(&str, &str)]) {
 fn model(catalogue: &Path, repository: &Path) -> DomainModel {
     let inputs = Inputs {
         atlas: catalogue.into(),
-        journal: None,
         editable: false,
         repository: Some(repository.into()),
     };
-    GraphStore::build(&inputs, environment(1)).unwrap().domain().unwrap()
+    GraphStore::build(&inputs, environment()).unwrap().domain().unwrap()
 }
 
 /// The model of a catalogue of these records, and a codebase with no records.

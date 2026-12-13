@@ -55,8 +55,6 @@ pub enum Kind {
     Finding,
     /// A person or a tool.
     Agent,
-    /// A change set, and the removals it records.
-    ChangeSet,
     /// A named graph.
     Graph,
     /// An activity, such as an import.
@@ -67,7 +65,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 15] = [
         Self::Intent,
         Self::Claim,
         Self::Capability,
@@ -80,7 +78,6 @@ impl Kind {
         Self::Measure,
         Self::Finding,
         Self::Agent,
-        Self::ChangeSet,
         Self::Graph,
         Self::Activity,
         Self::Resource,
@@ -101,7 +98,6 @@ impl Kind {
             Self::Measure => "measure",
             Self::Finding => "finding",
             Self::Agent => "agent",
-            Self::ChangeSet => "changeset",
             Self::Graph => "graph",
             Self::Activity => "activity",
             Self::Resource => "resource",
@@ -123,7 +119,6 @@ impl Kind {
             Self::Measure => instance_namespace!("measure"),
             Self::Finding => instance_namespace!("finding"),
             Self::Agent => instance_namespace!("agent"),
-            Self::ChangeSet => instance_namespace!("changeset"),
             Self::Graph => instance_namespace!("graph"),
             Self::Activity => instance_namespace!("activity"),
             Self::Resource => instance_namespace!("resource"),
@@ -146,7 +141,7 @@ pub const PROV_NS: &str = "http://www.w3.org/ns/prov#";
 
 /// Prefixes used to shorten IRIs for display, to expand typed names, and
 /// declared in every query and every export.
-pub const PREFIXES: [(&str, &str); 25] = [
+pub const PREFIXES: [(&str, &str); 24] = [
     ("k", KNOWLEDGE_NS),
     ("i", INTENT_NS),
     ("o", OBSERVATION_NS),
@@ -162,7 +157,6 @@ pub const PREFIXES: [(&str, &str); 25] = [
     (Kind::Measure.prefix(), Kind::Measure.namespace()),
     (Kind::Finding.prefix(), Kind::Finding.namespace()),
     (Kind::Agent.prefix(), Kind::Agent.namespace()),
-    (Kind::ChangeSet.prefix(), Kind::ChangeSet.namespace()),
     (Kind::Graph.prefix(), Kind::Graph.namespace()),
     (Kind::Activity.prefix(), Kind::Activity.namespace()),
     (Kind::Resource.prefix(), Kind::Resource.namespace()),
@@ -340,16 +334,6 @@ pub fn import_activity() -> NamedNode {
 /// The activity that read the open repository's records in this build.
 pub fn repository_activity() -> NamedNode {
     instance(Kind::Activity, &["read-repository"])
-}
-
-/// The IRI of a change set. It is also the named graph of what it added.
-pub fn change_set(id: &uuid::Uuid) -> NamedNode {
-    instance(Kind::ChangeSet, &[&id.to_string()])
-}
-
-/// The record of one statement a change set removed. `index` counts from one.
-pub fn removal(id: &uuid::Uuid, index: usize) -> NamedNode {
-    instance(Kind::ChangeSet, &[&id.to_string(), "removal", &index.to_string()])
 }
 
 /// The property that states a revision pointer: one for a clean commit and

@@ -42,11 +42,10 @@ impl World {
     fn store(&self) -> GraphStore {
         let inputs = Inputs {
             atlas: self.folder.path().join("atlas"),
-            journal: None,
             editable: false,
             repository: Some(self.folder.path().join("sample")),
         };
-        GraphStore::build(&inputs, environment(1)).unwrap()
+        GraphStore::build(&inputs, environment()).unwrap()
     }
 
     fn make(&self, command: &Command) {

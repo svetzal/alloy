@@ -84,8 +84,8 @@ fn looked(outcome: Outcome) -> Command {
     }
 }
 
-fn store(atlas: &Path, root: &Path, seed: u32) -> GraphStore {
-    build_from(atlas, root, seed, FixedRevision::at(Some("abc123")))
+fn store(atlas: &Path, root: &Path) -> GraphStore {
+    build_from(atlas, root, FixedRevision::at(Some("abc123")))
 }
 
 impl World {
@@ -94,7 +94,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let atlas = copy_atlas(dir.path());
         let root = repo_with(dir.path(), &[]);
-        let store = store(&atlas, &root, 7);
+        let store = store(&atlas, &root);
         Self {
             _dir: dir,
             atlas,
@@ -113,7 +113,7 @@ impl World {
     /// Build again from what is on disk, as a later start of the program. What
     /// is laid over it stays.
     fn reopen(&mut self) {
-        self.desk.store = store(&self.atlas, &self.root, 8);
+        self.desk.store = store(&self.atlas, &self.root);
     }
 
     /// Give a claim another kind.
