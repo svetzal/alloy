@@ -422,25 +422,6 @@ impl<'a> Change<'a> {
         }
     }
 
-    fn kind_changes(&mut self) {
-        let is_kind = |s: &Statement| {
-            s.predicate == T.rdf_type && node(s).and_then(ClaimKind::from_class).is_some()
-        };
-        for index in self.open(Side::Add, is_kind) {
-            let added = &self.adds[index];
-            let subject = added.subject.clone();
-            if self.open(Side::Remove, |s| s.subject == subject && is_kind(s)).is_empty() {
-                continue;
-            }
-            let Some(kind) = node(added).and_then(ClaimKind::from_class) else {
-                continue;
-            };
-            self.used_adds[index] = true;
-            self.take(Side::Remove, |s| s.subject == subject && is_kind(s));
-            self.say(format!("Changed {} to {}", self.name(&subject), kind.noun()), &[&subject]);
-        }
-    }
-
     fn creations(&mut self) {
         for index in self.open(Side::Add, |s| s.predicate == T.rdf_type) {
             // A part that was told with its new intent.
@@ -763,22 +744,7 @@ impl<'a> Change<'a> {
             |s, o| format!("Replaced {o} with {s}"),
             |s, o| format!("{s} no longer replaces {o}"),
         );
-        self.links(
-            &T.supported_by,
-            |s, o| format!("Recorded that {o} supports {s}"),
-            |s, o| format!("Removed {o} as support for {s}"),
-        );
-        self.links(
-            &T.contested_by,
-            |s, o| format!("Recorded that {o} contests {s}"),
-            |s, o| format!("{o} no longer contests {s}"),
-        );
         self.case_links();
-        self.links(
-            &T.close_match,
-            |s, o| format!("Marked {s} and {o} as the same idea"),
-            |s, o| format!("{s} and {o} are no longer marked as the same idea"),
-        );
     }
 
     fn leftovers(&mut self) {
@@ -817,7 +783,6 @@ pub fn describe(adds: &[Statement], removes: &[Statement], model: &DomainModel) 
     change.codebase_changes();
     change.merges();
     change.undone_merges();
-    change.kind_changes();
     change.creations();
     change.deletions();
     change.text_changes();

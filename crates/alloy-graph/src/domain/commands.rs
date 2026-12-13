@@ -334,24 +334,6 @@ pub enum IntentField {
     Capability,
 }
 
-/// What supports or contests a claim, as the person gave it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BackingInput {
-    /// Another claim.
-    Claim(NamedNode),
-    /// A note about a source.
-    Note(String),
-}
-
-/// Whether a backing speaks for a claim or against it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stance {
-    /// It gives a reason to hold the claim.
-    Supports,
-    /// It gives a reason to doubt the claim.
-    Contests,
-}
-
 /// One decision.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -377,40 +359,12 @@ pub enum Command {
         /// Its kind. A cost is recorded with [`Command::RecordCost`].
         kind: ClaimKind,
     },
-    /// Rest an intent on a claim that already exists.
-    LinkReason {
-        /// The intent.
-        intent: NamedNode,
-        /// The claim.
-        claim: NamedNode,
-    },
-    /// Stop resting an intent on a claim. The claim stays.
-    RemoveReason {
-        /// The intent.
-        intent: NamedNode,
-        /// The claim.
-        claim: NamedNode,
-    },
     /// Record a new cost an intent accepts.
     RecordCost {
         /// The intent.
         intent: NamedNode,
         /// The statement of the cost.
         text: String,
-    },
-    /// Accept a cost that already exists.
-    AcceptCost {
-        /// The intent.
-        intent: NamedNode,
-        /// The cost.
-        claim: NamedNode,
-    },
-    /// Stop accepting a cost. The claim stays.
-    StopAccepting {
-        /// The intent.
-        intent: NamedNode,
-        /// The cost.
-        claim: NamedNode,
     },
     /// Ask for a piece of evidence.
     AddEvidence {
@@ -469,35 +423,12 @@ pub enum Command {
         /// The intent that replaces it.
         new: NamedNode,
     },
-    /// Start a new claim that no intent uses yet.
-    CreateClaim {
-        /// Its statement.
-        text: String,
-        /// Its kind.
-        kind: ClaimKind,
-    },
     /// Reword a claim.
     SetClaimText {
         /// The claim.
         claim: NamedNode,
         /// The new statement.
         text: String,
-    },
-    /// Change the kind of a claim.
-    SetClaimKind {
-        /// The claim.
-        claim: NamedNode,
-        /// The new kind.
-        kind: ClaimKind,
-    },
-    /// Record support or a contest for a claim.
-    Back {
-        /// The claim.
-        claim: NamedNode,
-        /// For or against.
-        stance: Stance,
-        /// What supports or contests it.
-        by: BackingInput,
     },
     /// Mark a threat as a case of a broader threat: one way the broader
     /// threat comes about. A threat can be a case of several. It is
@@ -514,13 +445,6 @@ pub enum Command {
         threat: NamedNode,
         /// The broader threat.
         broader: NamedNode,
-    },
-    /// Mark two claims as the same idea, keeping both.
-    MarkSameIdea {
-        /// One claim.
-        claim: NamedNode,
-        /// The other.
-        other: NamedNode,
     },
     /// Merge one claim into another. Every intent that rests on or accepts
     /// the first then rests on or accepts the second, and the first is gone.
@@ -1095,65 +1019,6 @@ impl Stager<'_> {
         Ok(())
     }
 
-    fn set_claim_kind(&mut self, claim: &NamedNode, kind: ClaimKind) -> Result<(), Error> {
-        let (current, text) = self.claim(claim)?;
-        if current == kind {
-            return refuse(format!("'{text}' is already {}.", kind.noun()));
-        }
-        if kind == ClaimKind::Cost && self.model.pointing(claim, &T.rests_on).next().is_some() {
-            return refuse(
-                "Intents rest on this as a reason. Remove it from them before making it a cost.",
-            );
-        }
-        if current == ClaimKind::Cost && self.model.pointing(claim, &T.accepts).next().is_some() {
-            return refuse(
-                "Intents accept this as a cost. Stop accepting it there before changing its kind.",
-            );
-        }
-        // Only a threat can be a case of a threat, whichever end it is at.
-        if self.in_a_family(claim) {
-            return refuse(
-                "This is linked to a broader threat or to a case of it. Remove those links before changing its kind.",
-            );
-        }
-        let stated: Vec<NamedNode> = self
-            .model
-            .nodes(claim, &T.rdf_type)
-            .filter(|class| ClaimKind::from_class(class).is_some())
-            .cloned()
-            .collect();
-        for class in stated {
-            self.remove(claim, &T.rdf_type, class);
-        }
-        self.add(claim, &T.rdf_type, kind.class());
-        Ok(())
-    }
-
-    fn back(&mut self, claim: &NamedNode, stance: Stance, by: &BackingInput) -> Result<(), Error> {
-        self.claim(claim)?;
-        let predicate = match stance {
-            Stance::Supports => &T.supported_by,
-            Stance::Contests => &T.contested_by,
-        };
-        match by {
-            BackingInput::Note(note) => {
-                let note = required_text(note, "The note")?;
-                self.add(claim, predicate, text_literal(&note));
-            }
-            BackingInput::Claim(other) => {
-                self.claim(other)?;
-                if other == claim {
-                    return refuse("A claim cannot support or contest itself.");
-                }
-                if self.linked(claim, predicate, other) {
-                    return refuse("That is already recorded.");
-                }
-                self.add(claim, predicate, other.clone());
-            }
-        }
-        Ok(())
-    }
-
     /// True when the claim is a case of something or something is a case of
     /// it.
     fn in_a_family(&self, claim: &NamedNode) -> bool {
@@ -1271,52 +1136,11 @@ impl Stager<'_> {
                 self.add(intent, &T.rests_on, claim.clone());
                 return Ok(Some(claim));
             }
-            Command::LinkReason { intent, claim } => {
-                let title = self.intent(intent)?;
-                let (kind, text) = self.claim(claim)?;
-                if kind == ClaimKind::Cost {
-                    return refuse(format!(
-                        "'{text}' is a cost, not a reason. Accept it as a cost instead."
-                    ));
-                }
-                if self.linked(intent, &T.rests_on, claim) {
-                    return refuse(format!("'{title}' already rests on that reason."));
-                }
-                self.add(intent, &T.rests_on, claim.clone());
-            }
-            Command::RemoveReason { intent, claim } => {
-                let title = self.intent(intent)?;
-                if !self.linked(intent, &T.rests_on, claim) {
-                    return refuse(format!("'{title}' does not rest on that reason."));
-                }
-                self.remove(intent, &T.rests_on, claim.clone());
-            }
             Command::RecordCost { intent, text } => {
                 self.intent(intent)?;
                 let claim = self.new_claim(text, ClaimKind::Cost, intent)?;
                 self.add(intent, &T.accepts, claim.clone());
                 return Ok(Some(claim));
-            }
-            Command::AcceptCost { intent, claim } => {
-                let title = self.intent(intent)?;
-                let (kind, text) = self.claim(claim)?;
-                if kind != ClaimKind::Cost {
-                    return refuse(format!(
-                        "Only a cost can be accepted. '{text}' is {}.",
-                        kind.noun()
-                    ));
-                }
-                if self.linked(intent, &T.accepts, claim) {
-                    return refuse(format!("'{title}' already accepts that cost."));
-                }
-                self.add(intent, &T.accepts, claim.clone());
-            }
-            Command::StopAccepting { intent, claim } => {
-                let title = self.intent(intent)?;
-                if !self.linked(intent, &T.accepts, claim) {
-                    return refuse(format!("'{title}' does not accept that cost."));
-                }
-                self.remove(intent, &T.accepts, claim.clone());
             }
             Command::AddEvidence { intent, input } => {
                 self.intent(intent)?;
@@ -1406,19 +1230,11 @@ impl Stager<'_> {
                 }
                 self.add(new, &T.supersedes, old.clone());
             }
-            Command::CreateClaim { text, kind } => {
-                let text = required_text(text, "The text of a claim")?;
-                let claim = self.mint(Kind::Claim);
-                self.state_claim(&claim, &text, *kind);
-                return Ok(Some(claim));
-            }
             Command::SetClaimText { claim, text } => {
                 self.claim(claim)?;
                 let text = required_text(text, "The text of a claim")?;
                 self.set(claim, &T.statement, Some(text_literal(&text)));
             }
-            Command::SetClaimKind { claim, kind } => self.set_claim_kind(claim, *kind)?,
-            Command::Back { claim, stance, by } => self.back(claim, *stance, by)?,
             Command::MarkCaseOf { threat, broader } => self.mark_case_of(threat, broader)?,
             Command::UnmarkCaseOf { threat, broader } => {
                 let (_, text) = self.claim(threat)?;
@@ -1427,19 +1243,6 @@ impl Stager<'_> {
                     return refuse(format!("'{text}' is not a case of '{broader_text}'."));
                 }
                 self.remove(threat, &T.case_of, broader.clone());
-            }
-            Command::MarkSameIdea { claim, other } => {
-                self.claim(claim)?;
-                self.claim(other)?;
-                if claim == other {
-                    return refuse("A claim is already the same idea as itself.");
-                }
-                if self.linked(claim, &T.close_match, other)
-                    || self.linked(other, &T.close_match, claim)
-                {
-                    return refuse("Those two are already marked as the same idea.");
-                }
-                self.add(claim, &T.close_match, other.clone());
             }
             Command::MergeClaims { from, into } => self.merge(from, into)?,
             Command::SetStatus {

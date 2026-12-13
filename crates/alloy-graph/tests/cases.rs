@@ -219,29 +219,6 @@ fn the_choices_offered_are_the_ones_the_command_takes() {
     assert_eq!(model.possible_broader(&middle).len(), 2);
 }
 
-#[test]
-fn a_linked_threat_keeps_its_kind_until_the_links_are_gone() {
-    let mut world = World::new();
-    let broad = world.new_threat(BROAD);
-    let narrow = world.new_threat(MIDDLE);
-    world.apply(case(&narrow, &broad));
-    for end in [&narrow, &broad] {
-        assert_eq!(
-            world.refusal(Command::SetClaimKind {
-                claim: end.clone(),
-                kind: ClaimKind::Expectation,
-            }),
-            "This is linked to a broader threat or to a case of it. Remove those links before changing its kind."
-        );
-    }
-    world.apply(no_longer(&narrow, &broad));
-    world.apply(Command::SetClaimKind {
-        claim: narrow.clone(),
-        kind: ClaimKind::Expectation,
-    });
-    assert!(world.model().claim(&narrow).unwrap().threat.is_none());
-}
-
 // Merging.
 
 #[test]

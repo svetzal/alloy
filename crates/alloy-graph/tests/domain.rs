@@ -6,7 +6,7 @@ use alloy_graph::{
     Draft, Statement,
     domain::{
         Backing, ClaimIssue, ClaimKind, IntentIssue, Origin, Sameness, Status,
-        commands::{BackingInput, Command, IntentField, Stance},
+        commands::{Command, IntentField},
         new_intent::NewIntent,
     },
     model::{Literal, NamedNode, Term},
@@ -560,117 +560,6 @@ fn a_reason_and_a_cost_are_added_with_a_text_and_each_by_its_own_command() {
 }
 
 #[test]
-fn a_reason_can_be_added_linked_and_removed() {
-    let mut world = World::new();
-    let added = world.reason(&sparse(), "Sleeps make tests flaky.");
-    world.apply(Command::LinkReason {
-        intent: sparse(),
-        claim: claim("expectation"),
-    });
-    let view = world.model().intent(&sparse()).unwrap();
-    let texts: Vec<_> = view.reasons.iter().map(|card| card.text.value.as_str()).collect();
-    assert_eq!(texts, ["Sleeps make tests flaky.", EXPECTATION]);
-    assert!(view.issues.is_empty());
-
-    world.apply(Command::RemoveReason {
-        intent: sparse(),
-        claim: added.clone(),
-    });
-    assert_eq!(world.model().intent(&sparse()).unwrap().reasons.len(), 1);
-    // The claim itself stays.
-    assert!(world.model().claim(&added).is_some());
-
-    assert_eq!(
-        world.refusal(Command::LinkReason {
-            intent: sparse(),
-            claim: claim("expectation")
-        }),
-        format!("'{SPARSE_TITLE}' already rests on that reason.")
-    );
-    assert_eq!(
-        world.refusal(Command::LinkReason {
-            intent: sparse(),
-            claim: claim("tradeoff")
-        }),
-        format!("'{COST}' is a cost, not a reason. Accept it as a cost instead.")
-    );
-    assert_eq!(
-        world.refusal(Command::RemoveReason {
-            intent: sparse(),
-            claim: added
-        }),
-        format!("'{SPARSE_TITLE}' does not rest on that reason.")
-    );
-    assert_eq!(
-        world.refusal(Command::AddReason {
-            intent: sparse(),
-            text: "x".into(),
-            kind: ClaimKind::Cost
-        }),
-        "A cost is not a reason. Record it as a cost instead."
-    );
-    assert_eq!(
-        world.refusal(Command::AddReason {
-            intent: sparse(),
-            text: String::new(),
-            kind: ClaimKind::Threat
-        }),
-        "The text of a claim cannot be empty."
-    );
-    assert_eq!(
-        world.refusal(Command::LinkReason {
-            intent: sparse(),
-            claim: general()
-        }),
-        "That is not a claim."
-    );
-}
-
-#[test]
-fn a_cost_can_be_recorded_accepted_and_no_longer_accepted() {
-    let mut world = World::new();
-    world.apply(Command::RecordCost {
-        intent: sparse(),
-        text: "More files to read.".into(),
-    });
-    world.apply(Command::AcceptCost {
-        intent: sparse(),
-        claim: claim("tradeoff"),
-    });
-    let costs = world.model().intent(&sparse()).unwrap().costs;
-    assert_eq!(costs.len(), 2);
-    assert_eq!(costs.iter().find(|card| card.text.value == COST).unwrap().shared_with, 1);
-
-    world.apply(Command::StopAccepting {
-        intent: sparse(),
-        claim: claim("tradeoff"),
-    });
-    assert_eq!(world.model().intent(&sparse()).unwrap().costs.len(), 1);
-
-    assert_eq!(
-        world.refusal(Command::AcceptCost {
-            intent: sparse(),
-            claim: claim("threat")
-        }),
-        format!("Only a cost can be accepted. '{THREAT}' is a threat.")
-    );
-    assert_eq!(
-        world.refusal(Command::AcceptCost {
-            intent: general(),
-            claim: claim("tradeoff")
-        }),
-        format!("'{GENERAL_TITLE}' already accepts that cost.")
-    );
-    assert_eq!(
-        world.refusal(Command::StopAccepting {
-            intent: sparse(),
-            claim: claim("tradeoff")
-        }),
-        format!("'{SPARSE_TITLE}' does not accept that cost.")
-    );
-}
-
-#[test]
 fn evidence_can_be_added_changed_and_removed() {
     let mut world = World::new();
     let evidence = world
@@ -876,61 +765,6 @@ fn a_claim_can_be_reworded_but_not_emptied() {
 }
 
 #[test]
-fn a_claim_can_be_created_reworded_and_given_another_kind() {
-    let mut world = World::new();
-    world.apply(Command::SetClaimText {
-        claim: claim("threat"),
-        text: "Tangled logic is slow to test.".into(),
-    });
-    world.apply(Command::SetClaimKind {
-        claim: claim("threat"),
-        kind: ClaimKind::Expectation,
-    });
-    let view = world.model().claim(&claim("threat")).unwrap();
-    assert_eq!(
-        (view.text.value.as_str(), view.kind),
-        ("Tangled logic is slow to test.", ClaimKind::Expectation)
-    );
-    assert_eq!(view.text.origin, Origin::Pending);
-
-    assert_eq!(
-        world.refusal(Command::SetClaimKind {
-            claim: claim("threat"),
-            kind: ClaimKind::Expectation
-        }),
-        "'Tangled logic is slow to test.' is already an expectation."
-    );
-    assert_eq!(
-        world.refusal(Command::SetClaimKind {
-            claim: claim("threat"),
-            kind: ClaimKind::Cost
-        }),
-        "Intents rest on this as a reason. Remove it from them before making it a cost."
-    );
-    assert_eq!(
-        world.refusal(Command::SetClaimKind {
-            claim: claim("tradeoff"),
-            kind: ClaimKind::Threat
-        }),
-        "Intents accept this as a cost. Stop accepting it there before changing its kind."
-    );
-    assert_eq!(
-        world.refusal(Command::SetClaimText {
-            claim: claim("threat"),
-            text: String::new()
-        }),
-        "The text of a claim cannot be empty."
-    );
-    assert_eq!(
-        world.refusal(Command::CreateClaim {
-            text: " ".into(),
-            kind: ClaimKind::Expectation
-        }),
-        "The text of a claim cannot be empty."
-    );
-}
-
-#[test]
 fn a_resource_that_is_only_a_claim_is_no_claim_and_no_reason() {
     let mut world = World::new();
     // A record file can state anything. A claim that is no threat, no
@@ -981,71 +815,6 @@ fn a_claim_shows_what_supports_and_contests_it_and_what_is_marked_as_the_same_id
         assert_eq!((same[0].0.text.as_str(), same[0].1), (other, Sameness::Marked));
     }
     assert_eq!(model.claim_rows().len(), 8);
-}
-
-#[test]
-fn a_claim_takes_support_and_contests() {
-    let mut world = World::new();
-    world.apply(Command::Back {
-        claim: claim("threat"),
-        stance: Stance::Supports,
-        by: BackingInput::Note("Seen in three projects.".into()),
-    });
-    world.apply(Command::Back {
-        claim: claim("threat"),
-        stance: Stance::Contests,
-        by: BackingInput::Claim(claim("expectation")),
-    });
-    let view = world.model().claim(&claim("threat")).unwrap();
-    assert_eq!(view.supported_by, [Backing::Note("Seen in three projects.".into())]);
-    assert_eq!(view.contested_by[0].text(), EXPECTATION);
-
-    let back = |by| Command::Back {
-        claim: claim("threat"),
-        stance: Stance::Contests,
-        by,
-    };
-    assert_eq!(
-        world.refusal(back(BackingInput::Claim(claim("expectation")))),
-        "That is already recorded."
-    );
-    assert_eq!(
-        world.refusal(back(BackingInput::Claim(claim("threat")))),
-        "A claim cannot support or contest itself."
-    );
-    assert_eq!(
-        world.refusal(back(BackingInput::Note("  ".into()))),
-        "The note cannot be empty."
-    );
-    assert_eq!(world.refusal(back(BackingInput::Claim(general()))), "That is not a claim.");
-}
-
-#[test]
-fn two_claims_can_be_marked_as_the_same_idea_and_both_stay() {
-    let mut world = World::new();
-    world.apply(Command::MarkSameIdea {
-        claim: claim("threat"),
-        other: claim("expectation"),
-    });
-    let model = world.model();
-    let view = model.claim(&claim("expectation")).unwrap();
-    assert_eq!(view.same_idea[0].0.text, THREAT);
-    assert_eq!(view.same_idea[0].1, Sameness::Marked);
-    assert_eq!(model.claim_rows().len(), 8);
-    assert_eq!(
-        world.refusal(Command::MarkSameIdea {
-            claim: claim("expectation"),
-            other: claim("threat")
-        }),
-        "Those two are already marked as the same idea."
-    );
-    assert_eq!(
-        world.refusal(Command::MarkSameIdea {
-            claim: claim("threat"),
-            other: claim("threat")
-        }),
-        "A claim is already the same idea as itself."
-    );
 }
 
 #[test]
@@ -1240,39 +1009,11 @@ fn each_command_is_told_as_one_plain_sentence() {
             format!("Added the reason 'A new reason.' to '{SPARSE_TITLE}'"),
         ),
         (
-            Command::LinkReason {
-                intent: rust(),
-                claim: claim("threat"),
-            },
-            format!("Linked '{RUST_TITLE}' to the reason '{THREAT}'"),
-        ),
-        (
-            Command::RemoveReason {
-                intent: general(),
-                claim: claim("threat"),
-            },
-            format!("Removed the reason '{THREAT}' from '{GENERAL_TITLE}'"),
-        ),
-        (
             Command::RecordCost {
                 intent: sparse(),
                 text: "A new cost.".into(),
             },
             format!("Recorded the cost 'A new cost.' for '{SPARSE_TITLE}'"),
-        ),
-        (
-            Command::AcceptCost {
-                intent: rust(),
-                claim: claim("tradeoff"),
-            },
-            format!("'{RUST_TITLE}' now accepts the cost '{COST}'"),
-        ),
-        (
-            Command::StopAccepting {
-                intent: general(),
-                claim: claim("tradeoff"),
-            },
-            format!("'{GENERAL_TITLE}' no longer accepts the cost '{COST}'"),
         ),
         (
             Command::AddEvidence {
@@ -1338,48 +1079,11 @@ fn each_command_is_told_as_one_plain_sentence() {
             format!("Replaced '{GENERAL_TITLE}' with '{SPARSE_TITLE}'"),
         ),
         (
-            Command::CreateClaim {
-                text: "A lone claim.".into(),
-                kind: ClaimKind::Expectation,
-            },
-            "Created the claim 'A lone claim.'".into(),
-        ),
-        (
             Command::SetClaimText {
                 claim: claim("threat"),
                 text: "Tangled logic is slow.".into(),
             },
             format!("Reworded '{THREAT}' to 'Tangled logic is slow.'"),
-        ),
-        (
-            Command::SetClaimKind {
-                claim: claim("threat"),
-                kind: ClaimKind::Expectation,
-            },
-            format!("Changed '{THREAT}' to an expectation"),
-        ),
-        (
-            Command::Back {
-                claim: claim("threat"),
-                stance: Stance::Supports,
-                by: BackingInput::Note("Seen in three projects.".into()),
-            },
-            format!("Recorded that 'Seen in three projects.' supports '{THREAT}'"),
-        ),
-        (
-            Command::Back {
-                claim: claim("threat"),
-                stance: Stance::Contests,
-                by: BackingInput::Claim(claim("expectation")),
-            },
-            format!("Recorded that '{EXPECTATION}' contests '{THREAT}'"),
-        ),
-        (
-            Command::MarkSameIdea {
-                claim: claim("threat"),
-                other: claim("expectation"),
-            },
-            format!("Marked '{THREAT}' and '{EXPECTATION}' as the same idea"),
         ),
         (
             Command::MergeClaims {
