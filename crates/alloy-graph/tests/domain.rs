@@ -798,7 +798,7 @@ fn a_resource_that_is_only_a_claim_is_no_claim_and_no_reason() {
 }
 
 #[test]
-fn a_claim_shows_what_supports_and_contests_it_and_what_is_marked_as_the_same_idea() {
+fn a_claim_shows_what_supports_and_contests_it() {
     let mut world = World::new();
     world.say([
         (claim("threat"), vocab::k("supportedBy"), note("Seen in three projects.")),

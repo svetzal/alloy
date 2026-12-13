@@ -1579,9 +1579,10 @@ impl DomainModel {
                 near += 1;
                 Sameness::NearlyIdentical
             };
-            if !marked.contains(&other) {
-                same_idea.push((reference, sameness));
+            if marked.contains(&other) {
+                continue;
             }
+            same_idea.push((reference, sameness));
         }
         same_idea.sort_by(|a, b| (&a.0.text, a.0.iri.as_str()).cmp(&(&b.0.text, b.0.iri.as_str())));
 
