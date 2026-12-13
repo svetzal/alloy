@@ -6,7 +6,6 @@
 //! pass. [`commands`] turns a decision into staged adds and removes, and
 //! [`describe`] turns adds and removes back into sentences. Nothing in the
 //! public surface of this module names a resource by its IRI in text.
-pub mod arrange;
 mod asked;
 pub mod cases;
 pub mod check;
