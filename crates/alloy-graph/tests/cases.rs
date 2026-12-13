@@ -1,5 +1,5 @@
-//! Threats that are cases of broader threats: marking them, merging them,
-//! what their pages show, and arranging many of them from a file.
+//! Threats that are cases of broader threats: marking them, merging them and
+//! what their pages show.
 mod common;
 
 use alloy_graph::{

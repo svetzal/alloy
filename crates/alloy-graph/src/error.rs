@@ -26,9 +26,9 @@ pub enum Error {
     /// A SPARQL query failed to parse or run.
     #[error("{0}")]
     Query(String),
-    /// A change set with no adds and no removes was committed.
-    #[error("the change set is empty")]
-    EmptyChangeSet,
+    /// A draft with no edits was committed.
+    #[error("There is nothing to save.")]
+    NothingToSave,
     /// A command was refused. The message is written for the person editing.
     #[error("{0}")]
     Command(String),

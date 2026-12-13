@@ -1,8 +1,8 @@
-//! Alloy's intent graph: vocabulary, the TOML to RDF projection, the journal,
-//! the derived store, edit operations and the rules for how an intent stands
-//! in a codebase. The command lines and the desktop app use it, so an
-//! intent stands the same way wherever it is looked at. Time, identifiers, the atlas
-//! revision and the author name are passed in through [`env::Environment`].
+//! Alloy's intent graph: vocabulary, the TOML to RDF projection, the derived
+//! store, edits and the files they are written to, and the rules for how an
+//! intent stands in a codebase. The command lines and the desktop app use it,
+//! so an intent stands the same way wherever it is looked at. Time and the
+//! revisions of the checkouts are passed in through [`env::Environment`].
 pub mod catalogue;
 mod catalogue_files;
 mod disk;

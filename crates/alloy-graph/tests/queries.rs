@@ -1,4 +1,4 @@
-//! Provenance, union querying and the views a front end shows.
+//! Asking the store with SPARQL, and writing it out. The tests look into it so.
 mod common;
 use alloy_graph::{
     Error,

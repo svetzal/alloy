@@ -1,5 +1,5 @@
 //! The store: a derived, in-memory view built from the ontology, the atlas
-//! projection, the open repository's own records and the journal.
+//! projection and the open repository's own records.
 //!
 //! Nothing here is the source of truth. Dropping the store and building it
 //! again from the same inputs gives the same quads.
@@ -176,7 +176,7 @@ impl RecordPlan {
     }
 }
 
-/// The derived store with the journal it replays.
+/// The derived store, and where its files are.
 pub struct GraphStore {
     store: Store,
     inputs: Inputs,
@@ -247,7 +247,7 @@ fn text(value: &str) -> Literal {
 
 impl GraphStore {
     /// Build the store: ontology, then the atlas projection, then the open
-    /// repository's records, then the journal.
+    /// repository's records.
     pub fn build(inputs: &Inputs, env: Environment) -> Result<Self, Error> {
         Self::read(inputs, Arc::new(env))
     }
@@ -378,7 +378,7 @@ impl GraphStore {
     /// were.
     pub fn commit(&mut self, draft: &Draft) -> Result<Written, Error> {
         if draft.is_empty() {
-            return Err(Error::EmptyChangeSet);
+            return Err(Error::NothingToSave);
         }
         let plan = self.plan(draft)?;
         let written = plan.files();

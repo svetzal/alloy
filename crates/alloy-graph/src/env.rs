@@ -1,5 +1,5 @@
-//! Effects the core needs from outside: time, identifiers, the atlas revision
-//! and the name of the person making edits. Tests supply fixed versions.
+//! Effects the core needs from outside: time, identifiers and the revisions of
+//! the checkouts. Tests supply fixed versions.
 use crate::revision::{Revision, Scope, TreeEntry};
 use chrono::{DateTime, Utc};
 use std::path::Path;
@@ -11,7 +11,7 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
 }
 
-/// A source of new change set and resource identifiers.
+/// A source of new identifiers.
 pub trait IdSource: Send + Sync {
     /// A new identifier.
     fn next_id(&self) -> Uuid;
@@ -40,7 +40,7 @@ pub trait RevisionGateway: Send + Sync {
 
 /// The effects handed to a store.
 pub struct Environment {
-    /// Time for change sets and the import activity.
+    /// The time that the files were read.
     pub clock: Box<dyn Clock>,
     /// The atlas revision reader.
     pub revisions: Box<dyn RevisionGateway>,

@@ -1187,6 +1187,13 @@ fn a_catalogue_read_at_a_commit_is_only_read() {
 }
 
 #[test]
+fn saving_no_changes_is_refused() {
+    let mut desk = Desk::new();
+    let error = desk.store.commit(&Draft::default()).unwrap_err();
+    assert_eq!(error.to_string(), "There is nothing to save.");
+}
+
+#[test]
 fn a_file_that_changed_since_it_was_read_is_not_overwritten() {
     let mut desk = Desk::new();
     let theirs = desk.text(GENERAL).replace("0.9", "0.8");

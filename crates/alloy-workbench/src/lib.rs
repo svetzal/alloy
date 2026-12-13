@@ -4,8 +4,8 @@
 //! Each of them is a front end. It reads a catalogue on one computer, and mostly
 //! a codebase too, and talks to no server. This library finds both, reads the
 //! catalogue at a commit through the user's cache or as its files are on disk,
-//! saves changes to the codebase's records, finds an intent by what a person
-//! typed, and reads the settings a person wrote. It also says how the answer of
+//! saves edits to the files of both, finds an intent by what a person typed,
+//! and reads the settings a person wrote. It also says how the answer of
 //! a command leaves the program. How an intent stands, and which projects a
 //! codebase has, is for `alloy-graph` to say. What a front end does, prints and
 //! shows is for the front end itself.

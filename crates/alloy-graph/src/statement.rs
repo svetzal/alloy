@@ -1,4 +1,4 @@
-//! One RDF statement, written in the journal as three N-Triples terms.
+//! One RDF statement.
 use crate::error::Error;
 use oxigraph::model::{NamedNode, Term};
 use std::str::FromStr;

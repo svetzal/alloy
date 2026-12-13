@@ -1,7 +1,7 @@
-//! The pending change set: edits staged but not yet committed.
+//! The edits that are made and not saved yet.
 use crate::statement::Statement;
 
-/// Staged adds and removes. Committing a draft writes one change set.
+/// Staged adds and removes. [`crate::GraphStore::commit`] writes them to files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
     adds: Vec<Statement>,
