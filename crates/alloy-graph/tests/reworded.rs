@@ -121,7 +121,8 @@ impl World {
         let kind =
             |kind: &str| Statement::new(claim.clone(), vocab::rdf("type"), vocab::k(kind)).unwrap();
         let mut draft = Draft::default();
-        draft.stage_change(kind(from), kind(to));
+        draft.stage_remove(kind(from));
+        draft.stage_add(kind(to));
         self.keep(draft);
     }
 

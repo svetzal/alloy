@@ -43,24 +43,6 @@ impl Draft {
             self.removes.push(statement);
         }
     }
-
-    /// Stage a changed value: remove the old statement and add the new one.
-    pub fn stage_change(&mut self, old: Statement, new: Statement) {
-        if old != new {
-            self.stage_remove(old);
-            self.stage_add(new);
-        }
-    }
-
-    /// True when the statement is staged for removal.
-    pub fn removes_statement(&self, statement: &Statement) -> bool {
-        self.removes.contains(statement)
-    }
-
-    /// Drop everything staged, and the note.
-    pub fn clear(&mut self) {
-        *self = Self::default();
-    }
 }
 
 #[cfg(test)]
@@ -94,25 +76,7 @@ mod tests {
     fn adding_back_a_staged_remove_cancels_it() {
         let mut draft = Draft::default();
         draft.stage_remove(statement("\"a\""));
-        assert!(draft.removes_statement(&statement("\"a\"")));
         draft.stage_add(statement("\"a\""));
-        assert!(draft.is_empty());
-    }
-
-    #[test]
-    fn a_change_is_a_remove_and_an_add_and_changing_back_undoes_it() {
-        let mut draft = Draft::default();
-        draft.stage_change(statement("\"old\""), statement("\"new\""));
-        assert_eq!(draft.removes(), [statement("\"old\"")]);
-        assert_eq!(draft.adds(), [statement("\"new\"")]);
-        draft.stage_change(statement("\"new\""), statement("\"old\""));
-        assert!(draft.is_empty());
-    }
-
-    #[test]
-    fn a_change_to_the_same_value_stages_nothing() {
-        let mut draft = Draft::default();
-        draft.stage_change(statement("\"same\""), statement("\"same\""));
         assert!(draft.is_empty());
     }
 }

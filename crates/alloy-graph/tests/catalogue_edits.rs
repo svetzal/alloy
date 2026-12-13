@@ -1082,7 +1082,8 @@ fn what_a_file_has_no_place_for_is_refused_in_plain_words() {
 
     let mut draft = Draft::default();
     let kind = |kind| Statement::new(threat.clone(), vocab::rdf("type"), vocab::k(kind)).unwrap();
-    draft.stage_change(kind("Threat"), kind("Expectation"));
+    draft.stage_remove(kind("Threat"));
+    draft.stage_add(kind("Expectation"));
     assert!(desk.refusal(&draft).contains("no place for another kind for a claim"));
 
     // A claim that is let go of is a claim that no intent holds.

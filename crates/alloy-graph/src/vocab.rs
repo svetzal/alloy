@@ -59,13 +59,11 @@ pub enum Kind {
     Graph,
     /// An activity, such as an import.
     Activity,
-    /// Anything else created in the Graph view.
-    Resource,
 }
 
 impl Kind {
     /// Every kind.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::Intent,
         Self::Claim,
         Self::Capability,
@@ -80,7 +78,6 @@ impl Kind {
         Self::Agent,
         Self::Graph,
         Self::Activity,
-        Self::Resource,
     ];
 
     /// The prefix of the kind's namespace.
@@ -100,7 +97,6 @@ impl Kind {
             Self::Agent => "agent",
             Self::Graph => "graph",
             Self::Activity => "activity",
-            Self::Resource => "resource",
         }
     }
 
@@ -121,7 +117,6 @@ impl Kind {
             Self::Agent => instance_namespace!("agent"),
             Self::Graph => instance_namespace!("graph"),
             Self::Activity => instance_namespace!("activity"),
-            Self::Resource => instance_namespace!("resource"),
         }
     }
 }
@@ -141,7 +136,7 @@ pub const PROV_NS: &str = "http://www.w3.org/ns/prov#";
 
 /// Prefixes used to shorten IRIs for display, to expand typed names, and
 /// declared in every query and every export.
-pub const PREFIXES: [(&str, &str); 24] = [
+pub const PREFIXES: [(&str, &str); 23] = [
     ("k", KNOWLEDGE_NS),
     ("i", INTENT_NS),
     ("o", OBSERVATION_NS),
@@ -159,7 +154,6 @@ pub const PREFIXES: [(&str, &str); 24] = [
     (Kind::Agent.prefix(), Kind::Agent.namespace()),
     (Kind::Graph.prefix(), Kind::Graph.namespace()),
     (Kind::Activity.prefix(), Kind::Activity.namespace()),
-    (Kind::Resource.prefix(), Kind::Resource.namespace()),
     ("rdf", RDF_NS),
     ("rdfs", RDFS_NS),
     ("xsd", XSD_NS),
