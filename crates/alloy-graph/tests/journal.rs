@@ -98,7 +98,6 @@ fn a_rebuild_from_the_journal_equals_the_live_state() {
     assert_eq!(quads(&rebuilt), quads(&live));
     assert_eq!(rebuilt.change_sets(), live.change_sets());
     assert_eq!(rebuilt.report(), live.report());
-    assert_eq!(rebuilt.stats().unwrap(), live.stats().unwrap());
 }
 
 #[test]
@@ -192,7 +191,6 @@ fn a_stale_remove_at_replay_is_reported_and_is_not_an_error() {
     assert_eq!(stale.len(), 1);
     assert_eq!(stale[0].change_set, change_set.id);
     assert_eq!(stale[0].statement, gone);
-    assert_eq!(store.stats().unwrap().stale_removes, 1);
     // The rest of the change set still applies, and the imported title stays.
     assert!(ask(&store, &format!("ASK {{ {INTENT} rdfs:label 'Still applied' }}")));
     assert!(ask(

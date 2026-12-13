@@ -11,7 +11,7 @@
 //! Turtle `PN_LOCAL` that needs no escape, so every identifier can be written
 //! as a prefixed name.
 use crate::error::Error;
-use oxigraph::model::{Literal, NamedNode, Term};
+use oxigraph::model::NamedNode;
 
 /// Provisional namespace of the knowledge ontology (prefix `k`).
 pub const KNOWLEDGE_NS: &str = "https://vetzal.com/ns/knowledge#";
@@ -369,79 +369,6 @@ pub fn agent(name: &str) -> NamedNode {
     instance(Kind::Agent, &[&name.trim().to_lowercase()])
 }
 
-/// Shorten an IRI with a known prefix, or return it in angle brackets.
-///
-/// An identifier is shortened only when its local name needs no
-/// escape, so the result can be pasted into Turtle or SPARQL as it is.
-pub fn compact(iri: &str) -> String {
-    for (prefix, namespace) in PREFIXES {
-        if let Some(local) = iri.strip_prefix(namespace)
-            && !local.is_empty()
-            && is_valid_local(local)
-        {
-            return format!("{prefix}:{local}");
-        }
-    }
-    format!("<{iri}>")
-}
-
-/// Read an IRI a person typed: `<iri>`, a prefixed name such as `k:Claim`, or
-/// a full IRI.
-pub fn parse_iri(input: &str) -> Result<NamedNode, Error> {
-    let text = input.trim();
-    let invalid = || Error::InvalidTerm(format!("'{text}' is not an IRI or a known prefixed name"));
-    if text.is_empty() {
-        return Err(Error::InvalidTerm("an IRI is required".into()));
-    }
-    if let Some(inner) = text.strip_prefix('<').and_then(|rest| rest.strip_suffix('>')) {
-        return NamedNode::new(inner).map_err(|_| invalid());
-    }
-    if let Some((prefix, local)) = text.split_once(':') {
-        if let Some((_, namespace)) = PREFIXES.iter().find(|(known, _)| *known == prefix) {
-            return NamedNode::new(format!("{namespace}{local}")).map_err(|_| invalid());
-        }
-        if !local.starts_with("//") && !prefix.eq_ignore_ascii_case("urn") {
-            return Err(invalid());
-        }
-    }
-    NamedNode::new(text).map_err(|_| invalid())
-}
-
-/// Build a literal from typed parts. A language tag and a datatype cannot be
-/// combined.
-pub fn build_literal(
-    value: &str,
-    datatype: Option<&NamedNode>,
-    language: Option<&str>,
-) -> Result<Literal, Error> {
-    match (datatype, language.map(str::trim).filter(|tag| !tag.is_empty())) {
-        (Some(_), Some(_)) => {
-            Err(Error::InvalidTerm("give a datatype or a language tag, not both".into()))
-        }
-        (None, Some(tag)) => Literal::new_language_tagged_literal(value, tag)
-            .map_err(|_| Error::InvalidTerm(format!("'{tag}' is not a language tag"))),
-        (Some(datatype), None) => Ok(Literal::new_typed_literal(value, datatype.clone())),
-        (None, None) => Ok(Literal::new_simple_literal(value)),
-    }
-}
-
-/// A one-line rendering of a term for lists and logs.
-pub fn display_term(term: &Term) -> String {
-    match term {
-        Term::NamedNode(node) => compact(node.as_str()),
-        Term::Literal(literal) => {
-            let mut text = format!("\"{}\"", literal.value().replace('\n', " "));
-            if let Some(language) = literal.language() {
-                text.push_str(&format!("@{language}"));
-            } else if literal.datatype().as_str() != format!("{XSD_NS}string") {
-                text.push_str(&format!("^^{}", compact(literal.datatype().as_str())));
-            }
-            text
-        }
-        other => other.to_string(),
-    }
-}
-
 /// The `@prefix` lines the ontology files rely on the loader to supply.
 pub(crate) fn ontology_prefix_header() -> String {
     format!(
@@ -457,9 +384,7 @@ mod tests {
     fn a_minted_identifier_joins_its_parts_with_dots_under_the_namespace_of_its_kind() {
         let intent = mint(Kind::Intent, &["craftsperson/rust/preserve-msrv"]).unwrap();
         assert_eq!(intent.as_str(), "https://vetzal.com/id/intent/craftsperson.rust.preserve-msrv");
-        assert_eq!(compact(intent.as_str()), "intent:craftsperson.rust.preserve-msrv");
         let claim = mint(Kind::Claim, &["craftsperson/rust/preserve-msrv", "threat"]).unwrap();
-        assert_eq!(compact(claim.as_str()), "claim:craftsperson.rust.preserve-msrv.threat");
         assert_eq!(key(&intent, Kind::Intent).unwrap(), "craftsperson/rust/preserve-msrv");
         assert_eq!(key(&intent, Kind::Claim), None);
         assert_eq!(split(&claim), Some((Kind::Claim, "craftsperson.rust.preserve-msrv.threat")));
@@ -507,13 +432,6 @@ mod tests {
             assert_eq!(kind, Kind::Agent);
             assert!(is_valid_local(local), "{text:?} gave {local:?}");
         }
-        assert_eq!(compact(agent("Stacey Vetzal").as_str()), "agent:stacey-vetzal");
-    }
-
-    #[test]
-    fn an_identifier_that_was_not_minted_here_keeps_its_angle_brackets() {
-        let odd = format!("{}has/slash", Kind::Intent.namespace());
-        assert_eq!(compact(&odd), format!("<{odd}>"));
     }
 
     #[test]
@@ -522,66 +440,5 @@ mod tests {
             assert!(PREFIXES.contains(&(kind.prefix(), kind.namespace())), "{kind:?}");
             assert!(kind.namespace().ends_with(&format!("/{}/", kind.prefix())));
         }
-    }
-
-    #[test]
-    fn typed_iris_accept_prefixed_names_brackets_and_full_iris() {
-        assert_eq!(parse_iri("k:Claim").unwrap(), k("Claim"));
-        assert_eq!(parse_iri(" <http://example.com/a> ").unwrap().as_str(), "http://example.com/a");
-        assert_eq!(
-            parse_iri("https://example.com/a#b").unwrap().as_str(),
-            "https://example.com/a#b"
-        );
-        assert_eq!(parse_iri("urn:isbn:1").unwrap().as_str(), "urn:isbn:1");
-    }
-
-    #[test]
-    fn typed_iris_reject_unknown_prefixes_and_plain_words() {
-        for (input, reason) in [
-            ("", "an IRI is required"),
-            ("nope:Thing", "'nope:Thing' is not an IRI or a known prefixed name"),
-            ("just words", "'just words' is not an IRI or a known prefixed name"),
-            ("<not an iri>", "'<not an iri>' is not an IRI or a known prefixed name"),
-        ] {
-            assert_eq!(parse_iri(input).unwrap_err().to_string(), reason);
-        }
-    }
-
-    #[test]
-    fn compact_names_expand_back_to_the_same_iri() {
-        for iri in [
-            k("Claim"),
-            i("restsOn"),
-            instance(Kind::Intent, &["a/b"]),
-            dcterms("title"),
-        ] {
-            assert_eq!(parse_iri(&compact(iri.as_str())).unwrap(), iri);
-        }
-        assert_eq!(compact("http://example.com/x"), "<http://example.com/x>");
-    }
-
-    #[test]
-    fn literals_take_a_datatype_or_a_language_but_not_both() {
-        let integer = xsd("integer");
-        assert_eq!(
-            build_literal("5", Some(&integer), None).unwrap().to_string(),
-            format!("\"5\"^^{integer}")
-        );
-        assert_eq!(build_literal("chat", None, Some("fr")).unwrap().to_string(), "\"chat\"@fr");
-        assert_eq!(build_literal("plain", None, Some("  ")).unwrap().to_string(), "\"plain\"");
-        for (datatype, language, reason) in [
-            (Some(&integer), "en", "give a datatype or a language tag, not both"),
-            (None, "not a tag", "'not a tag' is not a language tag"),
-        ] {
-            let error = build_literal("x", datatype, Some(language)).unwrap_err();
-            assert_eq!(error.to_string(), reason);
-        }
-    }
-
-    #[test]
-    fn terms_display_on_one_line() {
-        assert_eq!(display_term(&k("Claim").into()), "k:Claim");
-        assert_eq!(display_term(&Literal::new_simple_literal("a\nb").into()), "\"a b\"");
-        assert_eq!(display_term(&Literal::from(true).into()), "\"true\"^^xsd:boolean");
     }
 }
