@@ -309,8 +309,17 @@ impl AlloyApp {
         open.plan = None;
         self.refresh();
         self.plan();
-        if let (Command::CreateIntent(_), Some(intent)) = (command, created) {
-            self.open_intent(intent);
+        match (command, created) {
+            (Command::CreateIntent(_), Some(intent)) => self.open_intent(intent),
+            // A broader threat that is made for a case shows on the page of the
+            // case, and so do shared words on the page of the intent.
+            (Command::CreateClaim(new), Some(claim)) if new.cases.is_empty() => {
+                self.open_claim(claim);
+            }
+            (Command::ShareClaim { .. }, Some(claim)) if self.page == Page::Knowledge => {
+                self.open_claim(claim);
+            }
+            _ => {}
         }
     }
 
@@ -692,7 +701,7 @@ fn intents(
         .frame(page_frame(p))
         .show(ui, |ui| {
             pages::column(ui, "intent-page", |ui| match &browse.view {
-                Some(view) => pages::intents::page(ui, view, editor, p),
+                Some(view) => pages::intents::page(ui, model, view, editor, p),
                 None => {
                     molecules::heading(
                         ui,
@@ -725,7 +734,7 @@ fn knowledge(
         .frame(page_frame(p))
         .show(ui, |ui| {
             pages::column(ui, "claim-page", |ui| match &browse.view {
-                Some(view) => pages::knowledge::page(ui, view, editor, p),
+                Some(view) => pages::knowledge::page(ui, model, view, editor, p),
                 None => {
                     molecules::heading(
                         ui,

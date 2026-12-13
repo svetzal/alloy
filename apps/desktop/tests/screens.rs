@@ -20,6 +20,7 @@ const GENERAL: &str = "Isolate the functional core";
 const RUST: &str = "Isolate the functional core in Rust";
 const SPARSE: &str = "A record with one field";
 const DOCUMENTED: &str = "Document public items";
+const PURPOSE: &str = "A reader cannot tell what the code is for.";
 const THREAT: &str = "Logic tangled with effects is slow and fragile to test.";
 
 fn folder() -> PathBuf {
@@ -192,6 +193,52 @@ fn render_screens() {
         window.close();
     });
 
+    let linked = World::new();
+    linked.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
+    linked.teach_claims();
+    let shown = |name: &str, height: f32, steps: &dyn Fn(&mut Window)| {
+        shot(name, height, || opener(linked.places(), false), steps);
+    };
+    shown("claims-on-their-own", 900.0, &|window| {
+        window.go_to("Knowledge");
+        window.click("Stands on its own");
+        window.open_claim(PURPOSE);
+    });
+    shown("choose-a-broader-threat", 900.0, &|window| {
+        window.open_claim(THREAT);
+        window.click("Choose a broader threat");
+    });
+    shown("new-broader-threat", 900.0, &|window| {
+        window.open_claim(THREAT);
+        window.click("Choose a broader threat");
+        window.click("Make a new one");
+        let said = "The tests of the code cost too much.";
+        window.fill(Role::MultilineTextInput, "What it says", said);
+    });
+    shown("new-claim", 900.0, &|window| {
+        window.go_to("Knowledge");
+        window.click("New claim");
+        window.click("Create the claim");
+    });
+    shown("share-these-words", 900.0, &|window| {
+        window.open_claim(THREAT);
+        window.click("Share these words");
+    });
+    shown("use-a-shared-claim", 900.0, &|window| {
+        window.open_intent(GENERAL);
+        window.click("Use a shared claim");
+    });
+    let uses_a_claim = |window: &mut Window| {
+        window.open_intent(GENERAL);
+        window.click("Use a shared claim");
+        window.choose(PURPOSE);
+    };
+    shown("intent-with-a-shared-claim", 2000.0, &uses_a_claim);
+    shown("use-our-own-words", 900.0, &|window| {
+        uses_a_claim(window);
+        window.click("Use our own words");
+    });
+
     let Some(catalogue) = std::env::var_os("ALLOY_SCREENS_CATALOGUE").map(PathBuf::from) else {
         return;
     };
@@ -241,6 +288,47 @@ fn render_screens() {
         window.go_to("Knowledge");
         window.click("Has identical twins");
     });
+    if catalogue.join("claims").is_dir() {
+        // The first claim with a file of its own that passes these filters.
+        let first = |window: &mut Window, filters: &[&str]| {
+            window.go_to("Knowledge");
+            for filter in filters {
+                window.click(filter);
+            }
+            let rows = window.texts();
+            let row = rows.iter().find(|text| text.contains(" · stands on its own"));
+            window.choose(row.unwrap());
+        };
+        shown("real-broad-threat", 1600.0, &|window| {
+            first(window, &["Stands on its own", "Broad"]);
+        });
+        shown("real-add-a-case", 1100.0, &|window| {
+            first(window, &["Stands on its own", "Broad"]);
+            window.click("Add a case");
+        });
+        shown("real-shared-claim", 1400.0, &|window| {
+            first(window, &["Stands on its own", "Shared"]);
+            window.click("Edit");
+        });
+        let user = |window: &mut Window| {
+            first(window, &["Stands on its own", "Shared"]);
+            let texts = window.texts();
+            let heading = texts.iter().rposition(|text| text == "Intents that depend on this");
+            window.press(&texts[heading.unwrap() + 1]);
+        };
+        shown("real-intent-with-a-shared-claim", 1800.0, &user);
+        shown("real-use-another-shared-claim", 1100.0, &|window| {
+            user(window);
+            window.click("Use another shared claim");
+        });
+        shown("real-share-these-words", 1100.0, &|window| {
+            window.go_to("Knowledge");
+            window.click("Has identical twins");
+            let rows = window.texts();
+            window.choose(rows.iter().find(|text| text.ends_with(" the same")).unwrap());
+            window.click("Share these words");
+        });
+    }
     if repo.is_some() {
         shown("real-codebase", 2600.0, &|window| window.go_to("This codebase"));
     }

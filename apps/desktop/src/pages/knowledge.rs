@@ -1,10 +1,10 @@
 //! The Knowledge list and the page of one claim.
 use super::{
-    Act, ClaimFilter, EditTarget, Editor, Field, TextStyle, count, editable, intent_links,
-    outside_the_catalogue,
+    Act, ClaimFilter, ClaimPurpose, Dialog, EditTarget, Editor, Field, NewClaimForm, TextStyle,
+    claims, count, editable, intent_links, note_on_sharing, outside_the_catalogue,
 };
 use crate::{
-    atoms::{self, Tone},
+    atoms::{self, ActionStyle, Tone},
     foundations::{self, Palette},
     layouts, molecules,
 };
@@ -12,7 +12,7 @@ use alloy_graph::{
     DomainModel,
     domain::{
         Backing, CaseView, ClaimIssue, ClaimKind, ClaimRef, ClaimRow, ClaimView, Sameness,
-        StandingCounts, ThreatView,
+        StandingCounts, ThreatView, commands::Command,
     },
     model::NamedNode,
 };
@@ -42,6 +42,9 @@ fn secondary(row: &ClaimRow) -> String {
     if row.used_by > 0 || !row.broad() {
         parts.push(format!("used by {}", count(row.used_by, "intent", "intents")));
     }
+    if row.stands_alone {
+        parts.push("stands on its own".into());
+    }
     if row.edited {
         parts.push("edited".into());
     }
@@ -60,7 +63,14 @@ pub(crate) fn list(
 ) -> Option<Act> {
     let mut act = None;
     let rows = model.claim_rows();
-    ui.label(atoms::section_title("Knowledge"));
+    layouts::cluster(ui, |ui| {
+        ui.label(atoms::section_title("Knowledge"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if atoms::action(ui, "New claim", ActionStyle::Secondary, true, p).clicked() {
+                act = Some(Act::Ask(Dialog::NewClaim(Box::new(NewClaimForm::new(None)))));
+            }
+        });
+    });
     let search = ui.label(RichText::new("Search").size(foundations::SMALL_TEXT));
     atoms::input(ui, &mut filter.text, "Search what claims say").labelled_by(search.id);
     layouts::cluster(ui, |ui| {
@@ -87,6 +97,8 @@ pub(crate) fn list(
             .on_hover_text("Claims that say the same thing as another claim");
         atoms::toggle_chip(ui, "Broad", &mut filter.broad, p)
             .on_hover_text("Threats that other threats are a case of");
+        atoms::toggle_chip(ui, "Stands on its own", &mut filter.stands_alone, p)
+            .on_hover_text("Claims that any intent can use, with a file of their own");
     });
     atoms::muted(ui, &format!("{} of {}", shown.len(), rows.len()), p);
     ui.scope(|ui| {
@@ -171,15 +183,40 @@ fn same_idea(ui: &mut Ui, view: &ClaimView, p: Palette) -> Option<Act> {
     act
 }
 
+/// The action that takes away the link between a threat and a broader one.
+fn unlink(ui: &mut Ui, threat: &NamedNode, broader: &ClaimRef, p: Palette) -> Option<Act> {
+    let hint = format!("It is no longer a case of '{}'", broader.text);
+    atoms::small_action(ui, "Remove", &hint, true, p).clicked().then(|| {
+        Act::Run(Command::UnmarkCaseOf {
+            threat: threat.clone(),
+            broader: broader.iri.clone(),
+        })
+    })
+}
+
 /// The broader threats this one is a case of.
-fn broader(ui: &mut Ui, broader: &[ClaimRef], p: Palette) -> Option<Act> {
+fn broader(ui: &mut Ui, claim: &NamedNode, broader: &[ClaimRef], p: Palette) -> Option<Act> {
     let mut act = None;
     for (index, whole) in broader.iter().enumerate() {
         ui.push_id(index, |ui| {
             if atoms::link(ui, &whole.text, p).clicked() {
                 act = Some(Act::OpenClaim(whole.iri.clone()));
             }
+            act = act.take().or(unlink(ui, claim, whole, p));
         });
+    }
+    let add = if broader.is_empty() {
+        const NONE: &str = "Nothing says that this is a case of a broader threat.";
+        molecules::invitation(ui, NONE, "Choose a broader threat", p)
+    } else {
+        atoms::action(ui, "Choose another broader threat", ActionStyle::Secondary, true, p)
+            .clicked()
+    };
+    if add {
+        act = Some(Act::Ask(Dialog::PickClaim {
+            purpose: ClaimPurpose::Broader(claim.clone()),
+            search: String::new(),
+        }));
     }
     act
 }
@@ -195,7 +232,7 @@ fn standing_line(ui: &mut Ui, here: &StandingCounts, p: Palette) {
 /// One way a threat comes about, with how many intents guard against it. A
 /// case with cases of its own also says how those intents stand in the
 /// codebase, when anything is recorded there about any of them.
-fn case_row(ui: &mut Ui, case: &CaseView, p: Palette) -> Option<Act> {
+fn case_row(ui: &mut Ui, whole: &ClaimRef, case: &CaseView, p: Palette) -> Option<Act> {
     let mut act = None;
     ui.scope(|ui| {
         // The words under a link belong to it, so they sit close.
@@ -211,7 +248,10 @@ fn case_row(ui: &mut Ui, case: &CaseView, p: Palette) -> Option<Act> {
         if case.cases > 0 {
             words.push_str(&format!(" · {} of its own", count(case.cases, "case", "cases")));
         }
-        atoms::muted(ui, &words, p);
+        layouts::compact_cluster(ui, |ui| {
+            atoms::muted(ui, &words, p);
+            act = act.take().or(unlink(ui, &case.claim.iri, whole, p));
+        });
         let recorded = |here: &&StandingCounts| case.cases > 0 && !here.groups.is_empty();
         if let Some(here) = case.here.as_ref().filter(recorded) {
             standing_line(ui, here, p);
@@ -223,9 +263,20 @@ fn case_row(ui: &mut Ui, case: &CaseView, p: Palette) -> Option<Act> {
 
 /// The ways a threat comes about. A broad threat can have over a hundred
 /// intents behind its cases, so they are counted by case and the list of
-/// them all is closed until it is asked for.
-fn cases(ui: &mut Ui, view: &ThreatView, p: Palette) -> Option<Act> {
+/// them all is closed until it is asked for. `open` says that more threats can
+/// be a case of this one, because it stands on its own.
+fn cases(ui: &mut Ui, whole: &ClaimRef, view: &ThreatView, open: bool, p: Palette) -> Option<Act> {
     let mut act = None;
+    let ask = || {
+        Act::Ask(Dialog::PickClaim {
+            purpose: ClaimPurpose::Case(whole.iri.clone()),
+            search: String::new(),
+        })
+    };
+    if view.cases.is_empty() {
+        const NONE: &str = "No threat is said to be a case of this one yet.";
+        return molecules::invitation(ui, NONE, "Add a case", p).then(ask);
+    }
     atoms::body(
         ui,
         &match view.guarded_by.len() {
@@ -247,39 +298,83 @@ fn cases(ui: &mut Ui, view: &ThreatView, p: Palette) -> Option<Act> {
             act = intent_links(ui, &view.guarded_by, p);
         });
     }
+    if open && atoms::action(ui, "Add a case", ActionStyle::Secondary, true, p).clicked() {
+        act = Some(ask());
+    }
     ui.add_space(foundations::SPACE);
     for (index, case) in view.cases.iter().enumerate() {
         ui.push_id(index, |ui| {
-            act = act.take().or(case_row(ui, case, p));
+            act = act.take().or(case_row(ui, whole, case, p));
         });
     }
     act
 }
 
-/// The page of one claim. Its words can be changed. A file has no place for
-/// anything else that is said about a claim.
-pub(crate) fn page(ui: &mut Ui, view: &ClaimView, editor: &mut Editor, p: Palette) -> Option<Act> {
+/// What can be done with a claim as a whole: share the words of one intent, or
+/// take away a claim that nothing uses.
+fn whole_claim(
+    ui: &mut Ui,
+    model: &DomainModel,
+    view: &ClaimView,
+    own: bool,
+    p: Palette,
+) -> Option<Act> {
+    if own {
+        let hint = "Give these words a file of their own, so that other intents can use them";
+        return atoms::small_action(ui, "Share these words", hint, true, p)
+            .clicked()
+            .then(|| Act::Ask(claims::share_dialog(model, &view.iri)));
+    }
+    let in_use = !view.depended_on_by.is_empty()
+        || !view.accepted_by.is_empty()
+        || view.threat.as_ref().is_some_and(|threat| !threat.cases.is_empty());
+    if !view.stands_alone || in_use {
+        return None;
+    }
+    atoms::small_action(ui, "Remove this claim", "Take its file away", true, p)
+        .clicked()
+        .then(|| {
+            Act::Run(Command::RemoveClaim {
+                claim: view.iri.clone(),
+            })
+        })
+}
+
+/// The page of one claim. What is said for and against a claim is shown, and
+/// not offered: a file has no place for it.
+pub(crate) fn page(
+    ui: &mut Ui,
+    model: &DomainModel,
+    view: &ClaimView,
+    editor: &mut Editor,
+    p: Palette,
+) -> Option<Act> {
+    let own = model.intent_stating(&view.iri).is_some();
     ui.label(RichText::new(view.kind.heading()).color(p.muted));
     let wording = Field {
         name: "Wording",
         target: EditTarget::Claim(view.iri.clone()),
         style: TextStyle::Title,
+        note: note_on_sharing(view.depended_on_by.len() + view.accepted_by.len()),
     };
-    let mut act = editable(ui, &wording, &view.text, editor, |_| None, p);
+    let beside = |ui: &mut Ui| whole_claim(ui, model, view, own, p);
+    let mut act = editable(ui, &wording, &view.text, editor, beside, p);
     ui.add_space(foundations::SPACE);
     for issue in &view.issues {
         issue_notice(ui, issue, p);
     }
 
     if let Some(threat) = &view.threat {
-        if !threat.broader.is_empty() {
-            molecules::section(ui, "Part of a broader threat", |ui| {
-                act = act.take().or(broader(ui, &threat.broader, p));
-            });
-        }
-        if !threat.cases.is_empty() {
+        molecules::section(ui, "Part of a broader threat", |ui| {
+            act = act.take().or(broader(ui, &view.iri, &threat.broader, p));
+        });
+        if view.stands_alone || !threat.cases.is_empty() {
             molecules::section(ui, "Ways this comes about", |ui| {
-                act = act.take().or(cases(ui, threat, p));
+                let whole = ClaimRef {
+                    iri: view.iri.clone(),
+                    text: view.text.value.clone(),
+                };
+                act = act.take().or(cases(ui, &whole, threat, view.stands_alone, p));
             });
         }
     }
@@ -338,8 +433,8 @@ pub(crate) fn page(ui: &mut Ui, view: &ClaimView, editor: &mut Editor, p: Palett
         };
         atoms::muted(ui, origin, p);
         if view.merged_from > 0 {
-            let merged = count(view.merged_from, "other claim was", "other claims were");
-            atoms::muted(ui, &format!("{merged} merged into this one."), p);
+            let earlier = count(view.merged_from, "intent", "intents");
+            atoms::muted(ui, &format!("{earlier} said this in words of their own before."), p);
         }
     });
     act

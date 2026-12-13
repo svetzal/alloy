@@ -1,7 +1,8 @@
 //! The Intents list and the page of one intent.
 use super::{
-    Act, Dialog, EditTarget, Editor, Field, InlineEdit, IntentFilter, IntentPurpose, TextStyle,
-    count, editable, intent_links, new_evidence, origin_mark, outside_the_catalogue,
+    Act, ClaimPurpose, Dialog, EditTarget, Editor, Field, InlineEdit, IntentFilter, IntentPurpose,
+    TextStyle, claims, count, editable, intent_links, new_evidence, note_on_sharing, origin_mark,
+    outside_the_catalogue,
 };
 use crate::{
     atoms::{self, ActionStyle, Tone},
@@ -157,9 +158,72 @@ fn issue_notice(ui: &mut Ui, issue: &IntentIssue, p: Palette) -> Option<Act> {
     act
 }
 
+/// Offer the claims that stand on their own, when there is another one of this
+/// kind than the intent uses now.
+fn shared_claims(
+    ui: &mut Ui,
+    model: &DomainModel,
+    intent: &NamedNode,
+    kind: ClaimKind,
+    now: Option<&ReasonCard>,
+    p: Palette,
+) -> Option<Act> {
+    let mut others = model.claims_to_use(kind);
+    if !others.any(|row| now.is_none_or(|card| card.claim != row.iri)) {
+        return None;
+    }
+    let label = if now.is_some_and(|card| card.stands_alone) {
+        "Use another shared claim"
+    } else {
+        "Use a shared claim"
+    };
+    atoms::small_action(ui, label, "Say it with a claim that other intents use too", true, p)
+        .clicked()
+        .then(|| {
+            Act::Ask(Dialog::PickClaim {
+                purpose: ClaimPurpose::Use(intent.clone(), kind),
+                search: String::new(),
+            })
+        })
+}
+
+/// Go from the words of an intent to a shared claim, and back.
+fn words_or_claim(
+    ui: &mut Ui,
+    model: &DomainModel,
+    intent: &NamedNode,
+    card: &ReasonCard,
+    p: Palette,
+) -> Option<Act> {
+    let own = model.intent_stating(&card.claim).as_ref() == Some(intent);
+    if !own && !card.stands_alone {
+        return None;
+    }
+    let mut act = shared_claims(ui, model, intent, card.kind, Some(card), p);
+    if own {
+        let hint = "Give these words a file of their own, so that other intents can use them";
+        if atoms::small_action(ui, "Share these words", hint, true, p).clicked() {
+            act = Some(Act::Ask(claims::share_dialog(model, &card.claim)));
+        }
+    } else {
+        let hint = "Say it in words of this intent alone";
+        if atoms::small_action(ui, "Use our own words", hint, true, p).clicked() {
+            act = Some(Act::Ask(claims::own_words_dialog(model, intent, &card.claim, card.kind)));
+        }
+    }
+    act
+}
+
 /// A reason or a cost: what kind of claim it is, what it says, who else uses
 /// it and whether it is contested.
-fn reason_card(ui: &mut Ui, card: &ReasonCard, editor: &mut Editor, p: Palette) -> Option<Act> {
+fn reason_card(
+    ui: &mut Ui,
+    model: &DomainModel,
+    intent: &NamedNode,
+    card: &ReasonCard,
+    editor: &mut Editor,
+    p: Palette,
+) -> Option<Act> {
     let name = match card.kind {
         ClaimKind::Cost => "The cost",
         kind => kind.heading(),
@@ -185,15 +249,18 @@ fn reason_card(ui: &mut Ui, card: &ReasonCard, editor: &mut Editor, p: Palette) 
         if card.link.is_changed() && !card.text.origin.is_changed() {
             origin_mark(ui, &card.link, p);
         }
-        atoms::small_action(ui, "Open in Knowledge", "See everything about this claim", true, p)
-            .clicked()
-            .then(|| Act::OpenClaim(card.claim.clone()))
+        let open = "Open in Knowledge";
+        let opened =
+            atoms::small_action(ui, open, "See everything about this claim", true, p).clicked();
+        words_or_claim(ui, model, intent, card, p)
+            .or_else(|| opened.then(|| Act::OpenClaim(card.claim.clone())))
     };
     let act = molecules::card(ui, p, |ui| {
         let words = Field {
             name,
             target: EditTarget::Claim(card.claim.clone()),
             style: TextStyle::Lead,
+            note: note_on_sharing(card.shared_with + 1),
         };
         let is_edited = editor.as_ref().is_some_and(|edit| edit.target == words.target);
         // A cost sits under the heading that already says what it is, and the
@@ -210,18 +277,22 @@ fn reason_card(ui: &mut Ui, card: &ReasonCard, editor: &mut Editor, p: Palette) 
 /// Invite what an intent does not say yet: a threat, an expectation or a cost.
 fn missing_claim(
     ui: &mut Ui,
+    model: &DomainModel,
     intent: &NamedNode,
     kind: ClaimKind,
     words: &str,
     p: Palette,
 ) -> Option<Act> {
-    molecules::invitation(ui, words, "Say it", p).then(|| {
+    let say_it = molecules::invitation(ui, words, "Say it", p).then(|| {
         Act::Ask(Dialog::Claim {
             intent: intent.clone(),
             kind,
             text: String::new(),
         })
-    })
+    });
+    ui.push_id(kind.name(), |ui| shared_claims(ui, model, intent, kind, None, p))
+        .inner
+        .or(say_it)
 }
 
 fn evidence_card(
@@ -310,6 +381,7 @@ fn header(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palette) -> Op
         name: "Title",
         target: EditTarget::Intent(view.iri.clone(), IntentField::Title),
         style: TextStyle::Title,
+        note: None,
     };
     act = act.or(editable(ui, &title, &view.title, editor, |_| None, p));
     layouts::cluster(ui, |ui| {
@@ -477,7 +549,13 @@ fn relations(ui: &mut Ui, view: &IntentView, p: Palette) -> Option<Act> {
 }
 
 /// The page of one intent, as sections a person reads from top to bottom.
-pub(crate) fn page(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palette) -> Option<Act> {
+pub(crate) fn page(
+    ui: &mut Ui,
+    model: &DomainModel,
+    view: &IntentView,
+    editor: &mut Editor,
+    p: Palette,
+) -> Option<Act> {
     let mut act = header(ui, view, editor, p);
     let intent = &view.iri;
     for issue in &view.issues {
@@ -506,6 +584,7 @@ pub(crate) fn page(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palet
                 name,
                 target: EditTarget::Intent(intent.clone(), kind),
                 style: TextStyle::Lead,
+                note: None,
             };
             act = act.take().or(text_section(ui, &field, text.as_ref(), invitation, editor, p));
         });
@@ -516,25 +595,25 @@ pub(crate) fn page(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palet
             atoms::muted(ui, "No reason recorded yet. Nothing says why this intent exists.", p);
         }
         for card in &view.reasons {
-            act = act.take().or(reason_card(ui, card, editor, p));
+            act = act.take().or(reason_card(ui, model, intent, card, editor, p));
         }
         for (kind, words) in [
             (ClaimKind::Threat, "What goes wrong otherwise is not recorded."),
             (ClaimKind::Expectation, "What we expect to be true is not recorded."),
         ] {
             if !view.reasons.iter().any(|card| card.kind == kind) {
-                act = act.take().or(missing_claim(ui, intent, kind, words, p));
+                act = act.take().or(missing_claim(ui, model, intent, kind, words, p));
             }
         }
     });
 
     molecules::section(ui, "What it costs", |ui| {
         for card in &view.costs {
-            act = act.take().or(reason_card(ui, card, editor, p));
+            act = act.take().or(reason_card(ui, model, intent, card, editor, p));
         }
         if view.costs.is_empty() {
             let words = "No cost recorded yet. Most choices have one.";
-            act = act.take().or(missing_claim(ui, intent, ClaimKind::Cost, words, p));
+            act = act.take().or(missing_claim(ui, model, intent, ClaimKind::Cost, words, p));
         }
     });
 

@@ -1,7 +1,7 @@
 //! The dialogs: one question each, in plain words. A dialog returns the
 //! command to run. The app keeps it open and shows the reason when the
 //! command is refused.
-use super::{Act, Dialog, IntentPurpose, LocalText, NewIntentForm, count, matches};
+use super::{Act, Dialog, IntentPurpose, LocalText, NewIntentForm, claims, count, matches};
 use crate::{
     atoms::{self, ActionStyle, Tone},
     foundations::{self, Palette},
@@ -32,7 +32,7 @@ pub(crate) struct Context<'a> {
     pub(crate) p: Palette,
 }
 
-fn heading(ui: &mut Ui, title: &str, explanation: &str, p: Palette) {
+pub(super) fn heading(ui: &mut Ui, title: &str, explanation: &str, p: Palette) {
     ui.label(atoms::section_title(title));
     atoms::muted(ui, explanation, p);
     ui.add_space(foundations::SPACE);
@@ -40,7 +40,7 @@ fn heading(ui: &mut Ui, title: &str, explanation: &str, p: Palette) {
 
 /// The refusal, when there is one, then the two buttons. Returns true for the
 /// main button and false for the other.
-fn footer(ui: &mut Ui, context: &Context, confirm: &str, cancel: &str) -> Option<bool> {
+pub(super) fn footer(ui: &mut Ui, context: &Context, confirm: &str, cancel: &str) -> Option<bool> {
     let p = context.p;
     if let Some(error) = context.error {
         ui.add_space(foundations::SPACE);
@@ -61,7 +61,7 @@ fn footer(ui: &mut Ui, context: &Context, confirm: &str, cancel: &str) -> Option
     chosen
 }
 
-fn finish(chosen: Option<bool>, command: impl FnOnce() -> Command) -> Option<Act> {
+pub(super) fn finish(chosen: Option<bool>, command: impl FnOnce() -> Command) -> Option<Act> {
     chosen.map(|confirmed| {
         if confirmed {
             Act::Run(command())
@@ -71,12 +71,28 @@ fn finish(chosen: Option<bool>, command: impl FnOnce() -> Command) -> Option<Act
     })
 }
 
-fn kind_choice(ui: &mut Ui, kind: &mut ClaimKind, kinds: &[ClaimKind]) {
+pub(super) fn kind_choice(ui: &mut Ui, kind: &mut ClaimKind, kinds: &[ClaimKind]) {
     ui.label(RichText::new("What kind of claim is it?").size(foundations::SMALL_TEXT));
     for choice in kinds {
         ui.radio_value(kind, *choice, choice.heading());
     }
     ui.add_space(foundations::SPACE / 2.0);
+}
+
+/// Say when a search finds nothing, or more than is shown.
+pub(super) fn matching(ui: &mut Ui, found: usize, none: &str, p: Palette) {
+    if found == 0 {
+        atoms::muted(ui, none, p);
+    } else if found > foundations::PICKER_MATCHES {
+        atoms::muted(
+            ui,
+            &format!(
+                "{} more match. Type more words to narrow them down.",
+                found - foundations::PICKER_MATCHES
+            ),
+            p,
+        );
+    }
 }
 
 fn pick_intent(
@@ -133,18 +149,7 @@ fn pick_intent(
             }
         }
     });
-    match found.len() {
-        0 => atoms::muted(ui, "No intent matches.", p),
-        n if n > foundations::PICKER_MATCHES => atoms::muted(
-            ui,
-            &format!(
-                "{} more match. Type more words to narrow them down.",
-                n - foundations::PICKER_MATCHES
-            ),
-            p,
-        ),
-        _ => {}
-    }
+    matching(ui, found.len(), "No intent matches.", p);
     act.or(footer(ui, context, "", "Cancel").map(|_| Act::CloseDialog))
 }
 
@@ -595,6 +600,19 @@ fn body(ui: &mut Ui, dialog: &mut Dialog, context: &Context) -> Option<Act> {
             })
         }
         Dialog::PickIntent { purpose, search } => pick_intent(ui, purpose, search, context),
+        Dialog::PickClaim { purpose, search } => claims::pick(ui, purpose, search, context),
+        Dialog::NewClaim(form) => claims::new_claim(ui, form, context),
+        Dialog::Share {
+            claim,
+            file,
+            others,
+        } => claims::share(ui, claim, file, others, context),
+        Dialog::OwnWords {
+            intent,
+            kind,
+            text,
+            earlier,
+        } => claims::own_words(ui, intent, *kind, text, earlier.as_deref(), context),
         Dialog::Save => save(ui, context),
         Dialog::Describe { title, description } => describe(ui, title, description, context),
         Dialog::Decide {

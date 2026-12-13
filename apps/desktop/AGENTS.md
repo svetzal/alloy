@@ -39,6 +39,10 @@ egui. `README.md` says what it does for its user. Keep it true when you change t
   things that the model understands: `crates/alloy-graph/AGENTS.md` lists them. They
   are shown where they are recorded, and no control makes one. A section for them is
   drawn only when it has something in it.
+- **Say what a shared claim means before it is used.** When an intent takes a claim in
+  place of its own words, a person declares that the two texts mean the same. The
+  dialog says so, and what it does to earlier checks. The editor of a claim that
+  several intents use says how many that is.
 - **Say which files a save writes before it writes them.** The worker works that out
   with `Session::save` and `apply` off after each change, so a change that cannot be
   saved is known before the person asks to save. Name the catalogue and the codebase apart, and

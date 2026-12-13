@@ -6,6 +6,7 @@
 //!
 //! A page offers only the changes that a file has a place for. The library
 //! refuses any other, so the two have to agree.
+pub(crate) mod claims;
 pub(crate) mod codebase;
 pub(crate) mod dialogs;
 pub(crate) mod intents;
@@ -112,6 +113,54 @@ pub(crate) enum IntentPurpose {
     Related(NamedNode),
 }
 
+/// What a chosen claim is for.
+#[derive(Clone)]
+pub(crate) enum ClaimPurpose {
+    /// The given threat becomes a case of the chosen one.
+    Broader(NamedNode),
+    /// The chosen threat becomes a case of the given one.
+    Case(NamedNode),
+    /// The intent uses the chosen claim of this kind in place of its own words.
+    Use(NamedNode, ClaimKind),
+}
+
+/// Where the file of a new claim goes. Each part is `None` while it follows
+/// what is proposed.
+#[derive(Default)]
+pub(crate) struct ClaimFile {
+    pub(crate) folder: Option<String>,
+    pub(crate) name: Option<String>,
+}
+
+/// What has been typed about a new claim.
+pub(crate) struct NewClaimForm {
+    pub(crate) kind: ClaimKind,
+    pub(crate) text: String,
+    pub(crate) file: ClaimFile,
+    /// The threat that the new one is a broader threat for, when it is made
+    /// for one.
+    pub(crate) case: Option<NamedNode>,
+}
+
+impl NewClaimForm {
+    pub(crate) fn new(case: Option<NamedNode>) -> Self {
+        Self {
+            kind: ClaimKind::Threat,
+            text: String::new(),
+            file: ClaimFile::default(),
+            case,
+        }
+    }
+}
+
+/// An intent whose claim says the same thing as the one that is shared.
+pub(crate) struct Joining {
+    pub(crate) claim: NamedNode,
+    pub(crate) words: String,
+    pub(crate) title: String,
+    pub(crate) chosen: bool,
+}
+
 /// What has been typed about a new intent.
 pub(crate) struct NewIntentForm {
     pub(crate) title: String,
@@ -190,6 +239,25 @@ pub(crate) enum Dialog {
         purpose: IntentPurpose,
         search: String,
     },
+    PickClaim {
+        purpose: ClaimPurpose,
+        search: String,
+    },
+    NewClaim(Box<NewClaimForm>),
+    /// Make a claim that stands on its own of the words of one intent.
+    Share {
+        claim: NamedNode,
+        file: ClaimFile,
+        others: Vec<Joining>,
+    },
+    /// The words that an intent gets in place of a shared claim.
+    OwnWords {
+        intent: NamedNode,
+        kind: ClaimKind,
+        text: String,
+        /// The words it had before it used the claim.
+        earlier: Option<String>,
+    },
     /// What is about to be saved.
     Save,
     /// The name of the open codebase, and what it is.
@@ -223,7 +291,7 @@ pub(crate) enum Dialog {
 impl Dialog {
     /// True when closing the dialog would lose what was typed into it.
     pub(crate) fn holds_input(&self) -> bool {
-        !matches!(self, Self::Save | Self::PickIntent { .. })
+        !matches!(self, Self::Save | Self::PickIntent { .. } | Self::PickClaim { .. })
     }
 }
 
@@ -289,6 +357,8 @@ pub(crate) struct ClaimFilter {
     pub(crate) twins: bool,
     /// Threats that have cases.
     pub(crate) broad: bool,
+    /// Claims with a file of their own.
+    pub(crate) stands_alone: bool,
 }
 
 impl ClaimFilter {
@@ -299,6 +369,7 @@ impl ClaimFilter {
             && (!self.contested || row.contested)
             && (!self.twins || row.twins > 0)
             && (!self.broad || row.broad())
+            && (!self.stands_alone || row.stands_alone)
             && matches(&row.text, &self.text)
     }
 
@@ -351,6 +422,18 @@ pub(crate) struct Field<'a> {
     pub(crate) name: &'a str,
     pub(crate) target: EditTarget,
     pub(crate) style: TextStyle,
+    /// What to know before changing it.
+    pub(crate) note: Option<String>,
+}
+
+/// What to know before changing the words of a claim that this many intents
+/// use.
+pub(crate) fn note_on_sharing(used_by: usize) -> Option<String> {
+    (used_by > 1).then(|| {
+        format!(
+            "{used_by} intents use this claim. A change is a change for all of them, and a codebase that checked one of them has to check it again."
+        )
+    })
 }
 
 /// A piece of text with an Edit action, or its editor while it is being edited.
@@ -368,6 +451,7 @@ pub(crate) fn editable(
         name,
         target,
         style,
+        note,
     } = field;
     if let Some(edit) = editor.as_mut().filter(|edit| edit.target == *target) {
         let label = ui.label(RichText::new(*name).size(foundations::SMALL_TEXT).color(p.muted));
@@ -381,6 +465,9 @@ pub(crate) fn editable(
                 .desired_width(foundations::MEASURE),
         )
         .labelled_by(label.id);
+        if let Some(note) = note {
+            atoms::muted(ui, note, p);
+        }
         layouts::cluster(ui, |ui| {
             if atoms::action(ui, "Done", atoms::ActionStyle::Primary, true, p).clicked() {
                 act = Some(Act::Run(target.command(&edit.text)));

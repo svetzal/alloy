@@ -170,8 +170,9 @@ mod broader_threats {
         window.click("Show 2 intents");
         window.harness.run();
         window.expect(GENERAL);
-        // Nothing here is broader than this one, so nothing is said about it.
-        assert!(!window.shows("Part of a broader threat"));
+        // A record of the codebase holds this one, so nothing in the catalogue
+        // can be a case of it.
+        assert!(!window.shows("Add a case"));
 
         window.press(LEAKS);
         window.expect("Part of a broader threat");
@@ -186,13 +187,309 @@ mod broader_threats {
     }
 
     #[test]
-    fn a_threat_that_is_no_case_and_has_none_says_nothing_about_it() {
+    fn a_link_that_the_codebase_recorded_is_taken_out_of_its_records() {
+        let world = world();
+        let mut window = world.window();
+        window.open_claim(LEAKS);
+        window.click("Remove");
+        window.expect("Nothing says that this is a case of a broader threat.");
+        window.save("Save 1 change");
+        let records = world.record("threats.ttl");
+        assert_eq!(records.matches("k:caseOf").count(), 1, "{records}");
+        window.open_claim(BROAD);
+        window.expect("1 intent guards against this, itself or through a case.");
+    }
+
+    #[test]
+    fn only_a_threat_can_be_part_of_a_broader_one_and_only_a_shared_one_has_cases() {
         let mut window = World::new().window();
         window.open_claim(THREAT);
-        window.expect("Intents that depend on this");
+        window.expect("Nothing says that this is a case of a broader threat.");
+        assert!(!window.shows("Ways this comes about"));
+        window.open_claim("Trait boundaries add indirection.");
+        window.expect("Intents that accept this cost");
         for title in ["Part of a broader threat", "Ways this comes about"] {
             assert!(!window.shows(title), "{title}");
         }
+    }
+}
+
+/// Claims that have a file of their own in the catalogue.
+mod shared_claims {
+    use super::*;
+    use eframe::egui::accesskit::Role::{MultilineTextInput, TextInput};
+
+    const PURPOSE: &str = "A reader cannot tell what the code is for.";
+    const BROAD: &str = "Code that is hard to understand is hard to change.";
+    const LEAKS: &str = "Async and I/O types leak into domain functions.";
+    const GENERAL_FILE: &str = "craftsperson/isolate-functional-core";
+    const RUST_FILE: &str = "craftsperson/rust/isolate-functional-core";
+    const AGAIN_FILE: &str = "craftsperson/again";
+
+    /// The catalogue with two threats that stand on their own, one a case of the
+    /// other, and an intent that says the same as the general one.
+    fn world() -> World {
+        let world = World::new();
+        world.teach(AGAIN_FILE, &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
+        world.teach_claims();
+        world
+    }
+
+    const HELD: &str = "Held here. Not yet recorded as adopted.";
+
+    /// Check the general intent as it is now, and save that. The check in the
+    /// fixture does not say which words it was made on.
+    fn check(window: &mut Window) {
+        window.open_intent(GENERAL);
+        window.click("Record what you found");
+        window.click("Held");
+        window.click("Record it");
+        window.save("Save 1 change");
+        window.expect(HELD);
+    }
+
+    #[test]
+    fn a_threat_becomes_a_case_of_a_broader_one_and_stops_being_one() {
+        let world = world();
+        let before = world.intent(GENERAL_FILE);
+        let mut window = world.window_on_the_catalogue();
+        window.open_claim(THREAT);
+        window.click("Choose a broader threat");
+        // A threat in the words of one intent cannot have cases.
+        assert!(!window.texts().iter().any(|text| text.starts_with(&format!("{LEAKS}, In '"))));
+        window.fill(TextInput, "Search claims", "hard change");
+        window.choose(&format!("{BROAD}, Stands on its own"));
+        window.expect("Choose another broader threat");
+        window.save("Save 1 change");
+        assert_eq!(
+            world.intent(GENERAL_FILE),
+            common::after_line(
+                &before,
+                "threat = ",
+                "threat_case_of = [\"comprehension/understanding\"]"
+            )
+        );
+        window.press(BROAD);
+        window.expect("Ways this comes about");
+
+        window.open_claim(THREAT);
+        window.click("Remove");
+        window.expect("Nothing says that this is a case of a broader threat.");
+        window.save("Save 1 change");
+        assert_eq!(world.intent(GENERAL_FILE), before);
+    }
+
+    #[test]
+    fn a_new_broader_threat_is_made_where_one_is_chosen() {
+        let world = world();
+        let mut window = world.window_on_the_catalogue();
+        window.open_claim(THREAT);
+        window.click("Choose a broader threat");
+        window.click("Make a new one");
+        window.click("Create the claim");
+        window.expect("That cannot be done");
+        window.fill(MultilineTextInput, "What it says", "The tests of the code cost too much.");
+        window.expect("The file is claims/comprehension/tests-code-cost-too-much.toml.");
+        window.fill(TextInput, "Folder", "testing");
+        window.fill(TextInput, "Name of the file", "cost");
+        window.expect("The file is claims/testing/cost.toml.");
+        window.click("Create the claim");
+        // The page of the case shows its broader threat.
+        window.expect("Choose another broader threat");
+        window.expect("The tests of the code cost too much.");
+        window.save("Save 2 changes");
+        assert_eq!(
+            world.claim("testing/cost"),
+            "kind = \"threat\"\ntext = \"The tests of the code cost too much.\"\n"
+        );
+        assert!(world.intent(GENERAL_FILE).contains("threat_case_of = [\"testing/cost\"]"));
+    }
+
+    #[test]
+    fn a_broad_threat_gets_a_case_and_loses_it() {
+        let world = world();
+        let mut window = world.window_on_the_catalogue();
+        window.open_claim(PURPOSE);
+        window.expect("No threat is said to be a case of this one yet.");
+        window.click("Add a case");
+        // What it is a case of itself cannot be a case of it.
+        assert!(!window.texts().iter().any(|text| text.starts_with(&format!("{BROAD}, Stands"))));
+        window.choose(&format!("{LEAKS}, In '{RUST}'"));
+        window.expect("1 intent guards against this, itself or through a case.");
+        window.expect("1 intent guards against it");
+        window.save("Save 1 change");
+        assert!(
+            world.intent(RUST_FILE).contains("threat_case_of = [\"comprehension/purpose\"]"),
+            "{}",
+            world.intent(RUST_FILE)
+        );
+
+        // The last Remove of the page is that of the case.
+        window.click("Remove");
+        window.expect("No threat is said to be a case of this one yet.");
+        window.save("Save 1 change");
+        assert!(!world.intent(RUST_FILE).contains("threat_case_of"));
+    }
+
+    #[test]
+    fn a_new_claim_is_found_among_those_that_stand_on_their_own_and_removed() {
+        let world = world();
+        let mut window = world.window_on_the_catalogue();
+        window.go_to("Knowledge");
+        window.click("New claim");
+        window.click("What we expect to be true");
+        window.fill(MultilineTextInput, "What it says", "Every team will own two services.");
+        window.click("Create the claim");
+        // Its page is open, and it is in the list.
+        window.expect("No intent rests on this.");
+        window.click("Stands on its own");
+        window.expect("3 of 12");
+        window.save("Save 1 change");
+        assert_eq!(
+            world.claim("comprehension/every-team-own-two-services"),
+            "kind = \"expectation\"\ntext = \"Every team will own two services.\"\n"
+        );
+        window.click("Remove this claim");
+        window.expect("2 of 11");
+        window.save("Save 1 change");
+        assert!(!world.claim_file("comprehension/every-team-own-two-services").exists());
+        // A threat with a case is in use.
+        window.open_claim(BROAD);
+        assert!(!window.shows("Remove this claim"));
+    }
+
+    #[test]
+    fn the_words_of_an_intent_are_shared_with_the_ones_that_say_the_same() {
+        let world = world();
+        let mut window = world.window();
+        check(&mut window);
+        // Its threat comes before its expectation and its cost.
+        window.click_first("Share these words");
+        window.expect("Who else says this");
+        window.expect("Again");
+        window.expect("Word for word");
+        window.expect("The file is claims/comprehension/logic-tangled-effects-slow-fragile.toml.");
+        window.click("Share them");
+        window.expect("Shared with 1 other intent");
+        // The check was made on the same words.
+        window.expect(HELD);
+        window.save("Save 2 changes");
+        const USED: &str =
+            "threat = { claim = \"comprehension/logic-tangled-effects-slow-fragile\" }";
+        assert!(world.intent(GENERAL_FILE).contains(USED), "{}", world.intent(GENERAL_FILE));
+        assert!(world.intent(AGAIN_FILE).contains(USED));
+        let claim = world.claim("comprehension/logic-tangled-effects-slow-fragile");
+        assert_eq!(claim.matches("[[reworded]]").count(), 2, "{claim}");
+
+        // Its words are those of two intents, and the window says so before they
+        // change.
+        window.click_first("Use our own words");
+        window.click("Cancel");
+        window.open_claim(THREAT);
+        assert!(!window.texts().iter().any(|text| text.contains("has to check it again")));
+        window.click("Edit");
+        window.expect(
+            "2 intents use this claim. A change is a change for all of them, and a codebase that checked one of them has to check it again.",
+        );
+    }
+
+    #[test]
+    fn an_intent_that_is_not_chosen_keeps_its_own_words() {
+        let world = world();
+        let before = world.intent(AGAIN_FILE);
+        let mut window = world.window_on_the_catalogue();
+        window.open_claim(THREAT);
+        window.click("Share these words");
+        // The name of the intent that the box belongs to.
+        let other = if window.shows("Again") {
+            "Again"
+        } else {
+            GENERAL
+        };
+        window.click(other);
+        window.click("Share them");
+        // The page of the claim that now has the words is open.
+        window.expect("Ways this comes about");
+        window.save("Save 2 changes");
+        assert_eq!(world.intent(AGAIN_FILE), before);
+    }
+
+    #[test]
+    fn an_intent_uses_a_shared_claim_and_goes_back_to_its_own_words() {
+        let world = world();
+        let before = world.intent(GENERAL_FILE);
+        let mut window = world.window();
+        check(&mut window);
+        window.click("Use a shared claim");
+        window.expect_part("Pick one only when it means the same.");
+        window.expect_part("a codebase that checked the intent on its own words stays checked.");
+        window.choose(&format!("{PURPOSE}, Stands on its own"));
+        window.expect(PURPOSE);
+        assert!(!window.shows(THREAT));
+        // The check was made on the old words, and still counts.
+        window.expect(HELD);
+        window.save("Save 1 change");
+        assert_eq!(
+            world.intent(GENERAL_FILE),
+            common::replace_line(
+                &before,
+                "threat = ",
+                "threat = { claim = \"comprehension/purpose\" }"
+            )
+        );
+        assert!(world.claim("comprehension/purpose").contains(&format!("was = \"{THREAT}\"")));
+
+        window.click("Use our own words");
+        assert_eq!(window.value(MultilineTextInput, "What it says"), THREAT);
+        window.click("Use these words");
+        window.expect(THREAT);
+        window.expect(HELD);
+        window.save("Save 1 change");
+        // It stays a case of what the claim is a case of.
+        assert_eq!(
+            world.intent(GENERAL_FILE),
+            common::after_line(
+                &before,
+                "threat = ",
+                "threat_case_of = [\"comprehension/understanding\"]"
+            )
+        );
+        assert!(!world.claim("comprehension/purpose").contains("[[reworded]]"));
+    }
+
+    #[test]
+    fn new_words_of_a_shared_claim_ask_for_a_new_check() {
+        let world = world();
+        let mut window = world.window();
+        check(&mut window);
+        window.click("Use a shared claim");
+        window.choose(PURPOSE);
+        window.expect(HELD);
+        window.open_claim(PURPOSE);
+        window.click("Edit");
+        window.fill(MultilineTextInput, "Wording", "Nobody can say what the code does.");
+        window.click("Done");
+        window.open_intent(GENERAL);
+        window.expect_part("The intent has changed since this was checked.");
+    }
+
+    #[test]
+    fn what_an_intent_does_not_say_can_be_said_with_a_shared_claim() {
+        let world = world();
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(SPARSE);
+        // Only threats stand on their own here.
+        assert_eq!(window.count("Use a shared claim"), 1);
+        window.click("Use a shared claim");
+        window.expect("The intent does not say this yet. Pick the claim that says it.");
+        window.choose(PURPOSE);
+        window.expect("Use our own words");
+        window.save("Save 1 change");
+        assert_eq!(
+            world.intent("craftsperson/rust/sparse"),
+            "title = \"A record with one field\"\nthreat = { claim = \"comprehension/purpose\" }\n"
+        );
+        assert!(!world.claim("comprehension/purpose").contains("[[reworded]]"));
     }
 }
 
@@ -1057,14 +1354,12 @@ tradeoff = \"There are more files.\"
             seen.extend(window.texts());
             // What is there is shown, and a claim has its words to change.
             assert_eq!(window.count("Edit"), 1, "{claim}");
-            assert!(!window.shows("Remove"), "{claim}");
             assert!(!window.shows("Contested by"), "{claim}");
         }
         for label in ["Supported by", "Part of a broader threat", "Word for word"] {
             assert!(seen.iter().any(|text| text == label), "{label}");
         }
         for label in [
-            "New claim",
             "Use an existing reason",
             "Accept an existing cost",
             "Stop accepting",
@@ -1414,6 +1709,46 @@ mod words {
         );
         assert!(seen.iter().any(|text| text.contains("a record needs that")));
         window.close();
+        seen.extend(window.texts());
+        assert!(seen.len() > 1000, "the pages should expose their text, not {}", seen.len());
+        assert_plain(&seen);
+    }
+
+    #[test]
+    fn neither_do_the_dialogs_about_shared_claims() {
+        let world = World::new();
+        world.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
+        world.teach_claims();
+        let mut window = world.window();
+        window.open_intent(RUST);
+        window.click("Use a shared claim");
+        window.choose("A reader cannot tell what the code is for.");
+        let mut seen = everything(
+            &mut window,
+            &[
+                "New claim",
+                "Choose a broader threat",
+                "Choose another broader threat",
+                "Add a case",
+                "Share these words",
+                "Use a shared claim",
+                "Use another shared claim",
+                "Use our own words",
+            ],
+        );
+        for heading in [
+            "Choose a broader threat",
+            "Add a case",
+            "New claim",
+            "Share these words",
+            "Use a shared claim",
+            "Use our own words",
+        ] {
+            assert!(seen.iter().any(|text| text == heading), "{heading}");
+        }
+        window.open_claim(THREAT);
+        window.click("Choose a broader threat");
+        window.click("Make a new one");
         seen.extend(window.texts());
         assert!(seen.len() > 1000, "the pages should expose their text, not {}", seen.len());
         assert_plain(&seen);

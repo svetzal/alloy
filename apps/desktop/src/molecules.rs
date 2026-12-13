@@ -148,6 +148,49 @@ pub(crate) fn list_row(
     response.clicked()
 }
 
+/// A fully clickable row that shows all of a text, with a secondary line. For a
+/// choice between texts whose first words are alike.
+pub(crate) fn text_row(ui: &mut Ui, label: &str, secondary: &str, p: Palette) -> bool {
+    let width = ui.available_width();
+    let lay = |ui: &Ui, text: &str, size, color| {
+        ui.painter().layout(
+            text.to_owned(),
+            egui::FontId::proportional(size),
+            color,
+            (width - 2.0 * foundations::ROW_INSET).max(0.0),
+        )
+    };
+    let title = lay(ui, label, foundations::BODY_TEXT, p.ink);
+    let detail = lay(ui, secondary, foundations::SMALL_TEXT, p.muted);
+    let inset = foundations::SPACE * 0.75;
+    let height = title.size().y + detail.size().y + 2.0 * inset;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response.widget_info(|| {
+        let name = format!("{label}, {secondary}");
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name)
+    });
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if response.hovered() {
+            painter.rect_filled(rect, foundations::BADGE_RADIUS, p.hover);
+        }
+        let at = rect.min + egui::vec2(foundations::ROW_INSET, inset);
+        let below = at + egui::vec2(0.0, title.size().y);
+        painter.galley(at, title, p.ink);
+        painter.galley(below, detail, p.muted);
+        painter.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, p.line));
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect.shrink(1.5),
+                0,
+                egui::Stroke::new(2.0, p.focus),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    response.clicked()
+}
+
 /// A titled part of a page, set apart from the part above it.
 pub(crate) fn section<R>(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.add_space(foundations::SECTION);

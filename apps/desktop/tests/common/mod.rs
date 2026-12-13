@@ -74,6 +74,18 @@ pub fn commit(folder: &Path) {
     git(folder, &["commit", "--quiet", "--message", "Change"]);
 }
 
+/// A text with the one line that starts like this replaced.
+pub fn replace_line(text: &str, start: &str, with: &str) -> String {
+    let line = text.lines().find(|line| line.starts_with(start)).unwrap();
+    text.replacen(line, with, 1)
+}
+
+/// A text with a line added after the one that starts like this.
+pub fn after_line(text: &str, start: &str, added: &str) -> String {
+    let line = text.lines().find(|line| line.starts_with(start)).unwrap();
+    text.replacen(line, &format!("{line}\n{added}"), 1)
+}
+
 /// A copy of the fixture catalogue and of the fixture codebase.
 pub struct World {
     folder: TempDir,
@@ -107,6 +119,37 @@ impl World {
         let file = self.intent_file(key);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, text).unwrap();
+    }
+
+    /// Put two threats in the catalogue that stand on their own, one a case of the
+    /// other.
+    pub fn teach_claims(&self) {
+        for (key, text) in [
+            (
+                "comprehension/understanding",
+                "kind = \"threat\"\ntext = \"Code that is hard to understand is hard to change.\"\n",
+            ),
+            (
+                "comprehension/purpose",
+                "kind = \"threat\"
+text = \"A reader cannot tell what the code is for.\"
+case_of = [\"comprehension/understanding\"]
+",
+            ),
+        ] {
+            let file = self.claim_file(key);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+    }
+
+    /// The path of a claim that stands on its own.
+    pub fn claim_file(&self, key: &str) -> PathBuf {
+        self.catalogue().join("claims").join(format!("{key}.toml"))
+    }
+
+    pub fn claim(&self, key: &str) -> String {
+        fs::read_to_string(self.claim_file(key)).unwrap()
     }
 
     /// Gather two threats of the catalogue under a broader one, in a record file
@@ -286,6 +329,13 @@ impl Window {
     pub fn click(&mut self, label: &str) {
         self.expect(label);
         self.click_last(label, |harness, label| harness.query_all_by_label(label).last().unwrap());
+    }
+
+    /// Click the first thing with this text from the top of the window.
+    #[track_caller]
+    pub fn click_first(&mut self, label: &str) {
+        self.expect(label);
+        self.click_last(label, |harness, label| harness.query_all_by_label(label).next().unwrap());
     }
 
     /// Click a button, where other things have the same text.

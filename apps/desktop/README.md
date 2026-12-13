@@ -42,7 +42,7 @@ committed.
 | Overview | How much the catalogue holds, and what needs a look |
 | This codebase | The intents by how they stand here. It is there only when a codebase is open |
 | Intents | One intent: what we do, what it gives us, why, what it costs, how we know it is held, and what this codebase decided and found |
-| Knowledge | The claims that intents rest on, and which intents depend on each |
+| Knowledge | The claims that intents rest on, which intents depend on each, and the broader threats that gather them |
 
 ## What you can change
 
@@ -65,10 +65,13 @@ In the catalogue, you can:
   expect to be true, and what it costs
 - add, change and remove evidence
 - say what it specializes, what it is related to, and what it replaces
-- set its status and its confidence.
+- set its status and its confidence
+- create a claim that stands on its own, and remove one that nothing uses
+- say that a threat is a case of a broader one
+- share the words of an intent, and have another intent use them.
 
-An edit changes the intent's own file in the catalogue's `intents/` folder, and only
-the lines it is about. Comments and layout stay. It is the same file that you edit by
+An edit changes the intent's own file in the catalogue's `intents/` folder, or a
+claim's own file in `claims/`, and only the lines it is about. Comments and layout stay. It is the same file that you edit by
 hand.
 
 **Review and save** names each file that will be written, those of the catalogue and
@@ -77,9 +80,36 @@ why. The app never commits. Commit the catalogue and the codebase yourself, each
 own repository. `git diff` shows what the app wrote, and git can take it back.
 
 Some things have no place in a file of the catalogue, so the app does not offer them: a
-second threat or cost, a claim that two intents share, support for a claim, and a case
-of a broader threat. It shows the ones that are recorded. To rename an intent's file,
-use git.
+second threat or cost for one intent, and support for a claim. It shows the ones that
+are recorded. To rename the file of an intent or a claim, use git.
+
+### Reasons that intents share
+
+An intent says what goes wrong, what we expect and what it costs in words of its own.
+Two intents can also have the same reason. Then the reason is a claim that stands on
+its own, with a file of its own, and both intents use it.
+
+- **Share these words** makes such a claim from the words of an intent. It lists the
+  other intents that say the same thing. Choose the ones that use the claim too.
+- **Use a shared claim** puts a claim in place of the intent's own words. Do this only
+  when the two mean the same. A codebase that checked the intent on its own words then
+  stays checked, because the claim's file keeps both texts.
+- **Use our own words** takes the intent back. Its earlier words are filled in. A
+  codebase that checked it on the shared claim has to check it again.
+
+When you change the words of a shared claim, they change for every intent that uses it.
+The app says how many that is while you edit. A codebase that checked one of those
+intents has to check it again.
+
+A threat can be a case of a broader one. **Choose a broader threat** on the page of a
+threat says so, and **Add a case** on the page of the broader threat does the same from
+the other side. The broader threat is always a claim that stands on its own, and you
+can make a new one while you choose. Its page counts the intents that guard against it
+through all of its cases. Such a link changes nothing about what an intent asks, so
+nothing has to be checked again.
+
+Intents that you create say their reasons in words of their own. Use a shared claim on
+the page of the intent afterwards.
 
 ### Evidence that an earlier check answered
 

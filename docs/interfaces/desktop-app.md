@@ -21,8 +21,8 @@ It has four pages:
   codebase declined or put off. It is there only when a codebase is open.
 - **Intents** shows one intent with its reasons, costs, evidence, examples and
   sources, and what this codebase decided and found.
-- **Knowledge** shows the claims that intents rest on, and which intents depend on
-  each.
+- **Knowledge** shows the claims that intents rest on, which intents depend on each,
+  and the broader threats that other threats are a case of.
 
 ## What can be changed
 
@@ -42,7 +42,12 @@ One save can cover both. The window names the files first, and writes none when 
 cannot be saved. The developer commits the catalogue and the codebase, each in its own
 repository.
 
-What a file of the catalogue has no place for, such as a claim that two intents share,
+Two intents can share a reason, and a threat can be one case of a broader threat. A
+person makes such a claim from the words of an intent or writes a new one, and it gets a
+file of its own in the catalogue. The window says how many intents use a claim before
+its words change, because they change for all of them.
+
+What a file of the catalogue has no place for, such as a second threat for one intent,
 is not offered.
 
 ## Working beside other programs
