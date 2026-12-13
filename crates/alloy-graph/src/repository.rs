@@ -17,6 +17,7 @@ use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
 
@@ -43,6 +44,11 @@ pub struct RecordFile {
     /// False when the file could not be parsed. Such a file is never
     /// overwritten.
     pub readable: bool,
+    /// What is on disk, as far as this program knows: the text it last read
+    /// or wrote. `None` for a file that does not exist yet. A file that holds
+    /// something else by now was changed by someone else, and is not
+    /// overwritten.
+    pub text: Option<String>,
 }
 
 impl RecordFile {
@@ -53,6 +59,7 @@ impl RecordFile {
             graph: vocab::repository_graph(stem),
             header: default_header(stem),
             readable: true,
+            text: None,
         }
     }
 
@@ -159,7 +166,9 @@ pub fn read(root: &Path) -> Result<Records, Error> {
         let mut file = RecordFile::new(&stem);
         let outcome = fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| {
             file.header = header_of(&text);
-            parse(&text, &file.graph)
+            let quads = parse(&text, &file.graph);
+            file.text = Some(text);
+            quads
         });
         match outcome {
             Ok(quads) => records.quads.extend(quads),
@@ -188,6 +197,16 @@ pub fn path_of(root: &Path, stem: &str) -> Result<PathBuf, Error> {
         Err(Error::Command(format!(
             "'{stem}' is not a file in the repository's {FOLDER} folder, so nothing was written."
         )))
+    }
+}
+
+/// What a record file holds now. `None` when there is no such file.
+pub fn text_on_disk(root: &Path, stem: &str) -> Result<Option<String>, Error> {
+    let path = path_of(root, stem)?;
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::io(path, error)),
     }
 }
 

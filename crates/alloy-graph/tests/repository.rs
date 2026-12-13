@@ -1257,6 +1257,69 @@ fn what_a_commit_would_write_is_known_before_it_and_writing_nothing_new_names_no
 }
 
 #[test]
+fn a_record_file_that_changed_since_it_was_read_is_not_overwritten() {
+    let mut world = World::with(&[]);
+    world.apply(adopt(rust()));
+    world.reopen();
+    let (codebase, intents) = (world.file("codebase.ttl"), world.file("intents.ttl"));
+
+    // Someone else decides something, and then takes the file away.
+    let path = world.root.join(FOLDER).join("intents.ttl");
+    let theirs = format!("{intents}# From another program.\n");
+    std::fs::write(&path, &theirs).unwrap();
+    const REFUSAL: &str = ".intent/intents.ttl changed on disk since it was read, so nothing was written. Read it again, then make the change again.";
+    assert_eq!(world.refusal(adopt(odd())), REFUSAL);
+    assert_eq!(world.file("intents.ttl"), theirs);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(world.refusal(adopt(odd())), REFUSAL);
+    assert!(!path.exists());
+    assert_eq!(world.file("codebase.ttl"), codebase);
+
+    // Once it is read again, the change goes in beside theirs.
+    std::fs::write(&path, &theirs).unwrap();
+    world.reopen();
+    world.apply(adopt(odd()));
+    world.reopen();
+    assert_eq!(world.standing(&rust()).stance, Some(Decision::Adopted));
+    assert_eq!(world.standing(&odd()).stance, Some(Decision::Adopted));
+}
+
+#[test]
+fn a_refused_edit_of_several_files_writes_none_of_them_and_says_so_beforehand() {
+    let mut world = World::with(&[]);
+    // The folder had no records when it was read, and another program has
+    // described the codebase since.
+    let theirs = format!("{PREFIXES}# From another program.\n");
+    std::fs::write(world.root.join(FOLDER).join("codebase.ttl"), &theirs).unwrap();
+
+    let mut draft = Draft::default();
+    stage(&adopt(rust()), &world.model(), &world.ids, &mut draft).unwrap();
+    let planned = world.store.would_write(&draft).unwrap_err().to_string();
+    let refused = world.store.commit(&draft).unwrap_err().to_string();
+    assert!(planned.starts_with(".intent/codebase.ttl changed on disk"), "{planned}");
+    assert_eq!(refused, planned);
+    assert_eq!(world.file("codebase.ttl"), theirs);
+    assert!(!world.root.join(FOLDER).join("intents.ttl").exists());
+}
+
+#[test]
+fn a_change_to_a_file_that_an_edit_leaves_alone_does_not_stop_it() {
+    let mut world = World::with(&[]);
+    world.apply(adopt(rust()));
+    world.apply(looked(rust(), Outcome::BorneOut, 5));
+    let theirs = format!("{}# From another program.\n", world.file("observations.ttl"));
+    std::fs::write(world.root.join(FOLDER).join("observations.ttl"), &theirs).unwrap();
+    // Two edits in a row: what this program wrote itself is no surprise.
+    world.apply(adopt(odd()));
+    world.apply(adopt(sparse()));
+    assert_eq!(world.file("observations.ttl"), theirs);
+    world.reopen();
+    for intent in [rust(), odd(), sparse()] {
+        assert_eq!(world.standing(&intent).stance, Some(Decision::Adopted));
+    }
+}
+
+#[test]
 fn a_run_of_every_check_leaves_out_what_was_set_aside_and_never_for_what_a_tool_found() {
     let mut world = World::with(&[]);
     world.observe_fixture();

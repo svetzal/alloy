@@ -301,8 +301,16 @@ struct RecordPlan {
     gained: Vec<Quad>,
     /// Record files that do not exist yet.
     new_files: Vec<RecordFile>,
-    /// The files whose text changes, by stem, with the text.
-    files: Vec<(String, String)>,
+    /// Every file an edit touches, with the text it comes to.
+    files: Vec<PlannedFile>,
+}
+
+/// A record file that an edit touches.
+struct PlannedFile {
+    stem: String,
+    text: String,
+    /// False when the file on disk holds this text already.
+    changes: bool,
 }
 
 fn relative_path(stem: &str) -> String {
@@ -654,7 +662,12 @@ impl GraphStore {
             return Ok(vec![]);
         }
         let plan = self.plan_records(adds, &removes)?;
-        Ok(plan.files.iter().map(|(stem, _)| relative_path(stem)).collect())
+        Ok(plan
+            .files
+            .iter()
+            .filter(|file| file.changes)
+            .map(|file| relative_path(&file.stem))
+            .collect())
     }
 
     fn repository_graphs(&self) -> Vec<&NamedNode> {
@@ -750,7 +763,8 @@ impl GraphStore {
     /// Work out what edits do to the repository's record files. A statement
     /// about a resource goes to the file that already describes the resource,
     /// or to the file for its kind. Every file is rendered and checked here,
-    /// so nothing is replaced when one of them cannot be.
+    /// so nothing is replaced when one of them cannot be, or when one of them
+    /// holds something else than what was read.
     fn plan_records(
         &self,
         mut adds: Vec<Statement>,
@@ -837,7 +851,7 @@ impl GraphStore {
             gained.push(Quad::new(statement.subject, statement.predicate, statement.object, graph));
         }
 
-        let mut files: Vec<(String, String)> = vec![];
+        let mut files: Vec<PlannedFile> = vec![];
         for graph in &touched {
             let Some(file) = open.files.iter().chain(&new_files).find(|file| file.graph == *graph)
             else {
@@ -862,10 +876,19 @@ impl GraphStore {
             }
             let text = repository::render_checked(file, &quads)?;
             // A file that would come out the same is left alone.
-            let path = repository::path_of(&open.root, &file.stem)?;
-            if !std::fs::read_to_string(&path).is_ok_and(|current| current == text) {
-                files.push((file.stem.clone(), text));
+            let on_disk = repository::text_on_disk(&open.root, &file.stem)?;
+            let changes = on_disk.as_deref() != Some(text.as_str());
+            if changes && on_disk != file.text {
+                return Err(Error::Command(format!(
+                    "{} changed on disk since it was read, so nothing was written. Read it again, then make the change again.",
+                    file.relative_path()
+                )));
             }
+            files.push(PlannedFile {
+                stem: file.stem.clone(),
+                text,
+                changes,
+            });
         }
         Ok(RecordPlan {
             lost,
@@ -892,9 +915,21 @@ impl GraphStore {
             return Ok(vec![]);
         };
         let mut written = vec![];
-        for (stem, text) in &files {
-            repository::write(&open.root, stem, text)?;
-            written.push(relative_path(stem));
+        open.files.extend(new_files.iter().cloned());
+        open.files.sort_by(|a, b| a.stem.cmp(&b.stem));
+        for PlannedFile {
+            stem,
+            text,
+            changes,
+        } in files
+        {
+            if changes {
+                repository::write(&open.root, &stem, &text)?;
+                written.push(relative_path(&stem));
+            }
+            if let Some(file) = open.files.iter_mut().find(|file| file.stem == stem) {
+                file.text = Some(text);
+            }
         }
 
         let mut transaction = self.store.start_transaction().map_err(Error::store)?;
@@ -910,8 +945,6 @@ impl GraphStore {
             transaction.extend(&file_provenance(file, stands.as_ref()));
         }
         transaction.commit().map_err(Error::store)?;
-        open.files.extend(new_files);
-        open.files.sort_by(|a, b| a.stem.cmp(&b.stem));
         Ok(written)
     }
 

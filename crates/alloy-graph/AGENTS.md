@@ -2,8 +2,8 @@
 
 The graph of engineering intent, and the rules that work out how an intent
 stands in a codebase. It is an RDF graph in an embedded Oxigraph store, in
-memory. The `assay` and `smelt` command lines in
-`apps/` call it directly and through `crates/alloy-workbench/`. "Held", "out of
+memory. The `assay` and `smelt` command lines and the desktop app, all in
+`apps/`, call it directly and through `crates/alloy-workbench/`. "Held", "out of
 date" and "changed since it was checked" must mean the same thing in all of them,
 so the rules stay here.
 
@@ -23,7 +23,9 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   the open repository's `.intent/codebase.ttl`, `.intent/intents.ttl` and
   `.intent/observations.ttl`. Everything else goes to the journal. The library
   writes nowhere else, never outside `<repo>/.intent/`, and never over a record
-  file it could not read. With no journal open, an edit that needs one is
+  file it could not read. It does not write over one that changed on disk since it
+  was read either: such an edit writes nothing, and says to read again. With no
+  journal open, an edit that needs one is
   refused.
 - `.intent/` is an internal folder that developers commit and do not edit by
   hand. Its name is one constant, `repository::FOLDER`. There is no fallback to
@@ -129,7 +131,7 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   what it is written in. It reads the catalogue's `ecosystems.toml`, the folders of
   the codebase, and the `ecosystems` and `leave_out` of its `assay.toml`, which a
   person wrote. With `ecosystems` there, the codebase is one project at its root. It
-  is here so that every command line gives one answer. It only reads.
+  is here so that every front end gives one answer. It only reads.
 - The outermost folder with an ecosystem stands for it in everything below it. An
   inner folder is a project only when it adds an ecosystem, and `Project::checked`
   has only those it adds.
