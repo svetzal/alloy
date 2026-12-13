@@ -9,7 +9,7 @@ use alloy_graph::{
         commands::{BackingInput, Command, IntentField, Stance},
         new_intent::NewIntent,
     },
-    model::NamedNode,
+    model::{Literal, NamedNode, Term},
     vocab,
 };
 use common::{Desk, evidence as asks, new_intent, sentences};
@@ -35,6 +35,10 @@ fn sparse() -> NamedNode {
 
 fn claim(slot: &str) -> NamedNode {
     vocab::instance(vocab::Kind::Claim, &["craftsperson/isolate-functional-core", slot])
+}
+
+fn note(text: &str) -> Term {
+    Literal::new_simple_literal(text).into()
 }
 
 /// The fixture atlas, which is only read, with edits laid over it.
@@ -220,11 +224,11 @@ fn intents_with_nothing_to_rest_on_have_no_recorded_reasons() {
 #[test]
 fn an_intent_resting_on_a_contested_claim_is_flagged_with_the_claim_and_the_contest() {
     let mut world = World::new();
-    world.apply(Command::Back {
-        claim: claim("threat"),
-        stance: Stance::Contests,
-        by: BackingInput::Note("Fast in-memory fakes make it cheap enough.".into()),
-    });
+    world.say([(
+        claim("threat"),
+        vocab::k("contestedBy"),
+        note("Fast in-memory fakes make it cheap enough."),
+    )]);
     let model = world.model();
     let view = model.intent(&general()).unwrap();
     let [
@@ -298,19 +302,12 @@ fn a_replaced_intent_and_what_still_specializes_it_are_both_flagged() {
 fn a_claim_no_intent_uses_is_unused_unless_it_backs_another_claim() {
     let mut world = World::new();
     assert!(world.model().overview().unused_claims.is_empty());
-    world.apply(Command::RemoveReason {
-        intent: general(),
-        claim: claim("threat"),
-    });
+    world.unsay(&general(), vocab::i("restsOn"), &claim("threat"));
     let model = world.model();
     assert_eq!(model.overview().unused_claims[0].text, THREAT);
     assert_eq!(model.claim(&claim("threat")).unwrap().issues, [ClaimIssue::Unused]);
 
-    world.apply(Command::Back {
-        claim: claim("expectation"),
-        stance: Stance::Supports,
-        by: BackingInput::Claim(claim("threat")),
-    });
+    world.say([(claim("expectation"), vocab::k("supportedBy"), claim("threat").into())]);
     assert!(world.model().overview().unused_claims.is_empty());
 }
 
@@ -368,14 +365,6 @@ fn claims_with_the_same_or_nearly_the_same_text_are_grouped() {
 fn knowledge_never_points_at_intent() {
     let mut world = World::new();
     let commands = [
-        Command::LinkReason {
-            intent: rust(),
-            claim: claim("threat"),
-        },
-        Command::AcceptCost {
-            intent: rust(),
-            claim: claim("tradeoff"),
-        },
         Command::AddReason {
             intent: sparse(),
             text: "A new reason.".into(),
@@ -395,12 +384,13 @@ fn knowledge_never_points_at_intent() {
         let about_a_claim = effective.claim_kind(&statement.subject).is_some();
         let points_at_an_intent = matches!(
             &statement.object,
-            alloy_graph::model::Term::NamedNode(node) if effective.is_intent(node)
+            Term::NamedNode(node) if effective.is_intent(node)
         );
         assert!(!(about_a_claim && points_at_an_intent), "{statement}");
     }
     // The dependents of a claim are derived from what the intents say.
     world.keep(draft);
+    world.say([(rust(), vocab::i("accepts"), claim("tradeoff").into())]);
     let view = world.model().claim(&claim("tradeoff")).unwrap();
     assert_eq!(titles(&view.accepted_by), [GENERAL_TITLE, RUST_TITLE]);
 }
@@ -537,6 +527,36 @@ fn setting_a_field_to_what_it_already_says_stages_nothing() {
         },
     );
     assert!(draft.is_empty());
+}
+
+#[test]
+fn a_reason_and_a_cost_are_added_with_a_text_and_each_by_its_own_command() {
+    let mut world = World::new();
+    world.apply(Command::AddReason {
+        intent: sparse(),
+        text: "Sleeps make tests flaky.".into(),
+        kind: ClaimKind::Threat,
+    });
+    world.apply(Command::RecordCost {
+        intent: sparse(),
+        text: "More files to read.".into(),
+    });
+    let view = world.model().intent(&sparse()).unwrap();
+    assert_eq!(view.reasons[0].text.value, "Sleeps make tests flaky.");
+    assert_eq!(view.costs[0].text.value, "More files to read.");
+    let reason = |text: &str, kind| Command::AddReason {
+        intent: sparse(),
+        text: text.into(),
+        kind,
+    };
+    assert_eq!(
+        world.refusal(reason("x", ClaimKind::Cost)),
+        "A cost is not a reason. Record it as a cost instead."
+    );
+    assert_eq!(
+        world.refusal(reason("", ClaimKind::Expectation)),
+        "The text of a claim cannot be empty."
+    );
 }
 
 #[test]
@@ -838,6 +858,24 @@ fn an_intent_cannot_replace_itself_or_what_already_replaced_it() {
 }
 
 #[test]
+fn a_claim_can_be_reworded_but_not_emptied() {
+    let mut world = World::new();
+    let reword = |claim: NamedNode, text: &str| Command::SetClaimText {
+        claim,
+        text: text.into(),
+    };
+    world.apply(reword(claim("threat"), "Tangled logic is slow to test."));
+    let view = world.model().claim(&claim("threat")).unwrap();
+    assert_eq!(view.text.value, "Tangled logic is slow to test.");
+    assert_eq!(view.text.origin, Origin::Pending);
+    assert_eq!(
+        world.refusal(reword(claim("threat"), "")),
+        "The text of a claim cannot be empty."
+    );
+    assert_eq!(world.refusal(reword(general(), "x")), "That is not a claim.");
+}
+
+#[test]
 fn a_claim_can_be_created_reworded_and_given_another_kind() {
     let mut world = World::new();
     world.apply(Command::SetClaimText {
@@ -894,10 +932,9 @@ fn a_claim_can_be_created_reworded_and_given_another_kind() {
 
 #[test]
 fn a_resource_that_is_only_a_claim_is_no_claim_and_no_reason() {
-    use alloy_graph::model::Literal;
     let mut world = World::new();
-    // The Graph page can state anything. A claim that is no threat, no
-    // expectation and no cost has no place on the other pages.
+    // A record file can state anything. A claim that is no threat, no
+    // expectation and no cost has no place on a page.
     let bare = vocab::instance(vocab::Kind::Claim, &["bare"]);
     world.say([
         (bare.clone(), vocab::rdf("type"), vocab::k("Claim").into()),
@@ -918,19 +955,32 @@ fn a_resource_that_is_only_a_claim_is_no_claim_and_no_reason() {
     assert_eq!(view.issues, [IntentIssue::NoReasons]);
     assert!(model.overview().without_reasons.iter().any(|intent| intent.iri == sparse()));
     assert_eq!(
-        world.refusal(Command::LinkReason {
-            intent: rust(),
-            claim: bare.clone()
-        }),
-        "That is not a claim."
-    );
-    assert_eq!(
-        world.refusal(Command::SetClaimKind {
+        world.refusal(Command::SetClaimText {
             claim: bare,
-            kind: ClaimKind::Threat
+            text: "Small modules are easier to read.".into()
         }),
         "That is not a claim."
     );
+}
+
+#[test]
+fn a_claim_shows_what_supports_and_contests_it_and_what_is_marked_as_the_same_idea() {
+    let mut world = World::new();
+    world.say([
+        (claim("threat"), vocab::k("supportedBy"), note("Seen in three projects.")),
+        (claim("threat"), vocab::k("contestedBy"), claim("expectation").into()),
+        (claim("threat"), vocab::skos("closeMatch"), claim("expectation").into()),
+    ]);
+    let model = world.model();
+    let view = model.claim(&claim("threat")).unwrap();
+    assert_eq!(view.supported_by, [Backing::Note("Seen in three projects.".into())]);
+    assert_eq!(view.contested_by[0].text(), EXPECTATION);
+    // Both ends show a mark that is recorded at one.
+    for (end, other) in [("threat", EXPECTATION), ("expectation", THREAT)] {
+        let same = model.claim(&claim(end)).unwrap().same_idea;
+        assert_eq!((same[0].0.text.as_str(), same[0].1), (other, Sameness::Marked));
+    }
+    assert_eq!(model.claim_rows().len(), 8);
 }
 
 #[test]
@@ -1003,20 +1053,11 @@ fn merging_moves_every_user_and_everything_said_to_the_claim_that_stays() {
     let mut world = World::new();
     let twin = world.reason(&sparse(), THREAT);
     world.rest(&rust(), &twin);
-    world.apply(Command::Back {
-        claim: twin.clone(),
-        stance: Stance::Supports,
-        by: BackingInput::Note("Seen in three projects.".into()),
-    });
-    world.apply(Command::Back {
-        claim: claim("expectation"),
-        stance: Stance::Supports,
-        by: BackingInput::Claim(twin.clone()),
-    });
-    world.apply(Command::MarkSameIdea {
-        claim: twin.clone(),
-        other: claim("threat"),
-    });
+    world.say([
+        (twin.clone(), vocab::k("supportedBy"), note("Seen in three projects.")),
+        (claim("expectation"), vocab::k("supportedBy"), twin.clone().into()),
+        (twin.clone(), vocab::skos("closeMatch"), claim("threat").into()),
+    ]);
     world.apply(Command::MergeClaims {
         from: twin.clone(),
         into: claim("threat"),
@@ -1426,9 +1467,9 @@ fn no_sentence_or_refusal_shows_an_address_or_a_prefixed_name() {
     let mut draft = Draft::default();
     world.stage(
         &mut draft,
-        &Command::LinkReason {
+        &Command::MarkRelated {
             intent: nameless.clone(),
-            claim: claim("threat"),
+            other: sparse(),
         },
     );
     world.stage(

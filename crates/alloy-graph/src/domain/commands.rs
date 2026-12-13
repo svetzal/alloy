@@ -933,7 +933,7 @@ impl Stager<'_> {
             self.add(&agent, &T.label, text_literal(by.trim()));
         }
         if let Some(reason) = reason {
-            let claim = self.new_claim(reason, ClaimKind::Expectation, Some(&local))?;
+            let claim = self.new_claim(reason, ClaimKind::Expectation, &local)?;
             self.add(&local, &T.rests_on, claim);
         }
         Ok(local)
@@ -988,32 +988,29 @@ impl Stager<'_> {
         self.model.nodes(subject, predicate).any(|node| node == object)
     }
 
-    /// A new claim. `home` is the intent it is first recorded for, which
-    /// decides whether the claim is local to the codebase.
+    /// A new claim, first recorded for the intent `home`, which decides
+    /// whether the claim is local to the codebase.
     fn new_claim(
         &mut self,
         text: &str,
         kind: ClaimKind,
-        home: Option<&NamedNode>,
+        home: &NamedNode,
     ) -> Result<NamedNode, Error> {
         let text = required_text(text, "The text of a claim")?;
-        let claim = match home {
-            None => self.mint(Kind::Claim),
-            Some(home) => match self.record_key(home) {
-                None => self.mint_for(Kind::Claim, home),
-                // A record has one field for each kind of claim.
-                Some(key) => {
-                    let claim = new_intent::claim_of(&key, kind);
-                    if self.model.claim_kind(&claim).is_some() {
-                        return refuse(format!(
-                            "'{}' has {} already, and a record of the catalogue holds one. Change the text of that one.",
-                            self.model.title(home),
-                            kind.noun()
-                        ));
-                    }
-                    claim
+        let claim = match self.record_key(home) {
+            None => self.mint_for(Kind::Claim, home),
+            // A record has one field for each kind of claim.
+            Some(key) => {
+                let claim = new_intent::claim_of(&key, kind);
+                if self.model.claim_kind(&claim).is_some() {
+                    return refuse(format!(
+                        "'{}' has {} already, and a record of the catalogue holds one. Change the text of that one.",
+                        self.model.title(home),
+                        kind.noun()
+                    ));
                 }
-            },
+                claim
+            }
         };
         self.state_claim(&claim, &text, kind);
         Ok(claim)
@@ -1270,7 +1267,7 @@ impl Stager<'_> {
                 if *kind == ClaimKind::Cost {
                     return refuse("A cost is not a reason. Record it as a cost instead.");
                 }
-                let claim = self.new_claim(text, *kind, Some(intent))?;
+                let claim = self.new_claim(text, *kind, intent)?;
                 self.add(intent, &T.rests_on, claim.clone());
                 return Ok(Some(claim));
             }
@@ -1296,7 +1293,7 @@ impl Stager<'_> {
             }
             Command::RecordCost { intent, text } => {
                 self.intent(intent)?;
-                let claim = self.new_claim(text, ClaimKind::Cost, Some(intent))?;
+                let claim = self.new_claim(text, ClaimKind::Cost, intent)?;
                 self.add(intent, &T.accepts, claim.clone());
                 return Ok(Some(claim));
             }
@@ -1410,7 +1407,10 @@ impl Stager<'_> {
                 self.add(new, &T.supersedes, old.clone());
             }
             Command::CreateClaim { text, kind } => {
-                return self.new_claim(text, *kind, None).map(Some);
+                let text = required_text(text, "The text of a claim")?;
+                let claim = self.mint(Kind::Claim);
+                self.state_claim(&claim, &text, *kind);
+                return Ok(Some(claim));
             }
             Command::SetClaimText { claim, text } => {
                 self.claim(claim)?;
@@ -1473,7 +1473,7 @@ impl Stager<'_> {
                 if *kind == ClaimKind::Cost {
                     return refuse("A cost is not a reason. Record it as a cost instead.");
                 }
-                let claim = self.new_claim(text, *kind, Some(&local))?;
+                let claim = self.new_claim(text, *kind, &local)?;
                 self.add(&local, &T.rests_on, claim.clone());
                 return Ok(Some(claim));
             }
@@ -1499,7 +1499,7 @@ impl Stager<'_> {
             }
             Command::RecordLocalCost { intent, text } => {
                 let local = self.local(intent)?;
-                let claim = self.new_claim(text, ClaimKind::Cost, Some(&local))?;
+                let claim = self.new_claim(text, ClaimKind::Cost, &local)?;
                 self.add(&local, &T.accepts, claim.clone());
                 return Ok(Some(claim));
             }

@@ -467,6 +467,13 @@ impl Desk {
         self.keep(draft);
     }
 
+    /// Take back something that no command takes back.
+    pub fn unsay(&mut self, subject: &NamedNode, predicate: NamedNode, object: &NamedNode) {
+        let mut draft = Draft::default();
+        draft.stage_remove(Statement::new(subject.clone(), predicate, object.clone()).unwrap());
+        self.keep(draft);
+    }
+
     /// A claim that no intent rests on.
     pub fn new_claim(&mut self, text: &str, kind: ClaimKind) -> NamedNode {
         let claim = vocab::instance(Kind::Claim, &[&self.ids.next_id().to_string()]);

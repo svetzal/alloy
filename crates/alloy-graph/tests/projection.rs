@@ -4,17 +4,15 @@ use alloy_graph::{
     Error, GraphStore,
     projection::{project_atlas, project_record},
 };
-use common::{INTENT, RUST_INTENT, SPARSE, ask, build, column};
+use common::{INTENT, RUST_INTENT, SPARSE, ask, column};
 
-fn store() -> (tempfile::TempDir, GraphStore) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
-    (dir, store)
+fn store() -> GraphStore {
+    common::build_fixture(1)
 }
 
 #[test]
 fn each_readable_record_becomes_one_intent() {
-    let (_dir, store) = store();
+    let store = store();
     let intents = column(&store, "SELECT ?s WHERE { ?s a i:Intent }");
     assert_eq!(intents.len(), 5);
     assert_eq!(store.report().records, 5);
@@ -22,7 +20,7 @@ fn each_readable_record_becomes_one_intent() {
 
 #[test]
 fn a_record_that_fails_to_parse_is_reported_and_the_rest_still_load() {
-    let (_dir, store) = store();
+    let store = store();
     let failures = &store.report().parse_failures;
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].path, "intents/craftsperson/broken.toml");
@@ -32,7 +30,7 @@ fn a_record_that_fails_to_parse_is_reported_and_the_rest_still_load() {
 
 #[test]
 fn an_unmapped_relation_type_is_reported_and_skipped() {
-    let (_dir, store) = store();
+    let store = store();
     let warnings = &store.report().warnings;
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("contradicts"), "{warnings:?}");
@@ -44,7 +42,7 @@ fn an_unmapped_relation_type_is_reported_and_skipped() {
 
 #[test]
 fn intent_text_fields_become_claims_and_a_capability_the_intent_refers_to() {
-    let (_dir, store) = store();
+    let store = store();
     assert!(ask(
         &store,
         &format!(
@@ -61,7 +59,7 @@ fn intent_text_fields_become_claims_and_a_capability_the_intent_refers_to() {
 
 #[test]
 fn knowledge_never_refers_to_intent() {
-    let (_dir, store) = store();
+    let store = store();
     assert!(!ask(
         &store,
         "ASK { ?s ?p ?o . FILTER(isIRI(?o) && STRSTARTS(STR(?s), STR(k:))
@@ -72,7 +70,7 @@ fn knowledge_never_refers_to_intent() {
 
 #[test]
 fn category_and_tags_are_shared_concepts() {
-    let (_dir, store) = store();
+    let store = store();
     assert_eq!(
         column(
             &store,
@@ -101,7 +99,7 @@ fn category_and_tags_are_shared_concepts() {
 
 #[test]
 fn the_record_key_is_the_identity_when_the_toml_id_recurs() {
-    let (_dir, store) = store();
+    let store = store();
     assert_eq!(
         column(
             &store,
@@ -113,14 +111,14 @@ fn the_record_key_is_the_identity_when_the_toml_id_recurs() {
 
 #[test]
 fn relations_point_at_other_records_by_key() {
-    let (_dir, store) = store();
+    let store = store();
     assert!(ask(&store, &format!("ASK {{ {RUST_INTENT} i:specializes {INTENT} }}")));
     assert!(ask(&store, &format!("ASK {{ {RUST_INTENT} skos:related {SPARSE} }}")));
 }
 
 #[test]
 fn an_integer_confidence_is_read_as_a_number() {
-    let (_dir, store) = store();
+    let store = store();
     assert!(ask(
         &store,
         &format!(
@@ -132,7 +130,7 @@ fn an_integer_confidence_is_read_as_a_number() {
 
 #[test]
 fn evidence_sources_scope_and_examples_are_projected() {
-    let (_dir, store) = store();
+    let store = store();
     assert!(ask(
         &store,
         &format!(
@@ -182,7 +180,7 @@ fn evidence_sources_scope_and_examples_are_projected() {
 
 #[test]
 fn a_sparse_record_has_only_the_statements_it_gave() {
-    let (_dir, store) = store();
+    let store = store();
     assert_eq!(
         column(&store, &format!("SELECT ?p WHERE {{ {SPARSE} ?p ?o }}")),
         [
@@ -194,7 +192,7 @@ fn a_sparse_record_has_only_the_statements_it_gave() {
 
 #[test]
 fn each_record_has_its_own_named_graph() {
-    let (_dir, store) = store();
+    let store = store();
     assert!(ask(
         &store,
         &format!(
@@ -235,7 +233,7 @@ fn a_record_whose_key_or_tag_cannot_be_an_identifier_fails_with_a_reason() {
 
 #[test]
 fn an_import_graph_records_the_source_path_as_text_not_as_a_resource() {
-    let (_dir, store) = store();
+    let store = store();
     assert!(ask(
         &store,
         "ASK { <https://vetzal.com/id/graph/import.craftsperson.rust.sparse> a prov:Entity ;
@@ -257,7 +255,7 @@ fn a_missing_atlas_is_an_error() {
     let result = GraphStore::build(
         &alloy_graph::Inputs {
             atlas: dir.path().join("nowhere"),
-            journal: Some(dir.path().join("journal.jsonl")),
+            journal: None,
             editable: false,
             repository: None,
         },

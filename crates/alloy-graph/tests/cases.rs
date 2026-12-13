@@ -154,6 +154,22 @@ fn a_threat_is_marked_as_a_case_of_several_broader_threats_and_unmarked() {
 }
 
 #[test]
+fn several_cases_of_one_threat_are_told_as_one_sentence() {
+    let mut world = World::new();
+    let broad = world.new_threat(BROAD);
+    let mut draft = Draft::default();
+    for key in [GENERAL, RUST] {
+        world.stage(&mut draft, &case(&threat(key), &broad));
+    }
+    world.keep(draft);
+    assert_eq!(world.told(), [format!("Marked 2 threats as cases of '{BROAD}'")]);
+    let undo = world.undone();
+    world.keep(undo);
+    assert_eq!(world.told(), [format!("2 threats are no longer cases of '{BROAD}'")]);
+    assert_eq!(world.links(), 0);
+}
+
+#[test]
 fn only_two_different_threats_are_linked_once_and_never_in_a_circle() {
     let mut world = World::new();
     let broad = world.new_threat(BROAD);

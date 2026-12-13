@@ -14,13 +14,15 @@ use alloy_graph::{
     },
     model::NamedNode,
     repository::FOLDER,
+    store::ExportFormat,
     vocab::{self, Kind},
 };
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use common::{
-    CountingIds, FixedRevision, ask, build_from, column, copy_repo, found, passing, repo_with,
-    reports, run,
+    CountingIds, FixedRevision, ask, build_from, column, copy_repo, found, passing, quads,
+    repo_with, reports, run,
 };
+use oxigraph::io::{RdfFormat, RdfParser};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -233,7 +235,8 @@ fn each_record_file_is_read_into_its_own_graph_with_where_it_came_from() {
     let world = World::fixture();
     assert_eq!(world.store.report().repository.as_deref(), Some("sample"));
     assert!(world.store.report().repository_failures.is_empty());
-    assert_eq!(world.store.stats().unwrap().repository_files, 3);
+    let files = "SELECT ?file WHERE { ?file prov:wasGeneratedBy <https://vetzal.com/id/activity/read-repository> }";
+    assert_eq!(column(&world.store, files).len(), 3);
     assert!(ask(
         &world.store,
         "ASK { GRAPH <https://vetzal.com/id/graph/repository.codebase>
@@ -266,7 +269,6 @@ fn a_record_file_that_cannot_be_read_is_reported_and_the_rest_still_load() {
     assert_eq!(paths, [".intent/broken.ttl", ".intent/nameless.ttl"]);
     assert!(failures.iter().all(|failure| !failure.message.is_empty()));
     assert!(failures[1].message.contains("blank nodes"));
-    assert_eq!(world.store.stats().unwrap().repository_failures, 2);
     let codebase = world.model().codebase().unwrap().clone();
     assert_eq!(codebase.title, "Sample service");
     assert_eq!(codebase.unreadable, [".intent/broken.ttl", ".intent/nameless.ttl"]);
@@ -279,7 +281,6 @@ fn with_no_repository_open_there_is_no_codebase_and_no_standing() {
     assert!(model.codebase().is_none());
     assert!(model.standing(&general()).is_none());
     assert!(model.intent(&general()).unwrap().here.is_none());
-    assert_eq!(store.stats().unwrap().repository_files, 0);
 
     let mut draft = Draft::default();
     let error = stage(&adopt(general()), &model, &common::ids(3), &mut draft).unwrap_err();
@@ -1875,9 +1876,18 @@ fn everything_written_out_reads_back_whole_with_no_identifier_in_angle_brackets(
         text: "Keep decisions pure.".into(),
     });
     world.apply(adopt(general()));
-    let check = world.store.check_export().unwrap();
-    assert!(check.statements > 300, "{check:?}");
-    assert_eq!(check.read_back, check.statements);
-    assert_eq!(check.in_angle_brackets, Vec::<String>::new());
-    assert!(check.is_clean());
+    let mut text = vec![];
+    world.store.export(ExportFormat::TriG, &mut text).unwrap();
+    let mut read: Vec<String> = RdfParser::from_format(RdfFormat::TriG)
+        .for_slice(&text)
+        .map(|quad| quad.unwrap().to_string())
+        .collect();
+    read.sort();
+    let held: Vec<String> = quads(&world.store)
+        .iter()
+        .map(|line| line.trim_end_matches(" .").to_owned())
+        .collect();
+    assert!(held.len() > 300);
+    assert_eq!(read, held);
+    assert!(no_angle_brackets(std::str::from_utf8(&text).unwrap()));
 }

@@ -6,7 +6,7 @@ use alloy_graph::{
     store::{ExportFormat, Provenance, QueryOutcome},
     vocab,
 };
-use common::{INTENT, TITLE, ask, build, column};
+use common::{INTENT, TITLE, ask, build, build_fixture, column};
 
 fn node(text: &str) -> NamedNode {
     NamedNode::new(text.trim_matches(['<', '>'])).unwrap()
@@ -14,8 +14,7 @@ fn node(text: &str) -> NamedNode {
 
 #[test]
 fn import_provenance_is_reachable_by_sparql() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
+    let store = build_fixture(1);
     let rows = store
         .query(&format!(
             "SELECT ?threat ?file ?revision ?time WHERE {{
@@ -49,12 +48,9 @@ fn import_provenance_is_reachable_by_sparql() {
 
 #[test]
 fn a_missing_atlas_revision_is_left_out() {
-    let dir = tempfile::tempdir().unwrap();
     let mut env = common::environment(1);
     env.revisions = Box::new(common::FixedRevision::at(None));
-    let store =
-        alloy_graph::GraphStore::build(&common::inputs(&dir.path().join("journal.jsonl")), env)
-            .unwrap();
+    let store = alloy_graph::GraphStore::build(&common::fixture(), env).unwrap();
     assert!(ask(&store, "ASK { ?activity a prov:Activity ; prov:startedAtTime ?t }"));
     assert!(!ask(&store, "ASK { ?activity o:atRevision ?r }"));
 }
@@ -89,8 +85,7 @@ fn change_set_provenance_is_reachable_by_sparql() {
 
 #[test]
 fn the_default_graph_is_the_union_unless_the_query_names_a_dataset() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
+    let store = build_fixture(1);
     // The intent is in an import graph and the class label is in the ontology graph.
     assert!(ask(
         &store,
@@ -104,15 +99,13 @@ fn the_default_graph_is_the_union_unless_the_query_names_a_dataset() {
 
 #[test]
 fn a_query_that_does_not_parse_is_a_query_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
+    let store = build_fixture(1);
     assert!(matches!(store.query("SELEKT nothing"), Err(Error::Query(_))));
 }
 
 #[test]
 fn a_construct_returns_triples() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
+    let store = build_fixture(1);
     let outcome = store
         .query(&format!(
             "CONSTRUCT {{ {INTENT} rdfs:label ?t }} WHERE {{ {INTENT} dcterms:title ?t }}"
@@ -267,12 +260,10 @@ fn a_new_resource_without_a_label_is_a_single_statement() {
 
 #[test]
 fn export_writes_every_graph_in_both_formats() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
+    let store = build_fixture(1);
     let mut nquads = vec![];
     store.export(ExportFormat::NQuads, &mut nquads).unwrap();
     let nquads = String::from_utf8(nquads).unwrap();
-    assert_eq!(nquads.lines().count(), store.stats().unwrap().statements);
     assert!(nquads.contains("<https://vetzal.com/id/graph/provenance>"));
 
     let mut trig = vec![];
