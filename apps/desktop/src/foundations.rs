@@ -202,11 +202,13 @@ impl Theme {
             widget.fg_stroke = Stroke::new(1.0, p.ink);
             widget.corner_radius = RADIUS.into();
         }
+        // The outline keeps its width. A button that sets its own outline would
+        // get smaller under the pointer, and could move to another row.
         style.visuals.widgets.hovered.bg_fill = p.hover;
         style.visuals.widgets.hovered.weak_bg_fill = p.hover;
-        style.visuals.widgets.hovered.bg_stroke = Stroke::new(2.0, p.focus);
+        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus);
         style.visuals.widgets.active.bg_fill = p.selected;
-        style.visuals.widgets.active.bg_stroke = Stroke::new(2.0, p.focus);
+        style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.focus);
         ctx.set_global_style(style);
     }
 }
