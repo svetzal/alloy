@@ -241,6 +241,37 @@ fn the_json_has_the_shape_of_every_report() {
 }
 
 #[test]
+fn claim_files_are_counted_and_looked_at() {
+    let catalogue = Catalogue::new();
+    catalogue.write(
+        "claims/telling/nobody-can-tell.toml",
+        "kind = 'threat'\ntext = 'Nobody can tell what went wrong.'\n",
+    );
+    let own = "threat = 'Nobody can tell what went wrong.'";
+    let shared = "threat = { claim = 'telling/nobody-can-tell' }";
+    catalogue.edit("intents/team/general.toml", own, shared);
+    let output = catalogue.run(&[]);
+    assert!(
+        text(&output.stdout).ends_with(
+            "The catalogue can be used. It has 4 records, 1 claim file, 1 check and 3 ecosystems.\n"
+        ),
+        "{output:?}"
+    );
+    assert_eq!(
+        catalogue.report(&[])["examined"],
+        json!({"records": 4, "claims": 1, "checks": 1, "ecosystems": 3})
+    );
+    catalogue.write("claims/telling/nobody-can-tell.toml", "kind = 'reason'\ntext = 'A.'\n");
+    assert_eq!(
+        catalogue.problems(),
+        [
+            "claims/telling/nobody-can-tell.toml kind: 'reason' is not a kind of claim.",
+            "intents/team/general.toml threat.claim: It names claims/telling/nobody-can-tell.toml, which cannot be used."
+        ]
+    );
+}
+
+#[test]
 fn a_record_that_is_not_toml_is_reported_by_line_and_the_rest_are_still_looked_at() {
     let problems = after(|catalogue| {
         // Others specialize this one. They are not at fault.

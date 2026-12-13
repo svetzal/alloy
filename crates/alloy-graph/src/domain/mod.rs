@@ -15,6 +15,7 @@ pub mod describe;
 mod guidance;
 pub mod new_intent;
 pub mod resolve;
+pub mod shared;
 mod without_record;
 
 use crate::{
@@ -389,6 +390,9 @@ pub struct ReasonCard {
     pub contested_by: Vec<Backing>,
     /// Where the link between the intent and the claim came from.
     pub link: Origin,
+    /// True when the claim stands on its own, and is not in the words of this
+    /// intent.
+    pub stands_alone: bool,
 }
 
 /// One piece of evidence an intent asks for.
@@ -759,6 +763,8 @@ pub struct ClaimView {
     pub merged_from: usize,
     /// True when some of it was imported from the atlas.
     pub imported: bool,
+    /// True when it has a file of its own in the catalogue.
+    pub stands_alone: bool,
     /// What needs attention.
     pub issues: Vec<ClaimIssue>,
 }
@@ -823,6 +829,9 @@ pub struct ClaimRow {
     pub contested: bool,
     /// How many other claims have the same or nearly the same text.
     pub twins: usize,
+    /// True when it has a file of its own in the catalogue. Intents can use
+    /// it, and threats can be cases of it when it is a threat.
+    pub stands_alone: bool,
     /// True when something about it was changed in Alloy.
     pub edited: bool,
 }
@@ -1190,6 +1199,11 @@ impl DomainModel {
         self.nodes(intent, &T.rests_on).filter(|claim| self.claim_kind(claim).is_some())
     }
 
+    /// The other claims that say the same thing, word for word or almost.
+    fn twins_of(&self, claim: &NamedNode) -> impl Iterator<Item = &NamedNode> {
+        self.twins.get(claim).into_iter().flatten()
+    }
+
     fn is_contested(&self, claim: &NamedNode) -> bool {
         self.objects(claim, &T.contested_by).next().is_some()
     }
@@ -1357,6 +1371,7 @@ impl DomainModel {
             cases: self.cases_of(claim).count(),
             contested: self.is_contested(claim),
             twins: self.twins.get(claim).map_or(0, Vec::len),
+            stands_alone: shared::stands_alone(claim),
             edited: self.edited(claim),
         }
     }
@@ -1397,6 +1412,7 @@ impl DomainModel {
             shared_with: self.users(claim).iter().filter(|user| **user != intent).count(),
             contested_by: self.backing(claim, &T.contested_by),
             link: fact.origin.clone(),
+            stands_alone: shared::stands_alone(claim),
         })
     }
 
@@ -1554,7 +1570,7 @@ impl DomainModel {
             }
         }
         let (mut identical, mut near) = (0, 0);
-        for other in self.twins.get(iri).into_iter().flatten() {
+        for other in self.twins_of(iri) {
             let reference = self.claim_ref(other);
             let sameness = if Some(reference.text.as_str()) == own_text {
                 identical += 1;
@@ -1600,6 +1616,7 @@ impl DomainModel {
             same_idea,
             merged_from: self.objects(iri, &T.replaces).count(),
             imported: self.facts(iri).iter().any(|fact| fact.origin == Origin::Imported),
+            stands_alone: row.stands_alone,
             issues,
         })
     }

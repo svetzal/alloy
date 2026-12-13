@@ -4,7 +4,8 @@
 //! Nothing here is the source of truth. Dropping the store and building it
 //! again from the same inputs gives the same quads.
 use crate::{
-    catalogue_files::{self, Change, Changes, Texts},
+    catalogue::Texts,
+    catalogue_files::{self, Change, Changes},
     disk,
     domain::{
         self, DomainModel, T,
@@ -13,7 +14,7 @@ use crate::{
     edit::Draft,
     env::Environment,
     error::Error,
-    projection::{self, ParseFailure},
+    projection::{self, CatalogueFile, ParseFailure},
     repository::{self, RecordFile},
     revision::{self, Revision, Scope},
     statement::Statement,
@@ -41,7 +42,8 @@ const OBSERVATION_TTL: &str = include_str!("../ontology/observation.ttl");
 /// Where the store reads its inputs.
 #[derive(Debug, Clone)]
 pub struct Inputs {
-    /// Root of the atlas checkout. Records are under `intents/`.
+    /// Root of the atlas checkout. Records are under `intents/`, and the
+    /// claims with a file of their own under `claims/`.
     pub atlas: PathBuf,
     /// True when `atlas` holds the files that people edit, so that an edit to
     /// the catalogue is written to them. A copy of what a commit holds is only
@@ -57,7 +59,9 @@ pub struct Inputs {
 pub struct BuildReport {
     /// Atlas records projected.
     pub records: usize,
-    /// Atlas records that could not be read.
+    /// Claim files projected.
+    pub claims: usize,
+    /// Files of the atlas that could not be read.
     pub parse_failures: Vec<ParseFailure>,
     /// Parts of records that were skipped.
     pub warnings: Vec<String>,
@@ -96,7 +100,7 @@ pub enum ExportFormat {
 /// root of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Written {
-    /// The records of the catalogue.
+    /// The records and the claim files of the catalogue.
     pub catalogue: Vec<String>,
     /// The records of the open codebase.
     pub codebase: Vec<String>,
@@ -123,7 +127,8 @@ struct Homes {
 struct FileToWrite {
     shown: String,
     path: PathBuf,
-    text: String,
+    /// `None` when the file is to be removed.
+    text: Option<String>,
 }
 
 /// Everything that a save does, worked out before anything is written.
@@ -353,6 +358,7 @@ impl GraphStore {
             texts: projection.texts,
             report: BuildReport {
                 records: projection.records,
+                claims: projection.claims,
                 parse_failures: projection.failures,
                 warnings: projection.warnings,
                 repository: repository.as_ref().map(|open| open.name.clone()),
@@ -417,7 +423,11 @@ impl GraphStore {
             files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")
         };
         for (index, (name, file)) in files.iter().enumerate() {
-            if let Err(error) = disk::replace(&file.path, &file.text) {
+            let done = match &file.text {
+                Some(text) => disk::replace(&file.path, text),
+                None => disk::remove(&file.path),
+            };
+            if let Err(error) = done {
                 let why = match error {
                     Error::Io { source, .. } => source.to_string(),
                     other => other.to_string(),
@@ -436,14 +446,14 @@ impl GraphStore {
         Ok(())
     }
 
-    /// The key of the record that each graph of the catalogue comes from.
-    fn records_by_graph(&self) -> HashMap<NamedNode, String> {
-        self.texts.keys().map(|key| (vocab::import_graph(key), key.clone())).collect()
+    /// The file that each graph of the catalogue comes from.
+    fn files_by_graph(&self) -> HashMap<NamedNode, CatalogueFile> {
+        self.texts.keys().map(|file| (file.graph(), file.clone())).collect()
     }
 
     /// Sort the edits of a draft by what holds the thing each is about.
     fn homes(&self, draft: &Draft) -> Result<Homes, Error> {
-        let records = self.records_by_graph();
+        let files = self.files_by_graph();
         let ours: HashSet<NamedNode> = self.repository_graphs().into_iter().cloned().collect();
         let mut homes = Homes::default();
         // A statement is taken out of every place that makes it.
@@ -459,8 +469,8 @@ impl GraphStore {
                 let GraphName::NamedNode(graph) = quad.map_err(Error::store)?.graph_name else {
                     continue;
                 };
-                if let Some(key) = records.get(&graph) {
-                    let change = homes.catalogue.records.entry(key.clone()).or_default();
+                if let Some(file) = files.get(&graph) {
+                    let change = homes.catalogue.files.entry(file.clone()).or_default();
                     change.removes.push(statement.clone());
                 } else if ours.contains(&graph) {
                     in_codebase = true;
@@ -476,35 +486,82 @@ impl GraphStore {
         let of_codebase = self.of_codebase(draft);
         let new_keys = catalogue_files::new_keys(draft);
         let parts = catalogue_files::new_parts(draft);
-        let in_record = |subject: &NamedNode| -> Option<String> {
+        let replacements = catalogue_files::replacements(draft);
+        let in_record = |subject: &NamedNode| -> Option<CatalogueFile> {
             self.store
                 .quads_for_pattern(Some(subject.into()), None, None, None)
                 .filter_map(Result::ok)
                 .find_map(|quad| match &quad.graph_name {
-                    GraphName::NamedNode(graph) => records.get(graph).cloned(),
+                    // A claim file keeps the old words of the claim of an
+                    // intent, and is not the home of that claim.
+                    GraphName::NamedNode(graph) => files
+                        .get(graph)
+                        .filter(|file| matches!(file, CatalogueFile::Intent(_)))
+                        .cloned(),
                     _ => None,
                 })
-                .or_else(|| new_keys.get(subject).cloned())
+                .or_else(|| new_keys.get(subject).cloned().map(CatalogueFile::Intent))
         };
-        let mut add = |key: String, statement: &Statement| {
-            let change: &mut Change = homes.catalogue.records.entry(key).or_default();
+        // The claim file that a statement belongs in: that of the claim it is
+        // about, or the one that keeps the words it is about.
+        let in_claim_file = |statement: &Statement| -> Option<CatalogueFile> {
+            let kept = [&T.wording_at_merge, &T.reworded_as].contains(&&statement.predicate);
+            let claim = if kept {
+                replacements.get(&statement.subject)?
+            } else {
+                &statement.subject
+            };
+            vocab::shared_claim_key(claim).map(CatalogueFile::Claim)
+        };
+        let mut add = |file: CatalogueFile, statement: &Statement| {
+            let change: &mut Change = homes.catalogue.files.entry(file).or_default();
             change.adds.push(statement.clone());
         };
         for statement in draft.adds() {
             let subject = &statement.subject;
             if of_codebase.contains(subject) {
                 homes.codebase_adds.push(statement.clone());
-            } else if let Some(key) = in_record(subject) {
-                add(key, statement);
-            } else if let Some(key) = parts.get(subject).into_iter().flatten().find_map(&in_record)
+            } else if let Some(file) = in_claim_file(statement).or_else(|| in_record(subject)) {
+                add(file, statement);
+            } else if let Some(file) = parts.get(subject).into_iter().flatten().find_map(&in_record)
             {
-                add(key, statement);
+                add(file, statement);
             } else if self.record_graph_of(subject).is_some() {
                 homes.codebase_adds.push(statement.clone());
             } else if matches!(vocab::split(subject), Some((Kind::Concept, _))) {
                 homes.catalogue.concepts.push(statement.clone());
             } else {
                 return Err(catalogue_files::homeless(statement));
+            }
+        }
+        // An intent that goes from one claim file to another takes its old
+        // words along. Where they are the same in both, the draft does not
+        // say so.
+        let left = draft.removes().iter().filter(|s| s.predicate == T.replaces);
+        for statement in left {
+            let Term::NamedNode(own) = &statement.object else {
+                continue;
+            };
+            let [Some(old), Some(new)] = [Some(&statement.subject), replacements.get(own)]
+                .map(|claim| vocab::shared_claim_key(claim?).map(CatalogueFile::Claim))
+            else {
+                continue;
+            };
+            for property in [&T.wording_at_merge, &T.reworded_as] {
+                for quad in self.store.quads_for_pattern(
+                    Some(own.into()),
+                    Some(property.into()),
+                    None,
+                    Some(old.graph().as_ref().into()),
+                ) {
+                    let object = quad.map_err(Error::store)?.object;
+                    let kept = Statement::new(own.clone(), property.clone(), object)?;
+                    if !draft.removes().contains(&kept) {
+                        let files = &mut homes.catalogue.files;
+                        files.entry(old.clone()).or_default().removes.push(kept.clone());
+                        files.entry(new.clone()).or_default().adds.push(kept);
+                    }
+                }
             }
         }
         Ok(homes)
@@ -546,8 +603,8 @@ impl GraphStore {
     /// Work out everything that a save does. Nothing is written.
     fn plan(&self, draft: &Draft) -> Result<SavePlan, Error> {
         let homes = self.homes(draft)?;
-        let Changes { records, concepts } = &homes.catalogue;
-        let (planned, renamed) = if records.is_empty() && concepts.is_empty() {
+        let Changes { files, concepts } = &homes.catalogue;
+        let (planned, renamed) = if files.is_empty() && concepts.is_empty() {
             (vec![], HashMap::new())
         } else {
             if !self.inputs.editable {
@@ -556,15 +613,15 @@ impl GraphStore {
                 ));
             }
             let plan = catalogue_files::plan(&self.inputs.atlas, &self.texts, &homes.catalogue)?;
-            (plan.records, plan.renamed)
+            (plan.files, plan.renamed)
         };
 
         let mut catalogue = vec![];
-        for record in planned {
-            let shown = projection::record_path(&record.key);
-            let path = catalogue_files::path_of(&self.inputs.atlas, &record.key)?;
+        for planned in planned {
+            let shown = planned.file.path();
+            let path = catalogue_files::path_of(&self.inputs.atlas, &planned.file)?;
             let on_disk = disk::text(&path)?;
-            let read = self.texts.get(&record.key).and_then(|text| text.as_ref().ok());
+            let read = self.texts.get(&planned.file).and_then(|text| text.as_ref().ok());
             if on_disk.as_ref() != read {
                 return Err(Error::Command(if read.is_none() {
                     format!(
@@ -577,7 +634,7 @@ impl GraphStore {
             catalogue.push(FileToWrite {
                 shown,
                 path,
-                text: record.text,
+                text: planned.text,
             });
         }
 
@@ -635,8 +692,7 @@ impl GraphStore {
             .collect())
     }
 
-    /// Commit a draft. Each edit goes to its home.
-    ///
+    /// The graphs of the open repository's record files that could be read.
     fn repository_graphs(&self) -> Vec<&NamedNode> {
         self.repository
             .iter()
@@ -812,7 +868,7 @@ impl GraphStore {
                 file: FileToWrite {
                     shown: file.relative_path(),
                     path: repository::path_of(&open.root, &file.stem)?,
-                    text,
+                    text: Some(text),
                 },
                 changes,
             });
@@ -840,7 +896,7 @@ impl GraphStore {
         open.files.sort_by(|a, b| a.stem.cmp(&b.stem));
         for planned in files {
             if let Some(file) = open.files.iter_mut().find(|file| file.stem == planned.stem) {
-                file.text = Some(planned.file.text);
+                file.text = planned.file.text;
             }
         }
 

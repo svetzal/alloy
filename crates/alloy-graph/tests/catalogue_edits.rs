@@ -82,6 +82,26 @@ fn claim(key: &str, slot: &str) -> NamedNode {
     vocab::instance(Kind::Claim, &[key, slot])
 }
 
+/// The claims that stand on their own, one of each kind, that the edits use.
+const SHARED: [(&str, &str); 3] = [
+    ("trial/threat", "threat"),
+    ("trial/expectation", "expectation"),
+    ("trial/tradeoff", "tradeoff"),
+];
+
+fn shared(slot: &str) -> NamedNode {
+    vocab::shared_claim(&format!("trial/{slot}")).unwrap()
+}
+
+/// Write one claim of each kind that stands on its own.
+fn write_claims(atlas: &Path) {
+    std::fs::create_dir_all(atlas.join("claims/trial")).unwrap();
+    for (key, kind) in SHARED {
+        let text = format!("kind = \"{kind}\"\ntext = \"A {kind} that many intents can use.\"\n");
+        std::fs::write(atlas.join(format!("claims/{key}.toml")), text).unwrap();
+    }
+}
+
 fn piece(key: &str, number: usize) -> NamedNode {
     vocab::instance(Kind::Evidence, &[key, &number.to_string()])
 }
@@ -728,7 +748,32 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
             ClaimKind::Expectation => "expectation",
             ClaimKind::Cost => "tradeoff",
         };
+        let use_claim = |claim: NamedNode| Command::UseClaim {
+            intent: iri.clone(),
+            claim,
+        };
+        let own_words = |text: &str| Command::UseOwnWords {
+            intent: iri.clone(),
+            kind: card.kind,
+            text: text.into(),
+        };
+        if card.stands_alone {
+            out.push((name, own_words(new), use_claim(card.claim.clone())));
+            continue;
+        }
         out.push((name, reword(key, name, new), reword(key, name, &card.text.value)));
+        out.push((name, use_claim(shared(name)), own_words(&card.text.value)));
+        if card.kind == ClaimKind::Threat {
+            let (threat, broader) = (card.claim.clone(), shared(name));
+            out.push((
+                "threat_case_of",
+                Command::MarkCaseOf {
+                    threat: threat.clone(),
+                    broader: broader.clone(),
+                },
+                Command::UnmarkCaseOf { threat, broader },
+            ));
+        }
     }
     if let Some(status) = view.status.as_ref().and_then(|status| Status::from_word(&status.value)) {
         let confidence = view.confidence.as_ref().map(|(number, _)| *number);
@@ -830,10 +875,15 @@ fn parts(text: &str) -> BTreeMap<String, String> {
     parts
 }
 
-/// Fails when anything but one field is different.
+/// Fails when anything but one field is different. Where a threat comes from
+/// a claim file or goes to one, what it is a case of goes with it.
 #[track_caller]
 fn only_this_field(field: &str, before: &str, after: &str) {
-    let of_field = |name: &str| name == field || name == format!("[[{field}]]");
+    let of_field = |name: &str| {
+        name == field
+            || name == format!("[[{field}]]")
+            || (field == "threat" && name == "threat_case_of")
+    };
     let others = |text: &str| -> BTreeMap<String, String> {
         let trimmed = |(name, part): (String, String)| (name, part.trim_end().to_owned());
         parts(text)
@@ -865,6 +915,15 @@ fn with_a_fraction(text: &str) -> String {
 #[test]
 fn a_change_and_the_change_back_leave_the_file_as_it_was() {
     let mut desk = Desk::new();
+    write_claims(&desk.inputs.atlas);
+    desk.reopen();
+    let atlas = desk.inputs.atlas.clone();
+    let claims = || {
+        SHARED.map(|(key, _)| {
+            std::fs::read_to_string(atlas.join(format!("claims/{key}.toml"))).unwrap()
+        })
+    };
+    let claims_before = claims();
     for key in [GENERAL, RUST, SPARSE, DOCUMENTED, COMMENTED] {
         let other = if key == DOCUMENTED {
             SPARSE
@@ -889,6 +948,7 @@ fn a_change_and_the_change_back_leave_the_file_as_it_was() {
             }
         }
     }
+    assert_eq!(claims(), claims_before);
 }
 
 // Names.
@@ -1027,7 +1087,7 @@ fn what_a_file_has_no_place_for_is_refused_in_plain_words() {
     let cases = [
         (
             vec![(intent(RUST), vocab::i("restsOn"), threat.clone().into())],
-            "a claim that two intents share",
+            "a claim that two intents share and that has no file of its own",
         ),
         (
             claims("Threat", Some((GENERAL, "restsOn"))),
@@ -1040,7 +1100,7 @@ fn what_a_file_has_no_place_for_is_refused_in_plain_words() {
         (claims("Threat", None), "a claim that no intent holds"),
         (
             vec![(threat.clone(), vocab::k("caseOf"), claim(RUST, "threat").into())],
-            "a threat that is a case of a broader one",
+            "a case of a threat that has no file of its own",
         ),
         (
             vec![(threat.clone(), vocab::k("supportedBy"), say("A note."))],
@@ -1092,13 +1152,6 @@ fn what_a_file_has_no_place_for_is_refused_in_plain_words() {
         Statement::new(intent(GENERAL), vocab::i("restsOn"), threat.clone()).unwrap(),
     );
     assert!(desk.refusal(&draft).contains("no place for a claim that no intent holds"));
-
-    let merge = Command::MergeClaims {
-        from: claim(RUST, "threat"),
-        into: threat,
-    };
-    let refusal = desk.refuses(&[merge]);
-    assert!(refusal.contains("have no place for"), "{refusal}");
 }
 
 #[test]
@@ -1373,9 +1426,12 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     let source = PathBuf::from(std::env::var("ALLOY_EDIT_TRIAL").unwrap());
     let dir = tempfile::tempdir().unwrap();
     let atlas = dir.path().join("catalogue");
-    for name in ["intents", "checks", "ecosystems.toml"] {
-        common::copy(&source.join(name), &atlas.join(name));
+    for name in ["intents", "claims", "checks", "ecosystems.toml"] {
+        if source.join(name).exists() {
+            common::copy(&source.join(name), &atlas.join(name));
+        }
     }
+    write_claims(&atlas);
     let inputs = Inputs {
         atlas,
         editable: true,
@@ -1443,7 +1499,8 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
                 held.push((*key, edit));
             }
             let written = desk.store.commit(&draft).unwrap();
-            assert_eq!(written.catalogue.len(), held.len());
+            let records = written.catalogue.iter().filter(|path| path.starts_with("intents/"));
+            assert_eq!(records.count(), held.len());
             let shown = model.with_draft(&draft);
             assert_eq!(facts(&desk.model()), facts(&shown));
             for (key, (name, ..)) in &held {

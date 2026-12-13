@@ -259,6 +259,11 @@ list is 1. These are problems:
 | | The path of the file, the `category`, a tag or the name of an example has a character other than a letter, a digit, `_` or `-` |
 | | Another record in the same folder has its `id`. An `id` can recur in another folder |
 | | The `status` is not one of the seven |
+| | `threat`, `expectation` or `tradeoff` is a table with anything else in it than `claim`, or names a claim file that is not there, cannot be used or is of another kind |
+| | `threat_case_of` names something that is not a claim file with a threat, or the record has no threat in its own words |
+| `claims/` | A claim file has no `kind` or `text`, or its `kind` is not `threat`, `expectation` or `tradeoff`. Or it is not in a folder under `claims/` |
+| | `case_of` is in a claim that is not a threat, names something that is not a claim file with a threat, or goes in a circle |
+| | An entry of `reworded` has no `intent`, `was` or `as`, or is for an intent that is not there or does not use this claim |
 | `relations` | The type is not `specializes`, `supersedes`, `serves` or `related-to`, or there is no such target |
 | | An intent specializes itself, directly or through others |
 | `evidence` | An entry has one of `language` and `run` without the other |
@@ -269,9 +274,45 @@ list is 1. These are problems:
 | | The folder of an ecosystem is inside another's, and it does not imply that one |
 | Both | `ecosystems.toml` does not declare the folder a record is in, the `language` of a check, or the name of an `[examples.NAME]` table |
 
+A claim file that nothing uses is not a problem.
+
 A `category` and the `type` of evidence can be any word. A field that `assay`
 does not know is not reported. When `ecosystems.toml` is missing or is not TOML,
 that is reported, and what depends on it is not.
+
+### Claims that stand on their own
+
+A record gives its threat, expectation and tradeoff in its own words, or names a
+claim file. A claim file holds one claim that several intents can use, or a broad
+threat that others are cases of. It is a TOML file in a folder under `claims/`,
+beside `intents/`, and its name is its path there without `.toml`:
+
+```toml
+# claims/comprehension/purpose.toml
+kind = "threat"
+text = "A reader cannot tell what the code is for."
+case_of = ["comprehension/understanding"]
+
+[[reworded]]
+intent = "team/rust/say-why"
+was = "Nobody knows why the code is as it is."
+as = "A reader cannot tell what the code is for."
+```
+
+```toml
+# intents/team/rust/say-why.toml
+threat = { claim = "comprehension/purpose" }
+```
+
+`case_of` names broader threats. A record whose threat is in its own words can
+name them too, as `threat_case_of = ["comprehension/purpose"]`. Neither changes how
+an intent stands.
+
+`reworded` keeps the words an intent had before it used the claim. It says that
+the two texts mean the same, so a check of the intent on its old words still counts.
+When the text of the claim changes after that, every intent that uses it has changed
+since it was checked. `assay` shows the text of a reason in the same way, wherever it
+is written.
 
 ### Exit codes of `validate`
 
@@ -361,7 +402,7 @@ its check. `validate` is described below. The commands that write give what chan
 | Field | Holds |
 | --- | --- |
 | `catalogue` | `folder`, `revision` and `working_files` |
-| `examined` | How many `records`, `checks` and `ecosystems` were looked at |
+| `examined` | How many `records`, `checks` and `ecosystems` were looked at, and how many `claims` when there are claim files |
 | `valid` | True when there are no problems |
 | `problems` | Each with `file` (from the root of the catalogue), `field` (`null` when it is about the whole file), `problem` and `fix`. They are sorted by file |
 | `exit_code` | The exit code |

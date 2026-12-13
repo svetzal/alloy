@@ -52,16 +52,17 @@ k:caseOf a rdf:Property ;
     rdfs:domain k:Threat ;
     rdfs:range k:Threat .
 
-# A merge takes a claim away: it has no kind and no statement after it, and the
-# claim that stayed says dcterms:replaces. When the two were of the same kind,
-# the next two properties keep both texts as they stood.
+# When an intent uses a claim with a file of its own in place of its own words,
+# its own claim is gone: it has no kind and no statement, and the claim that the
+# intent uses says dcterms:replaces. The next two properties keep both texts as
+# they stood. A merge of two claims in a codebase's records says the same.
 
 k:wordingAtMerge a rdf:Property ;
     rdfs:label "wording at merge" ;
-    rdfs:comment "The text this claim had when it was merged into another claim of the same kind. What has this property is no longer a claim." ;
+    rdfs:comment "The text this claim had when another claim of the same kind took its place. What has this property is no longer a claim." ;
     rdfs:range xsd:string .
 
 k:rewordedAs a rdf:Property ;
     rdfs:label "reworded as" ;
-    rdfs:comment "The text of the claim that this one was merged into, as it stood at the merge. The person who merged them said that this text and the wording at merge say the same thing. It says nothing about a text that either claim had before or takes later. Stated only when the two were of the same kind." ;
+    rdfs:comment "The text of the claim that took the place of this one, as it stood at that moment. The person who put it there said that this text and the wording at merge say the same thing. It says nothing about a text that either claim had before or takes later. Stated only when the two were of the same kind." ;
     rdfs:range xsd:string .

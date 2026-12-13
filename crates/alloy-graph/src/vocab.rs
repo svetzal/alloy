@@ -229,6 +229,35 @@ pub fn is_local(iri: &NamedNode) -> bool {
     split(iri).is_some_and(|(_, name)| name.starts_with(LOCAL_PART))
 }
 
+/// The first part of the name of a claim that has its own file in the
+/// catalogue. The claims of an intent are named after the intent, so no intent
+/// has a name that starts with it.
+const SHARED_PART: &str = "claims";
+
+/// The identifier of the claim in a file of its own. `key` is the path of the
+/// file under `claims/` without `.toml`, which is in a folder there.
+pub fn shared_claim(key: &str) -> Result<NamedNode, Error> {
+    if !key.contains('/') {
+        return Err(Error::InvalidTerm(format!(
+            "'{key}' cannot name a claim: say which folder it is in, as in folder/name"
+        )));
+    }
+    mint(Kind::Claim, &[key])?;
+    mint(Kind::Claim, &[SHARED_PART, key])
+}
+
+/// The key of a claim that has a file of its own.
+pub fn shared_claim_key(claim: &NamedNode) -> Option<String> {
+    let name = key(claim, Kind::Claim)?;
+    Some(name.strip_prefix(SHARED_PART)?.strip_prefix('/')?.to_owned())
+}
+
+/// True when the parts of an intent of this key would have names that are kept
+/// for the claims with a file of their own.
+pub(crate) fn is_kept_for_claims(key: &str) -> bool {
+    key.split('/').next() == Some(SHARED_PART)
+}
+
 fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '-'
 }
@@ -314,6 +343,11 @@ pub fn import_graph(key: &str) -> NamedNode {
     instance(Kind::Graph, &["import", key])
 }
 
+/// The named graph of one claim file of the catalogue.
+pub fn claim_graph(key: &str) -> NamedNode {
+    instance(Kind::Graph, &["claims", key])
+}
+
 /// The named graph of one Turtle file of the open repository. `stem` is the
 /// path under the repository's `.intent` folder without `.ttl`.
 pub fn repository_graph(stem: &str) -> NamedNode {
@@ -388,6 +422,19 @@ mod tests {
         }
         for good in ["a", "9lives", "_x", "a-b_c", "a/b-c/d", "trailing-"] {
             assert!(mint(Kind::Intent, &[good]).is_ok(), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn a_claim_with_its_own_file_has_a_name_that_no_claim_of_an_intent_can_have() {
+        let claim = shared_claim("comprehensibility/purpose").unwrap();
+        assert_eq!(claim.as_str(), "https://vetzal.com/id/claim/claims.comprehensibility.purpose");
+        assert_eq!(shared_claim_key(&claim).unwrap(), "comprehensibility/purpose");
+        let of_an_intent = mint(Kind::Claim, &["comprehensibility/purpose", "threat"]).unwrap();
+        assert_eq!(shared_claim_key(&of_an_intent), None);
+        assert!(is_kept_for_claims("claims/purpose") && !is_kept_for_claims("claimsmaking/a"));
+        for bad in ["purpose", "", "a/b c", "a/b.toml", "/b", "a/"] {
+            assert!(shared_claim(bad).is_err(), "{bad:?}");
         }
     }
 

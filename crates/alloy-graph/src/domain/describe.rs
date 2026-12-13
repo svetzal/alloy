@@ -5,8 +5,12 @@
 //! statement is accounted for. A resource is named by its title or text, taken
 //! from the change itself first and then from the model. No sentence contains
 //! an IRI.
-use super::{ClaimKind, Decision, DomainModel, Outcome, T, is_naming};
-use crate::statement::Statement;
+use super::{ClaimKind, Decision, DomainModel, Outcome, T, is_naming, shared::stands_alone};
+use crate::{
+    projection,
+    statement::Statement,
+    vocab::{self, Kind},
+};
 use oxigraph::model::{NamedNode, Term};
 
 /// The longest name quoted inside a sentence, in characters.
@@ -113,12 +117,6 @@ impl<'a> Change<'a> {
             .and_then(literal)
             .map(str::to_owned)
             .or_else(|| self.model.recorded_name(iri))
-            // A claim made and merged away in one edit is named by the text
-            // the merge kept.
-            .or_else(|| {
-                let kept = |s: &&Statement| s.subject == *iri && s.predicate == T.wording_at_merge;
-                self.adds.iter().find(kept).and_then(literal).map(str::to_owned)
-            })
             .or_else(|| {
                 // A codebase's own intent goes by the title of the intent it
                 // specializes.
@@ -317,82 +315,105 @@ impl<'a> Change<'a> {
         owner.map_or_else(|| "an intent".into(), |intent| self.name(intent))
     }
 
-    fn merges(&mut self) {
-        let mut targets: Vec<(NamedNode, Vec<NamedNode>)> = vec![];
-        for index in self.open(Side::Add, |s| s.predicate == T.replaces) {
-            let statement = &self.adds[index];
-            let Some(from) = node(statement) else {
-                continue;
-            };
-            // A merge takes the first claim away, and keeps the two texts when
-            // it only rewords. Without either it is only a note that one thing
-            // replaces another.
-            let texts = |s: &Statement| {
-                s.subject == *from
-                    && (s.predicate == T.wording_at_merge || s.predicate == T.reworded_as)
-            };
-            let reworded = self.take(Side::Add, texts).is_some();
-            if !reworded && self.open(Side::Remove, |s| s.subject == *from).is_empty() {
-                continue;
-            }
+    /// The kind of a claim, from this change or the model.
+    fn kind(&self, claim: &NamedNode) -> Option<ClaimKind> {
+        self.stated_type(claim)
+            .and_then(ClaimKind::from_class)
+            .or_else(|| self.model.claim_kind(claim))
+    }
+
+    /// The links between an intent and a claim that stands on its own, on one
+    /// side, with the kind of the claim and the claim that the intent states
+    /// in its own words.
+    fn shared_links(&self, side: Side) -> Vec<(usize, NamedNode, ClaimKind, NamedNode)> {
+        self.open(side, |s| s.predicate == T.rests_on || s.predicate == T.accepts)
+            .into_iter()
+            .filter_map(|index| {
+                let statement = &self.list(side)[index];
+                let shared = node(statement).filter(|claim| stands_alone(claim))?;
+                let kind = self.kind(shared)?;
+                let key = vocab::key(&statement.subject, Kind::Intent)?;
+                Some((index, shared.clone(), kind, projection::own_claim(&key, kind)))
+            })
+            .collect()
+    }
+
+    /// Use up what is kept about the old words of an intent, on both sides.
+    fn take_old_words(&mut self, own: &NamedNode) {
+        for side in [Side::Add, Side::Remove] {
+            self.take(side, |s| {
+                (s.subject == *own
+                    && (s.predicate == T.wording_at_merge || s.predicate == T.reworded_as))
+                    || (s.predicate == T.replaces && node(s) == Some(own))
+            });
+        }
+    }
+
+    /// Intents that use a claim that stands on its own from now on.
+    fn uses(&mut self) {
+        let mut claims: Vec<(NamedNode, ClaimKind, Vec<NamedNode>)> = vec![];
+        for (index, shared, kind, own) in self.shared_links(Side::Add) {
+            let link = &self.adds[index];
             self.used_adds[index] = true;
-            let into = statement.subject.clone();
-            for moved in self.open(Side::Remove, |s| node(s) == Some(from)) {
-                let gone = &self.removes[moved];
-                self.used_removes[moved] = true;
-                self.take(Side::Add, |s| {
-                    s.subject == gone.subject
-                        && s.predicate == gone.predicate
-                        && node(s) == Some(&into)
-                });
+            // What it had of that kind goes: words of its own, or another
+            // claim that stands on its own.
+            for gone in self
+                .open(Side::Remove, |s| s.subject == link.subject && s.predicate == link.predicate)
+            {
+                let is_of_kind = node(&self.removes[gone])
+                    .is_some_and(|claim| *claim == own || self.kind(claim) == Some(kind));
+                if is_of_kind {
+                    self.used_removes[gone] = true;
+                }
             }
-            for moved in self.open(Side::Remove, |s| s.subject == *from) {
-                let gone = &self.removes[moved];
-                self.used_removes[moved] = true;
-                self.take(Side::Add, |s| {
-                    s.subject == into && s.predicate == gone.predicate && s.object == gone.object
-                });
+            for gone in self.open(Side::Remove, |s| s.subject == own) {
+                let broader = &self.removes[gone];
+                self.used_removes[gone] = true;
+                if broader.predicate == T.case_of {
+                    self.take(Side::Add, |s| {
+                        s.subject == shared
+                            && s.predicate == T.case_of
+                            && s.object == broader.object
+                    });
+                }
             }
-            match targets.iter_mut().find(|(target, _)| *target == into) {
-                Some((_, merged)) => merged.push(from.clone()),
-                None => targets.push((into, vec![from.clone()])),
+            self.take_old_words(&own);
+            match claims.iter_mut().find(|(known, ..)| *known == shared) {
+                Some((.., intents)) => intents.push(link.subject.clone()),
+                None => claims.push((shared, kind, vec![link.subject.clone()])),
             }
         }
-        for (into, merged) in targets {
-            let target = self.name(&into);
-            let text = match merged.as_slice() {
-                [only] if self.label(only) == self.label(&into) => {
-                    format!("Merged an identical claim into {target}")
-                }
-                [only] => format!("Merged {} into {target}", self.name(only)),
-                many => format!("Merged {} claims into {target}", many.len()),
+        for (shared, kind, intents) in claims {
+            let claim = self.name(&shared);
+            let is_made = |s: &Statement| s.subject == shared && s.predicate == T.rdf_type;
+            if self.take(Side::Add, is_made).is_some() {
+                self.take(Side::Add, |s| s.subject == shared && s.predicate == T.statement);
+                self.say(format!("Created the claim {claim}"));
+            }
+            let kind = kind.name().to_lowercase();
+            let text = match intents.as_slice() {
+                [only] => format!("{} now uses the shared {kind} {claim}", self.name(only)),
+                many => format!("{} intents now use the shared {kind} {claim}", many.len()),
             };
             self.say(text);
         }
     }
 
-    /// Merges taken back: the merged claim is a claim again.
-    fn undone_merges(&mut self) {
-        for index in self.open(Side::Remove, |s| s.predicate == T.replaces) {
-            let statement = &self.removes[index];
-            let Some(from) = node(statement) else {
-                continue;
-            };
+    /// Intents that have words of their own again.
+    fn own_words(&mut self) {
+        for (index, _, _, own) in self.shared_links(Side::Remove) {
+            let link = &self.removes[index];
             let is_back = |s: &Statement| {
-                s.subject == *from
-                    && s.predicate == T.rdf_type
-                    && node(s).and_then(ClaimKind::from_class).is_some()
+                s.subject == link.subject && s.predicate == link.predicate && node(s) == Some(&own)
             };
-            if self.open(Side::Add, is_back).is_empty() {
+            if self.take(Side::Add, is_back).is_none() {
                 continue;
             }
             self.used_removes[index] = true;
-            self.take(Side::Remove, |s| {
-                s.subject == *from
-                    && (s.predicate == T.wording_at_merge || s.predicate == T.reworded_as)
-            });
-            let into = &statement.subject;
-            let text = format!("Undid the merge of {} into {}", self.name(from), self.name(into));
+            let text = self.name(&own);
+            self.take(Side::Add, |s| s.subject == own);
+            self.take_old_words(&own);
+            let text = format!("Gave {} words of its own again: {text}", self.name(&link.subject));
             self.say(text);
         }
     }
@@ -559,7 +580,13 @@ impl<'a> Change<'a> {
         for subject in self.subjects_with(&[&T.statement]) {
             let text = match self.take_values(&subject, &[&T.statement]) {
                 (Some(old), Some(new)) => {
-                    format!("Reworded '{}' to '{}'", shorten(old), shorten(new))
+                    let users = self.model.users(&subject).len();
+                    let whom = if stands_alone(&subject) && users > 1 {
+                        format!(" for the {users} intents that use it")
+                    } else {
+                        String::new()
+                    };
+                    format!("Reworded '{}' to '{}'{whom}", shorten(old), shorten(new))
                 }
                 (None, Some(new)) => format!("Set the wording '{}'", shorten(new)),
                 (Some(old), None) => format!("Cleared the wording of '{}'", shorten(old)),
@@ -746,8 +773,8 @@ pub fn describe(adds: &[Statement], removes: &[Statement], model: &DomainModel) 
         out: vec![],
     };
     change.codebase_changes();
-    change.merges();
-    change.undone_merges();
+    change.uses();
+    change.own_words();
     change.creations();
     change.deletions();
     change.text_changes();

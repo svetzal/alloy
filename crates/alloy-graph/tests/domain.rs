@@ -818,58 +818,6 @@ fn a_claim_shows_what_supports_and_contests_it_and_what_is_marked_as_the_same_id
 }
 
 #[test]
-fn merging_moves_every_user_and_everything_said_to_the_claim_that_stays() {
-    let mut world = World::new();
-    let twin = world.reason(&sparse(), THREAT);
-    world.rest(&rust(), &twin);
-    world.say([
-        (twin.clone(), vocab::k("supportedBy"), note("Seen in three projects.")),
-        (claim("expectation"), vocab::k("supportedBy"), twin.clone().into()),
-        (twin.clone(), vocab::skos("closeMatch"), claim("threat").into()),
-    ]);
-    world.apply(Command::MergeClaims {
-        from: twin.clone(),
-        into: claim("threat"),
-    });
-    let model = world.model();
-    assert!(model.claim(&twin).is_none());
-    let kept = model.claim(&claim("threat")).unwrap();
-    assert_eq!(titles(&kept.depended_on_by), [SPARSE_TITLE, GENERAL_TITLE, RUST_TITLE]);
-    assert_eq!(kept.supported_by, [Backing::Note("Seen in three projects.".into())]);
-    assert_eq!(kept.merged_from, 1);
-    assert!(kept.same_idea.is_empty());
-    assert_eq!(model.claim(&claim("expectation")).unwrap().supported_by[0].text(), THREAT);
-    assert!(model.overview().twin_groups.is_empty());
-    assert_eq!(model.intent(&sparse()).unwrap().reasons[0].claim, claim("threat"));
-}
-
-#[test]
-fn a_merge_is_refused_for_one_claim_or_across_costs_and_reasons() {
-    let world = World::new();
-    assert_eq!(
-        world.refusal(Command::MergeClaims {
-            from: claim("threat"),
-            into: claim("threat")
-        }),
-        "A claim cannot be merged into itself."
-    );
-    assert_eq!(
-        world.refusal(Command::MergeClaims {
-            from: claim("threat"),
-            into: claim("tradeoff")
-        }),
-        "A cost can only be merged into another cost."
-    );
-    assert_eq!(
-        world.refusal(Command::MergeClaims {
-            from: general(),
-            into: claim("threat")
-        }),
-        "That is not a claim."
-    );
-}
-
-#[test]
 fn an_intent_takes_a_status_and_a_confidence_from_zero_to_one() {
     let mut world = World::new();
     for status in Status::ALL {
@@ -928,8 +876,15 @@ fn commands_staged_one_after_another_see_each_other() {
 #[test]
 fn each_command_is_told_as_one_plain_sentence() {
     let mut world = World::new();
-    let twin = world.reason(&sparse(), THREAT);
-    let other = world.reason(&sparse(), "Sleeps make tests flaky.");
+    let shared = world.new_claim("Code is hard to follow.", ClaimKind::Threat);
+    let used = world.new_claim("Nobody reads the rules.", ClaimKind::Threat);
+    let documented = vocab::instance(vocab::Kind::Intent, &["craftsperson/document-public-items"]);
+    for intent in [documented, rust()] {
+        world.apply(Command::UseClaim {
+            intent,
+            claim: used.clone(),
+        });
+    }
     let evidence = world
         .apply(Command::AddEvidence {
             intent: sparse(),
@@ -1086,18 +1041,33 @@ fn each_command_is_told_as_one_plain_sentence() {
             format!("Reworded '{THREAT}' to 'Tangled logic is slow.'"),
         ),
         (
-            Command::MergeClaims {
-                from: twin,
-                into: claim("threat"),
+            Command::SetClaimText {
+                claim: used.clone(),
+                text: "Nobody reads the code.".into(),
             },
-            format!("Merged an identical claim into '{THREAT}'"),
+            "Reworded 'Nobody reads the rules.' to 'Nobody reads the code.' for the 2 intents that use it"
+                .into(),
         ),
         (
-            Command::MergeClaims {
-                from: other,
-                into: claim("threat"),
+            Command::UseClaim {
+                intent: general(),
+                claim: shared.clone(),
             },
-            format!("Merged 'Sleeps make tests flaky.' into '{THREAT}'"),
+            format!("'{GENERAL_TITLE}' now uses the shared threat 'Code is hard to follow.'"),
+        ),
+        (
+            Command::UseOwnWords {
+                intent: rust(),
+                kind: ClaimKind::Threat,
+                text: "Rust hides its effects.".into(),
+            },
+            format!("Gave '{RUST_TITLE}' words of its own again: 'Rust hides its effects.'"),
+        ),
+        (
+            Command::RemoveClaim {
+                claim: shared.clone(),
+            },
+            "Removed the claim 'Code is hard to follow.'".into(),
         ),
         (
             Command::SetStatus {
@@ -1114,22 +1084,23 @@ fn each_command_is_told_as_one_plain_sentence() {
 }
 
 #[test]
-fn several_merges_into_one_claim_are_told_as_one_sentence() {
+fn several_intents_that_take_one_claim_are_told_as_one_sentence() {
     let mut world = World::new();
-    let twins: Vec<NamedNode> = (0..3).map(|_| world.reason(&sparse(), THREAT)).collect();
+    let shared = world.new_claim("Code is hard to follow.", ClaimKind::Threat);
     let mut draft = Draft::default();
-    for twin in &twins {
-        world.stage(
-            &mut draft,
-            &Command::MergeClaims {
-                from: twin.clone(),
-                into: claim("threat"),
-            },
-        );
+    for intent in [general(), rust(), sparse()] {
+        let command = Command::UseClaim {
+            intent,
+            claim: shared.clone(),
+        };
+        world.stage(&mut draft, &command);
     }
     let effective = world.model().with_draft(&draft);
-    assert_eq!(sentences(&effective, &draft), [format!("Merged 3 claims into '{THREAT}'")]);
-    assert_eq!(effective.intent(&sparse()).unwrap().reasons.len(), 1);
+    assert_eq!(
+        sentences(&effective, &draft),
+        ["3 intents now use the shared threat 'Code is hard to follow.'"]
+    );
+    assert_eq!(effective.claim(&shared).unwrap().depended_on_by.len(), 3);
 }
 
 #[test]

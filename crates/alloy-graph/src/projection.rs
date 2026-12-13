@@ -4,16 +4,23 @@
 //! the record key, so the same input always gives the same quads. A record may
 //! leave any field out. A record whose key, tag, category or example language
 //! cannot be part of an identifier is refused, never renamed.
+//!
+//! `claim_files` does the same for the claims that have a file of
+//! their own.
 use crate::{
     catalogue::Fault,
+    claim_files,
     domain::ClaimKind,
     error::Error,
     vocab::{self, Kind},
 };
-use oxigraph::model::{GraphName, Literal, NamedNode, Quad, Term};
-use serde::Deserialize;
+use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error as _, MapAccess, Visitor},
+};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -30,10 +37,13 @@ pub(crate) struct Record {
     pub(crate) status: Option<String>,
     confidence: Option<Number>,
     pub(crate) capability: Option<String>,
-    pub(crate) threat: Option<String>,
-    pub(crate) expectation: Option<String>,
+    pub(crate) threat: Option<Reason>,
+    /// The claim files that the intent's own threat is a case of.
+    #[serde(default)]
+    pub(crate) threat_case_of: Vec<String>,
+    pub(crate) expectation: Option<Reason>,
     pub(crate) strategy: Option<String>,
-    pub(crate) tradeoff: Option<String>,
+    pub(crate) tradeoff: Option<Reason>,
     scope: Option<Scope>,
     #[serde(default)]
     pub(crate) relations: Vec<Relation>,
@@ -43,6 +53,62 @@ pub(crate) struct Record {
     sources: Vec<Source>,
     #[serde(default)]
     pub(crate) examples: BTreeMap<String, Example>,
+}
+
+impl Record {
+    /// What the record gives as its claim of a kind.
+    pub(crate) fn reason(&self, kind: ClaimKind) -> Option<&Reason> {
+        match kind {
+            ClaimKind::Threat => &self.threat,
+            ClaimKind::Expectation => &self.expectation,
+            ClaimKind::Cost => &self.tradeoff,
+        }
+        .as_ref()
+    }
+}
+
+/// A threat, an expectation or a tradeoff as a record gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reason {
+    /// In words of its own.
+    Own(String),
+    /// By the key of a claim that has a file of its own.
+    Shared(String),
+}
+
+/// The only key of the table that names a claim file.
+pub(crate) const CLAIM: &str = "claim";
+
+impl<'de> Deserialize<'de> for Reason {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Written;
+
+        impl<'de> Visitor<'de> for Written {
+            type Value = Reason;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string")
+            }
+
+            fn visit_str<E>(self, text: &str) -> Result<Reason, E> {
+                Ok(Reason::Own(text.to_owned()))
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut table: M) -> Result<Reason, M::Error> {
+                let only = || M::Error::custom(r#"a table here is { claim = "FOLDER/NAME" }"#);
+                let mut claim = None;
+                while let Some(name) = table.next_key::<String>()? {
+                    if name != CLAIM {
+                        return Err(only());
+                    }
+                    claim = Some(table.next_value::<String>()?);
+                }
+                claim.map(Reason::Shared).ok_or_else(only)
+            }
+        }
+
+        deserializer.deserialize_any(Written)
+    }
 }
 
 /// A TOML number written as a float or as an integer.
@@ -121,6 +187,67 @@ pub struct ParseFailure {
     pub message: String,
 }
 
+/// A file of the catalogue that states something, by what it is and its key:
+/// its path under its folder, without `.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CatalogueFile {
+    /// A claim that has a file of its own, under `claims/`.
+    Claim(String),
+    /// The record of an intent, under `intents/`.
+    Intent(String),
+}
+
+impl CatalogueFile {
+    /// The folder of the catalogue that holds files of this sort.
+    pub(crate) fn folder(&self) -> &'static str {
+        match self {
+            Self::Claim(_) => CLAIMS,
+            Self::Intent(_) => INTENTS,
+        }
+    }
+
+    pub(crate) fn key(&self) -> &str {
+        match self {
+            Self::Claim(key) | Self::Intent(key) => key,
+        }
+    }
+
+    /// The path of the file from the root of the catalogue.
+    pub fn path(&self) -> String {
+        format!("{}/{}.toml", self.folder(), self.key())
+    }
+
+    /// The identifier of what the file is about. Fails when the key cannot be
+    /// one.
+    pub(crate) fn iri(&self) -> Result<NamedNode, Error> {
+        match self {
+            Self::Claim(key) => vocab::shared_claim(key),
+            Self::Intent(key) => intent_iri(key),
+        }
+    }
+
+    /// The named graph of what the file says.
+    pub(crate) fn graph(&self) -> NamedNode {
+        match self {
+            Self::Claim(key) => vocab::claim_graph(key),
+            Self::Intent(key) => vocab::import_graph(key),
+        }
+    }
+
+    /// What the file says. Fails with the reason when it cannot be read.
+    pub(crate) fn project(&self, text: &str) -> Result<ProjectedRecord, String> {
+        match self {
+            Self::Claim(key) => claim_files::project_claim(key, text),
+            Self::Intent(key) => project_record(key, text),
+        }
+    }
+}
+
+/// The folder of the records of intents.
+const INTENTS: &str = "intents";
+/// The folder of the claims that have a file of their own.
+const CLAIMS: &str = "claims";
+
 /// The projection of a whole atlas.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AtlasProjection {
@@ -128,12 +255,14 @@ pub struct AtlasProjection {
     pub quads: Vec<Quad>,
     /// Number of records that parsed.
     pub records: usize,
-    /// Records that did not parse.
+    /// Number of claim files that parsed.
+    pub claims: usize,
+    /// Files that did not parse.
     pub failures: Vec<ParseFailure>,
-    /// Skipped parts of records that did parse.
+    /// Skipped parts of files that did parse.
     pub warnings: Vec<String>,
-    /// The text of each record as it was read, by key, or why it was not.
-    pub texts: BTreeMap<String, Result<String, String>>,
+    /// The text of each file as it was read, or why it was not.
+    pub texts: BTreeMap<CatalogueFile, Result<String, String>>,
 }
 
 /// The relation types that are read, as records write them.
@@ -146,10 +275,38 @@ pub(crate) const SPECIALIZES: &str = "specializes";
 pub(crate) const TARGET: &str =
     "Name an intent by the path of its file under intents, without .toml.";
 
+/// How to name a claim that has a file of its own.
+pub(crate) const CLAIM_TARGET: &str =
+    "Name a claim by the path of its file under claims, without .toml.";
+
+/// The field with the broader threats of an intent's own threat.
+pub(crate) const THREAT_CASE_OF: &str = "threat_case_of";
+
 /// The IRI of the intent with the given record key. Fails when the key
-/// cannot be an identifier.
+/// cannot be an identifier, and when its first folder is the one whose names
+/// are kept for the claims that have a file of their own.
 pub fn intent_iri(key: &str) -> Result<NamedNode, Error> {
-    vocab::mint(Kind::Intent, &[key])
+    let intent = vocab::mint(Kind::Intent, &[key])?;
+    if vocab::is_kept_for_claims(key) {
+        return Err(Error::InvalidTerm(format!(
+            "'{key}' cannot be the key of an intent: that first folder is kept for the claims with a file of their own"
+        )));
+    }
+    Ok(intent)
+}
+
+/// The claim in an intent's own words of each kind.
+pub(crate) fn own_claim(intent_key: &str, kind: ClaimKind) -> NamedNode {
+    vocab::instance(Kind::Claim, &[intent_key, slot(kind)])
+}
+
+/// The intent whose own claim this is, by its key, and the kind that its name
+/// says it has.
+pub(crate) fn owner_of(claim: &NamedNode) -> Option<(String, ClaimKind)> {
+    let name = vocab::key(claim, Kind::Claim)?;
+    let (key, last) = name.rsplit_once('/')?;
+    let kind = ClaimKind::ALL.into_iter().find(|kind| slot(*kind) == last)?;
+    (!vocab::is_kept_for_claims(key) && !vocab::is_local(claim)).then(|| (key.to_owned(), kind))
 }
 
 /// The field of a record that states a claim of each kind. A record states one
@@ -168,18 +325,51 @@ pub(crate) fn evidence_number(key: &str, evidence: &NamedNode) -> Option<usize> 
     number.strip_prefix(key)?.strip_prefix('/')?.parse().ok()
 }
 
-struct Emitter {
+pub(crate) struct Emitter {
     graph: GraphName,
-    quads: Vec<Quad>,
+    pub(crate) quads: Vec<Quad>,
 }
 
 impl Emitter {
-    fn add(&mut self, subject: &NamedNode, predicate: NamedNode, object: impl Into<Term>) {
+    pub(crate) fn new(graph: NamedNode) -> Self {
+        Self {
+            graph: graph.into(),
+            quads: vec![],
+        }
+    }
+
+    /// Say which file a graph comes from. The import activity itself, with its
+    /// time and atlas revision, is described by the store when it builds.
+    pub(crate) fn provenance(&mut self, graph: &NamedNode, path: String) {
+        let provenance = vocab::provenance_graph();
+        self.in_graph(provenance.clone(), graph, vocab::rdf("type"), vocab::prov("Entity"));
+        // The source file is a path, not a resource: nothing else is said
+        // about it.
+        self.in_graph(
+            provenance.clone(),
+            graph,
+            vocab::i("sourcePath"),
+            Literal::new_simple_literal(path),
+        );
+        self.in_graph(provenance, graph, vocab::prov("wasGeneratedBy"), vocab::import_activity());
+    }
+
+    pub(crate) fn add(
+        &mut self,
+        subject: &NamedNode,
+        predicate: NamedNode,
+        object: impl Into<Term>,
+    ) {
         self.quads
             .push(Quad::new(subject.clone(), predicate, object, self.graph.clone()));
     }
 
-    fn text(&mut self, subject: &NamedNode, predicate: NamedNode, value: Option<&String>) {
+    pub(crate) fn text(
+        &mut self,
+        subject: &NamedNode,
+        predicate: NamedNode,
+        value: Option<&String>,
+    ) {
         if let Some(value) = value {
             self.add(subject, predicate, Literal::new_simple_literal(value));
         }
@@ -208,27 +398,53 @@ impl Emitter {
 /// Fails with the parser message when the text is not a readable record.
 pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> {
     let record: Record = toml::from_str(text).map_err(|e| e.to_string())?;
-    let projected = project(key, &record);
-    if let Some(fault) = projected.refused.into_iter().next() {
-        return Err(fault.what);
-    }
-    Ok(ProjectedRecord {
-        quads: projected.quads,
-        warnings: projected
-            .skipped
-            .into_iter()
-            .map(|fault| format!("{key}: {}", fault.what))
-            .collect(),
-    })
+    project(key, &record).or_refused(key)
 }
 
 /// A record as quads, with everything that is wrong with the names in it.
 pub(crate) struct Projected {
-    quads: Vec<Quad>,
+    pub(crate) quads: Vec<Quad>,
     /// Why the record cannot be used at all. The quads then mean nothing.
     pub(crate) refused: Vec<Fault>,
     /// The parts that are left out.
     pub(crate) skipped: Vec<Fault>,
+}
+
+impl Projected {
+    /// The quads and what is skipped, or why there are none. `name` is what
+    /// the warnings call the file.
+    pub(crate) fn or_refused(self, name: &str) -> Result<ProjectedRecord, String> {
+        if let Some(fault) = self.refused.into_iter().next() {
+            return Err(fault.what);
+        }
+        Ok(ProjectedRecord {
+            quads: self.quads,
+            warnings: self
+                .skipped
+                .into_iter()
+                .map(|fault| format!("{name}: {}", fault.what))
+                .collect(),
+        })
+    }
+}
+
+/// The claims with a file of their own that a list names, with a fault for
+/// each name that cannot be one.
+pub(crate) fn shared_claims(field: &str, keys: &[String]) -> (Vec<NamedNode>, Vec<Fault>) {
+    let (mut claims, mut faults) = (vec![], vec![]);
+    for (index, key) in keys.iter().enumerate() {
+        match shared_claim(format!("{field}[{}]", index + 1), key) {
+            Ok(claim) => claims.push(claim),
+            Err(fault) => faults.push(fault),
+        }
+    }
+    (claims, faults)
+}
+
+fn shared_claim(field: String, key: &str) -> Result<NamedNode, Fault> {
+    vocab::shared_claim(key).map_err(|_| {
+        Fault::in_field(field, format!("'{key}' is not the key of a claim."), CLAIM_TARGET)
+    })
 }
 
 /// Project a record that was read. It goes on after a fault, to find them all.
@@ -252,10 +468,7 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
     let mint = vocab::instance;
     let intent = mint(Kind::Intent, &[key]);
     let graph = vocab::import_graph(key);
-    let mut out = Emitter {
-        graph: graph.clone().into(),
-        quads: vec![],
-    };
+    let mut out = Emitter::new(graph.clone());
     let rdf_type = || vocab::rdf("type");
 
     out.add(&intent, rdf_type(), vocab::i("Intent"));
@@ -296,16 +509,49 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
         out.text(&node, vocab::dcterms("description"), Some(capability));
         out.add(&intent, vocab::i("pursues"), node);
     }
-    for (kind, link, text) in [
-        (ClaimKind::Threat, "restsOn", &record.threat),
-        (ClaimKind::Expectation, "restsOn", &record.expectation),
-        (ClaimKind::Cost, "accepts", &record.tradeoff),
-    ] {
-        if let Some(text) = text {
-            let claim = mint(Kind::Claim, &[key, slot(kind)]);
-            out.add(&claim, rdf_type(), kind.class());
-            out.text(&claim, vocab::k("statement"), Some(text));
-            out.add(&intent, vocab::i(link), claim);
+    for kind in ClaimKind::ALL {
+        let link = match kind {
+            ClaimKind::Threat | ClaimKind::Expectation => vocab::i("restsOn"),
+            ClaimKind::Cost => vocab::i("accepts"),
+        };
+        match record.reason(kind) {
+            Some(Reason::Own(text)) => {
+                let claim = own_claim(key, kind);
+                out.add(&claim, rdf_type(), kind.class());
+                out.text(&claim, vocab::k("statement"), Some(text));
+                out.add(&intent, link, claim);
+            }
+            Some(Reason::Shared(claim)) => {
+                match shared_claim(format!("{}.{CLAIM}", slot(kind)), claim) {
+                    Ok(claim) => out.add(&intent, link, claim),
+                    Err(fault) => skipped.push(fault),
+                }
+            }
+            None => {}
+        }
+    }
+    if !record.threat_case_of.is_empty() {
+        if matches!(record.threat, Some(Reason::Own(_))) {
+            let (broader, faults) = shared_claims(THREAT_CASE_OF, &record.threat_case_of);
+            skipped.extend(faults);
+            for threat in broader {
+                out.add(&own_claim(key, ClaimKind::Threat), vocab::k("caseOf"), threat);
+            }
+        } else {
+            let (what, fix) = match &record.threat {
+                Some(Reason::Shared(claim)) => (
+                    "It is for a threat in the record's own words, and this record uses a claim that has a file of its own.",
+                    format!(
+                        "Take it out, and say it with case_of in {}.",
+                        CatalogueFile::Claim(claim.clone()).path()
+                    ),
+                ),
+                _ => (
+                    "There is no threat for it to be about.",
+                    "Add threat = \"TEXT\", or take it out.".into(),
+                ),
+            };
+            skipped.push(Fault::in_field(THREAT_CASE_OF, what, fix));
         }
     }
 
@@ -376,19 +622,7 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
         out.add(&intent, vocab::i("hasExample"), node);
     }
 
-    // Provenance of the record graph. The import activity itself, with its
-    // time and atlas revision, is described by the store when it builds.
-    let provenance = vocab::provenance_graph();
-    // The source file is a path, not a resource: nothing else is said about it.
-    let path = record_path(key);
-    out.in_graph(provenance.clone(), &graph, rdf_type(), vocab::prov("Entity"));
-    out.in_graph(
-        provenance.clone(),
-        &graph,
-        vocab::i("sourcePath"),
-        Literal::new_simple_literal(path),
-    );
-    out.in_graph(provenance, &graph, vocab::prov("wasGeneratedBy"), vocab::import_activity());
+    out.provenance(&graph, record_path(key));
 
     Projected {
         quads: out.quads,
@@ -399,7 +633,7 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
 
 /// Path of a record's file relative to the atlas root.
 pub(crate) fn record_path(key: &str) -> String {
-    format!("intents/{key}.toml")
+    CatalogueFile::Intent(key.into()).path()
 }
 
 fn collect_records(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
@@ -414,48 +648,92 @@ fn collect_records(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
     Ok(())
 }
 
-/// The key and the file of every record under the atlas root, in order of key.
-pub(crate) fn record_files(atlas_root: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
-    let intents = atlas_root.join("intents");
+/// The files under one folder of the catalogue, in order of key.
+fn files_in(
+    folder: &Path,
+    named: impl Fn(String) -> CatalogueFile,
+) -> Result<Vec<(CatalogueFile, PathBuf)>, Error> {
     let mut files = vec![];
-    collect_records(&intents, &mut files)?;
-    let mut keyed: Vec<(String, PathBuf)> = files
+    collect_records(folder, &mut files)?;
+    let mut keyed: Vec<_> = files
         .into_iter()
         .filter_map(|path| {
-            let relative = path.strip_prefix(&intents).ok()?.with_extension("");
+            let relative = path.strip_prefix(folder).ok()?.with_extension("");
             let key = relative
                 .components()
                 .map(|part| part.as_os_str().to_string_lossy())
                 .collect::<Vec<_>>()
                 .join("/");
-            Some((key, path))
+            Some((named(key), path))
         })
         .collect();
     keyed.sort();
     Ok(keyed)
 }
 
-/// Project every `intents/**/*.toml` record under the atlas root, in sorted
-/// key order. A record that fails to parse is reported and skipped. A missing
-/// `intents` directory is an error.
+/// Every claim file and then every record under the atlas root, each in order
+/// of key. A catalogue need not have a folder of claims.
+pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Vec<(CatalogueFile, PathBuf)>, Error> {
+    let claims = atlas_root.join(CLAIMS);
+    let mut files = if claims.is_dir() {
+        files_in(&claims, CatalogueFile::Claim)?
+    } else {
+        vec![]
+    };
+    files.extend(files_in(&atlas_root.join(INTENTS), CatalogueFile::Intent)?);
+    Ok(files)
+}
+
+/// Project every `intents/**/*.toml` record and every `claims/**/*.toml` file
+/// under the atlas root, in sorted key order. A file that fails to parse is
+/// reported and skipped. A missing `intents` directory is an error.
 pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
     let mut projection = AtlasProjection::default();
-    for (key, path) in record_files(atlas_root)? {
+    for (file, path) in catalogue_files(atlas_root)? {
         let text = fs::read_to_string(&path).map_err(|e| e.to_string());
-        let outcome =
-            text.as_ref().map_err(Clone::clone).and_then(|text| project_record(&key, text));
-        projection.texts.insert(key.clone(), text);
+        let outcome = text.as_ref().map_err(Clone::clone).and_then(|text| file.project(text));
         match outcome {
-            Ok(record) => {
-                projection.records += 1;
-                projection.quads.extend(record.quads);
-                projection.warnings.extend(record.warnings);
+            Ok(projected) => {
+                match file {
+                    CatalogueFile::Claim(_) => projection.claims += 1,
+                    CatalogueFile::Intent(_) => projection.records += 1,
+                }
+                projection.quads.extend(projected.quads);
+                projection.warnings.extend(projected.warnings);
             }
             Err(message) => projection.failures.push(ParseFailure {
-                path: record_path(&key),
+                path: file.path(),
                 message,
             }),
         }
+        projection.texts.insert(file, text);
     }
+    projection.warnings.extend(reasons_not_there(&projection.quads));
     Ok(projection)
+}
+
+/// A warning for each intent that uses a claim file that is not there or could
+/// not be read: without it the intent has a reason less, and nothing shows it.
+fn reasons_not_there(quads: &[Quad]) -> Vec<String> {
+    let mut read: HashSet<&NamedNode> = HashSet::new();
+    for quad in quads.iter().filter(|quad| quad.predicate == vocab::rdf("type")) {
+        if let NamedOrBlankNode::NamedNode(subject) = &quad.subject {
+            read.insert(subject);
+        }
+    }
+    let links = [vocab::i("restsOn"), vocab::i("accepts")];
+    quads
+        .iter()
+        .filter(|quad| links.contains(&quad.predicate))
+        .filter_map(|quad| {
+            let (NamedOrBlankNode::NamedNode(intent), Term::NamedNode(claim)) =
+                (&quad.subject, &quad.object)
+            else {
+                return None;
+            };
+            let key = vocab::shared_claim_key(claim).filter(|_| !read.contains(claim))?;
+            let intent = vocab::key(intent, Kind::Intent)?;
+            Some(format!("{intent}: The claim '{key}' that it uses could not be read."))
+        })
+        .collect()
 }

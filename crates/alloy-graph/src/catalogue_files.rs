@@ -6,11 +6,12 @@
 //! exactly those when it is read. So an edit that a file has no place for is
 //! refused, and is never written as something else.
 use crate::{
-    catalogue::{self, Text},
+    catalogue::{self, Text, Texts},
+    claim_files::{ClaimFile, Reworded, kind_of_word},
     domain::{ClaimKind, T},
     edit::Draft,
     error::Error,
-    projection,
+    projection::{self, CatalogueFile, Reason},
     record_text::{self, Content, EDITED_RELATIONS, Entry},
     statement::Statement,
     vocab::{self, Kind},
@@ -21,10 +22,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// The text of each record as it was read, by key, or why it was not.
-pub(crate) type Texts = BTreeMap<String, Text>;
-
-/// What edits do to one record.
+/// What edits do to one file.
 #[derive(Debug, Default)]
 pub(crate) struct Change {
     pub adds: Vec<Statement>,
@@ -34,24 +32,23 @@ pub(crate) struct Change {
 /// What edits do to the catalogue.
 #[derive(Debug, Default)]
 pub(crate) struct Changes {
-    /// By the key of the record.
-    pub records: BTreeMap<String, Change>,
+    pub files: BTreeMap<CatalogueFile, Change>,
     /// What is said about categories, which a record only names.
     pub concepts: Vec<Statement>,
 }
 
-/// A record with the text it comes to.
+/// A file with the text it comes to. `None` is for a file that goes.
 #[derive(Debug)]
 pub(crate) struct Planned {
-    pub key: String,
-    pub text: String,
+    pub file: CatalogueFile,
+    pub text: Option<String>,
 }
 
 /// What a save does to the catalogue.
 #[derive(Debug, Default)]
 pub(crate) struct Plan {
-    /// The records whose text changes.
-    pub records: Vec<Planned>,
+    /// The files that change.
+    pub files: Vec<Planned>,
     /// The names that evidence has in the edits and will have when the files
     /// are read. A piece of evidence is named by its place in the file.
     pub renamed: HashMap<NamedNode, NamedNode>,
@@ -65,12 +62,20 @@ fn no_place(what: &str) -> Error {
 
 const UNHELD: &str = "a claim that no intent holds";
 
+const SECOND: &str = "a second threat, expectation or cost in one intent";
+
 /// Why a statement cannot be put in a record, when its property says so.
 fn refusal(statement: &Statement, change: &Change, key: &str) -> Option<Error> {
     let predicate = &statement.predicate;
     let is = |known: &[&NamedNode]| known.contains(&predicate);
     let what = if is(&[&T.case_of]) {
-        "a threat that is a case of a broader one"
+        let Term::NamedNode(broader) = &statement.object else {
+            return None;
+        };
+        if vocab::shared_claim_key(broader).is_some() {
+            return None;
+        }
+        "a case of a threat that has no file of its own"
     } else if is(&[&T.supported_by, &T.contested_by]) {
         "what supports or contests a claim"
     } else if is(&[&T.close_match]) {
@@ -81,16 +86,16 @@ fn refusal(statement: &Statement, change: &Change, key: &str) -> Option<Error> {
         let Term::NamedNode(claim) = &statement.object else {
             return None;
         };
-        if ClaimKind::ALL
+        let its_own = ClaimKind::ALL
             .into_iter()
-            .any(|kind| *claim == vocab::instance(Kind::Claim, &[key, projection::slot(kind)]))
-        {
+            .any(|kind| *claim == projection::own_claim(key, kind));
+        if its_own || vocab::shared_claim_key(claim).is_some() {
             return None;
         }
         if change.adds.iter().any(|s| s.subject == *claim && s.predicate == T.rdf_type) {
-            "a second threat, expectation or cost in one intent"
+            SECOND
         } else {
-            "a claim that two intents share"
+            "a claim that two intents share and that has no file of its own"
         }
     } else if is(&[&T.rdf_type])
         && change
@@ -115,9 +120,12 @@ pub(crate) fn homeless(statement: &Statement) -> Error {
     })
 }
 
-/// The statements a record makes about its intent and the parts of it.
-fn statements(key: &str, text: &str) -> Result<(Vec<Statement>, Vec<Statement>), String> {
-    let graph = vocab::import_graph(key);
+/// The statements that a file makes, and those about the categories it names.
+fn statements(
+    file: &CatalogueFile,
+    text: &str,
+) -> Result<(Vec<Statement>, Vec<Statement>), String> {
+    let graph = file.graph();
     let concepts = vocab::concepts_graph();
     let of = |quads: &[Quad], graph: &NamedNode| {
         quads
@@ -133,7 +141,7 @@ fn statements(key: &str, text: &str) -> Result<(Vec<Statement>, Vec<Statement>),
             })
             .collect()
     };
-    let quads = projection::project_record(key, text)?.quads;
+    let quads = file.project(text)?.quads;
     Ok((of(&quads, &graph), of(&quads, &concepts)))
 }
 
@@ -144,21 +152,86 @@ fn as_set(statements: &[Statement]) -> BTreeSet<String> {
         .collect()
 }
 
-/// What statements about a record come to in its fields.
-fn content(key: &str, statements: &[Statement]) -> Result<Content, Error> {
-    let objects = |subject: &NamedNode, predicate: &NamedNode| {
-        let (subject, predicate) = (subject.clone(), predicate.clone());
-        statements
-            .iter()
-            .filter(move |s| s.subject == subject && s.predicate == predicate)
-            .map(|s| &s.object)
-    };
-    let text = |subject: &NamedNode, predicate: &NamedNode| {
-        objects(subject, predicate).find_map(|object| match object {
-            Term::Literal(literal) => Some(literal.value().to_owned()),
+/// The values of a property of a subject.
+fn objects<'a>(
+    statements: &'a [Statement],
+    subject: &NamedNode,
+    predicate: &NamedNode,
+) -> impl Iterator<Item = &'a Term> + use<'a> {
+    let (subject, predicate) = (subject.clone(), predicate.clone());
+    statements
+        .iter()
+        .filter(move |s| s.subject == subject && s.predicate == predicate)
+        .map(|s| &s.object)
+}
+
+/// The text of a property of a subject.
+fn text_of(statements: &[Statement], subject: &NamedNode, predicate: &NamedNode) -> Option<String> {
+    objects(statements, subject, predicate).find_map(|object| match object {
+        Term::Literal(literal) => Some(literal.value().to_owned()),
+        _ => None,
+    })
+}
+
+/// The keys of the claim files that a claim is a case of.
+fn broader_keys(statements: &[Statement], claim: &NamedNode) -> impl Iterator<Item = String> {
+    objects(statements, claim, &T.case_of).filter_map(|object| match object {
+        Term::NamedNode(broader) => vocab::shared_claim_key(broader),
+        _ => None,
+    })
+}
+
+/// What statements come to in the fields of a claim file.
+fn claim_content(claim: &NamedNode, statements: &[Statement]) -> ClaimFile {
+    let kind = objects(statements, claim, &T.rdf_type).find_map(|class| match class {
+        Term::NamedNode(class) => ClaimKind::from_class(class),
+        _ => None,
+    });
+    let reworded = objects(statements, claim, &T.replaces).filter_map(|object| match object {
+        Term::NamedNode(own) => Some(Reworded {
+            intent: Some(projection::owner_of(own)?.0),
+            was: text_of(statements, own, &T.wording_at_merge),
+            now: text_of(statements, own, &T.reworded_as),
+        }),
+        _ => None,
+    });
+    ClaimFile {
+        kind: kind.map(|kind| projection::slot(kind).to_owned()),
+        text: text_of(statements, claim, &T.statement),
+        case_of: broader_keys(statements, claim).collect(),
+        reworded: reworded.collect(),
+    }
+}
+
+/// The kind of each claim that has a file of its own, by its key.
+type Kinds = HashMap<String, ClaimKind>;
+
+/// What statements about a record give as its claims: its own words, and the
+/// claim files it names. A record has a place for one of each kind.
+fn reasons(key: &str, statements: &[Statement], kinds: &Kinds) -> Vec<(ClaimKind, Reason)> {
+    let own = ClaimKind::ALL.into_iter().filter_map(|kind| {
+        let text = text_of(statements, &projection::own_claim(key, kind), &T.statement)?;
+        Some((kind, Reason::Own(text)))
+    });
+    let intent = vocab::instance(Kind::Intent, &[key]);
+    let shared = [&T.rests_on, &T.accepts]
+        .into_iter()
+        .flat_map(|link| objects(statements, &intent, link))
+        .filter_map(|object| match object {
+            Term::NamedNode(claim) => {
+                let key = vocab::shared_claim_key(claim)?;
+                Some((*kinds.get(&key)?, Reason::Shared(key)))
+            }
             _ => None,
-        })
-    };
+        });
+    own.chain(shared).collect()
+}
+
+/// What statements about a record come to in its fields.
+fn content(key: &str, statements: &[Statement], kinds: &Kinds) -> Result<Content, Error> {
+    let objects =
+        |subject: &NamedNode, predicate: &NamedNode| objects(statements, subject, predicate);
+    let text = |subject: &NamedNode, predicate: &NamedNode| text_of(statements, subject, predicate);
     let named = |predicate: &NamedNode, kind: Kind, intent: &NamedNode| -> Vec<String> {
         objects(intent, predicate)
             .filter_map(|object| match object {
@@ -168,7 +241,8 @@ fn content(key: &str, statements: &[Statement]) -> Result<Content, Error> {
             .collect()
     };
     let intent = vocab::instance(Kind::Intent, &[key]);
-    let claim = |slot| text(&vocab::instance(Kind::Claim, &[key, slot]), &T.statement);
+    let reasons = reasons(key, statements, kinds);
+    let reason = |kind| reasons.iter().find(|(of, _)| *of == kind).map(|(_, reason)| reason);
     let category = named(&T.category, Kind::Concept, &intent)
         .first()
         .and_then(|name| name.strip_prefix("category/").map(str::to_owned));
@@ -182,9 +256,9 @@ fn content(key: &str, statements: &[Statement]) -> Result<Content, Error> {
                 "status" => text(&intent, &T.status),
                 "strategy" => text(&intent, &T.strategy),
                 "capability" => text(&vocab::instance(Kind::Capability, &[key]), &T.description),
-                slot => claim(slot),
+                slot => return Some((field, reason(kind_of_word(slot)?)?.clone())),
             };
-            Some((field, text?))
+            Some((field, Reason::Own(text?)))
         })
         .collect();
     let mut evidence = vec![];
@@ -203,6 +277,8 @@ fn content(key: &str, statements: &[Statement]) -> Result<Content, Error> {
     evidence.sort_by_key(|entry| entry.number);
     Ok(Content {
         texts,
+        threat_case_of: broader_keys(statements, &projection::own_claim(key, ClaimKind::Threat))
+            .collect(),
         confidence: text(&intent, &T.confidence).and_then(|number| number.parse().ok()),
         relations: EDITED_RELATIONS
             .into_iter()
@@ -235,18 +311,26 @@ pub(crate) fn renamed(
     statement
 }
 
-/// What edits make of one record.
+/// What edits make of one file.
 struct Edited {
-    text: String,
+    /// `None` when nothing is left of it.
+    text: Option<String>,
     /// What the record says about its category.
     concepts: Vec<Statement>,
     /// The new names of its evidence.
     names: HashMap<NamedNode, NamedNode>,
 }
 
-fn plan_record(key: &str, read: Option<&Text>, change: &Change) -> Result<Edited, Error> {
-    let path = projection::record_path(key);
-    if let Some(refused) = change.adds.iter().find_map(|s| refusal(s, change, key)) {
+fn plan_file(
+    file: &CatalogueFile,
+    read: Option<&Text>,
+    change: &Change,
+    kinds: &Kinds,
+) -> Result<Edited, Error> {
+    let path = file.path();
+    if let CatalogueFile::Intent(key) = file
+        && let Some(refused) = change.adds.iter().find_map(|s| refusal(s, change, key))
+    {
         return Err(refused);
     }
     let unreadable = |why: &str| {
@@ -261,7 +345,7 @@ fn plan_record(key: &str, read: Option<&Text>, change: &Change) -> Result<Edited
     };
     let held = match read {
         None => vec![],
-        Some(_) => statements(key, text).map_err(|why| unreadable(&why))?.0,
+        Some(_) => statements(file, text).map_err(|why| unreadable(&why))?.0,
     };
     let mut wanted: Vec<Statement> = held
         .iter()
@@ -274,22 +358,38 @@ fn plan_record(key: &str, read: Option<&Text>, change: &Change) -> Result<Edited
         }
     }
 
-    let (before, after) = (content(key, &held)?, content(key, &wanted)?);
-    let evidence = |number: usize| vocab::instance(Kind::Evidence, &[key, &number.to_string()]);
-    let names: HashMap<NamedNode, NamedNode> = after
-        .evidence
-        .iter()
-        .enumerate()
-        .filter(|(index, entry)| entry.number != index + 1)
-        .map(|(index, entry)| (evidence(entry.number), evidence(index + 1)))
-        .collect();
+    let mut names: HashMap<NamedNode, NamedNode> = HashMap::new();
+    let text = match file {
+        CatalogueFile::Claim(_) => {
+            let claim = file.iri()?;
+            if !held.is_empty() && !wanted.iter().any(|s| s.subject == claim) {
+                return Ok(Edited {
+                    text: None,
+                    concepts: vec![],
+                    names,
+                });
+            }
+            let (before, after) = (claim_content(&claim, &held), claim_content(&claim, &wanted));
+            record_text::edited_claim(text, &before, &after)
+        }
+        CatalogueFile::Intent(key) => {
+            let (before, after) = (content(key, &held, kinds)?, content(key, &wanted, kinds)?);
+            let evidence =
+                |number: usize| vocab::instance(Kind::Evidence, &[key, &number.to_string()]);
+            names = after
+                .evidence
+                .iter()
+                .enumerate()
+                .filter(|(index, entry)| entry.number != index + 1)
+                .map(|(index, entry)| (evidence(entry.number), evidence(index + 1)))
+                .collect();
+            record_text::edited(text, &before, &after)
+        }
+    }
+    .map_err(|why| Error::Command(format!("{path} was not changed: {why}. Edit it by hand.")))?;
     let wanted: Vec<Statement> =
         wanted.into_iter().map(|statement| renamed(statement, &names)).collect();
-
-    let text = record_text::edited(text, &before, &after).map_err(|why| {
-        Error::Command(format!("{path} was not changed: {why}. Edit it by hand."))
-    })?;
-    let (says, concepts) = statements(key, &text).map_err(|why| {
+    let (says, concepts) = statements(file, &text).map_err(|why| {
         Error::Command(format!(
             "{path} could not be read after this change, so nothing was saved: {}",
             catalogue::plain(&why)
@@ -297,8 +397,18 @@ fn plan_record(key: &str, read: Option<&Text>, change: &Change) -> Result<Edited
     })?;
     let (says, wanted_set) = (as_set(&says), as_set(&wanted));
     if says != wanted_set {
+        if let CatalogueFile::Intent(key) = file {
+            let given = reasons(key, &wanted, kinds);
+            if ClaimKind::ALL
+                .iter()
+                .any(|kind| given.iter().filter(|(of, _)| of == kind).count() > 1)
+            {
+                return Err(no_place(SECOND));
+            }
+        }
         let unlinked = wanted.iter().any(|statement| {
-            statement.predicate == T.statement
+            matches!(file, CatalogueFile::Intent(_))
+                && statement.predicate == T.statement
                 && !wanted.iter().any(|s| s.object == Term::from(statement.subject.clone()))
         });
         return Err(no_place(if unlinked {
@@ -308,50 +418,77 @@ fn plan_record(key: &str, read: Option<&Text>, change: &Change) -> Result<Edited
         }));
     }
     Ok(Edited {
-        text,
+        text: Some(text),
         concepts,
         names,
     })
 }
 
-/// Work out what edits make of the records. Nothing is read or written here
+/// The kind that each claim file gives its claim.
+fn kinds(files: &Texts) -> Kinds {
+    files
+        .iter()
+        .filter_map(|(file, text)| match (file, text) {
+            (CatalogueFile::Claim(key), Ok(text)) => {
+                let word = toml::from_str::<ClaimFile>(text).ok()?.kind?;
+                Some((key.clone(), kind_of_word(word.trim())?))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Work out what edits make of the files. Nothing is read or written here
 /// but the declaration of ecosystems and the checks that the records name.
 /// `root` is the root of the catalogue.
 pub(crate) fn plan(root: &Path, read: &Texts, changes: &Changes) -> Result<Plan, Error> {
     let mut plan = Plan::default();
     let mut concepts: BTreeSet<String> = BTreeSet::new();
-    for (key, change) in &changes.records {
-        let before = read.get(key);
-        let edited = plan_record(key, before, change)?;
+    let mut after = read.clone();
+    let mut claim_kinds = kinds(read);
+    // The claim files come first, because what a record can name depends on
+    // them.
+    for (file, change) in &changes.files {
+        let before = read.get(file);
+        let edited = plan_file(file, before, change, &claim_kinds)?;
         concepts.extend(as_set(&edited.concepts));
         plan.renamed.extend(edited.names);
         let text = edited.text;
-        if before.and_then(|text| text.as_ref().ok()) != Some(&text) {
-            plan.records.push(Planned {
-                key: key.clone(),
-                text,
-            });
+        if before.and_then(|text| text.as_ref().ok()) == text.as_ref() {
+            continue;
         }
+        match &text {
+            Some(text) => after.insert(file.clone(), Ok(text.clone())),
+            None => after.remove(file),
+        };
+        if matches!(file, CatalogueFile::Claim(_)) {
+            claim_kinds.extend(kinds(&after));
+        }
+        plan.files.push(Planned {
+            file: file.clone(),
+            text,
+        });
     }
     if !as_set(&changes.concepts).is_subset(&concepts) {
         return Err(no_place("a category that no intent is in"));
     }
-    if plan.records.is_empty() {
+    if plan.files.is_empty() {
         return Ok(plan);
     }
 
     // The rules for a sound catalogue are the ones that `assay validate` has.
-    let mut after = read.clone();
-    for record in &plan.records {
-        after.insert(record.key.clone(), Ok(record.text.clone()));
-    }
     if let Some(problem) = catalogue::new_problems(root, read, &after)?.into_iter().next() {
         let file = &problem.file;
+        let who = if file.starts_with("intents/") {
+            "a record"
+        } else {
+            "a claim"
+        };
         return Err(Error::Command(match problem.field {
             // The fix for a person with the file open is a line of it. This one
             // has the change open.
             Some(field) if problem.problem == catalogue::MISSING => format!(
-                "Nothing was saved, because {file} would have no {field}, and a record needs that. Say it, or leave that change out."
+                "Nothing was saved, because {file} would have no {field}, and {who} needs that. Say it, or leave that change out."
             ),
             field => {
                 let place = field.map(|field| format!("In {field}: ")).unwrap_or_default();
@@ -365,30 +502,36 @@ pub(crate) fn plan(root: &Path, read: &Texts, changes: &Changes) -> Result<Plan,
     Ok(plan)
 }
 
-/// Where the file of a record is. It fails for anything that is not a file of
-/// the catalogue's intents folder, whatever link leads there.
-pub(crate) fn path_of(root: &Path, key: &str) -> Result<PathBuf, Error> {
-    let shown = projection::record_path(key);
+/// Where a file of the catalogue is. It fails for anything that is not a file
+/// of the folder for its sort, whatever link leads there.
+pub(crate) fn path_of(root: &Path, file: &CatalogueFile) -> Result<PathBuf, Error> {
+    let shown = file.path();
     let outside = || {
         Error::Command(format!(
-            "{shown} is not a file in the catalogue's intents folder, so nothing was saved."
+            "{shown} is not a file in the catalogue's {} folder, so nothing was saved.",
+            file.folder()
         ))
     };
-    let parts: Vec<&str> = key.split('/').collect();
+    let parts: Vec<&str> = file.key().split('/').collect();
     let named = parts.iter().all(|part| {
         let mut components = Path::new(part).components();
         matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
     });
-    if !named || projection::intent_iri(key).is_err() {
+    if !named || file.iri().is_err() {
         return Err(outside());
     }
     let root = root.canonicalize().map_err(|e| Error::io(root, e))?;
-    let folder = root.join("intents");
-    let intents = folder.canonicalize().map_err(|e| Error::io(folder, e))?;
-    if !intents.starts_with(&root) {
+    let folder = root.join(file.folder());
+    // The first claim file makes its folder.
+    let within = if folder.symlink_metadata().is_ok() {
+        folder.canonicalize().map_err(|e| Error::io(folder, e))?
+    } else {
+        folder
+    };
+    if !within.starts_with(&root) {
         return Err(outside());
     }
-    let mut path = intents.clone();
+    let mut path = within.clone();
     let last = parts.len() - 1;
     for (index, part) in parts.into_iter().enumerate() {
         let next = if index == last {
@@ -402,7 +545,7 @@ pub(crate) fn path_of(root: &Path, key: &str) -> Result<PathBuf, Error> {
         } else {
             next
         };
-        if !path.starts_with(&intents) {
+        if !path.starts_with(&within) {
             return Err(outside());
         }
     }
@@ -422,6 +565,20 @@ pub(crate) fn new_keys(draft: &Draft) -> HashMap<NamedNode, String> {
         .filter(|s| s.predicate == T.rdf_type && s.object == Term::from(T.intent.clone()))
         .filter(|s| !vocab::is_local(&s.subject))
         .filter_map(|s| Some((s.subject.clone(), vocab::key(&s.subject, Kind::Intent)?)))
+        .collect()
+}
+
+/// The claim that a draft says another one was put in the place of: what is
+/// kept about the old words is in the file of the claim.
+pub(crate) fn replacements(draft: &Draft) -> HashMap<NamedNode, NamedNode> {
+    draft
+        .adds()
+        .iter()
+        .filter(|s| s.predicate == T.replaces)
+        .filter_map(|s| match &s.object {
+            Term::NamedNode(old) => Some((old.clone(), s.subject.clone())),
+            _ => None,
+        })
         .collect()
 }
 

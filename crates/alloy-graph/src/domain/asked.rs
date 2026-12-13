@@ -13,6 +13,10 @@
 //! those fingerprints is compared with the recorded one. Nothing about this
 //! is stored.
 use super::{DomainModel, Fact, T, codebase::words};
+use crate::{
+    projection,
+    vocab::{self, Kind},
+};
 use oxigraph::model::{NamedNode, Term};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -231,7 +235,13 @@ impl DomainModel {
                     .map(|fact| line(part, &fact.predicate, &fact.object))
                     .collect();
                 now.push(link);
-                let earlier = self.earlier_wordings(part);
+                // The old words of another intent were never this one's. A
+                // claim that many intents use has the old words of them all.
+                let mut earlier = self.earlier_wordings(part);
+                earlier.retain(|(claim, _)| {
+                    projection::owner_of(claim)
+                        .is_none_or(|(key, _)| vocab::instance(Kind::Intent, &[&key]) == subject)
+                });
                 if earlier.is_empty() {
                     asked.settled.extend(now);
                     continue;

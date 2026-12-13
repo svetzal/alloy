@@ -1,0 +1,847 @@
+//! The claims of a catalogue that have a file of their own: what the files
+//! say, what is wrong with them, and what each edit does to them. Every
+//! catalogue here is a copy in a temporary folder.
+mod common;
+
+use alloy_graph::{
+    Draft, Error, GraphStore, Inputs, Written,
+    catalogue::{self, Problem},
+    domain::{
+        ClaimKind,
+        commands::{Command, stage},
+        shared::NewClaim,
+    },
+    model::NamedNode,
+    vocab::{self, Kind},
+};
+use common::{CountingIds, ask, environment};
+use std::path::PathBuf;
+
+const GENERAL: &str = "craftsperson/isolate-functional-core";
+const RUST: &str = "craftsperson/rust/isolate-functional-core";
+const SPARSE: &str = "craftsperson/rust/sparse";
+
+const PURPOSE: &str = "comprehension/purpose";
+const UNDERSTANDING: &str = "comprehension/understanding";
+
+const UNDERSTANDING_TEXT: &str = "kind = \"threat\"
+text = \"Code that is hard to understand is hard to change.\"
+";
+
+/// A claim file that a person laid out in their own way.
+const PURPOSE_TEXT: &str = "# The first thing that a reader needs.
+kind = 'threat'
+text = \"A reader cannot tell what the code is for.\" # or what it means
+case_of = [
+  \"comprehension/understanding\", # the broadest
+]
+";
+
+const CHANGE_TEXT: &str = "kind = \"expectation\"
+text = \"People will change code they did not write.\"
+";
+
+fn intent(key: &str) -> NamedNode {
+    vocab::instance(Kind::Intent, &[key])
+}
+
+fn own(key: &str, slot: &str) -> NamedNode {
+    vocab::instance(Kind::Claim, &[key, slot])
+}
+
+fn shared(key: &str) -> NamedNode {
+    vocab::shared_claim(key).unwrap()
+}
+
+fn new_claim(key: &str, text: &str, case_of: &[&str]) -> Command {
+    Command::CreateClaim(Box::new(NewClaim {
+        key: key.into(),
+        kind: ClaimKind::Threat,
+        text: text.into(),
+        case_of: case_of.iter().map(|key| shared(key)).collect(),
+    }))
+}
+
+fn uses(key: &str, claim: &str) -> Command {
+    Command::UseClaim {
+        intent: intent(key),
+        claim: shared(claim),
+    }
+}
+
+fn reword(claim: &str, text: &str) -> Command {
+    Command::SetClaimText {
+        claim: shared(claim),
+        text: text.into(),
+    }
+}
+
+struct Desk {
+    dir: tempfile::TempDir,
+    inputs: Inputs,
+    store: GraphStore,
+    ids: CountingIds,
+}
+
+impl Desk {
+    /// The fixture catalogue with three claim files.
+    fn new() -> Self {
+        Self::with(&[
+            ("claims/comprehension/purpose.toml", PURPOSE_TEXT),
+            ("claims/comprehension/understanding.toml", UNDERSTANDING_TEXT),
+            ("claims/general/others-change-code.toml", CHANGE_TEXT),
+        ])
+    }
+
+    /// The fixture catalogue with these files.
+    fn with(files: &[(&str, &str)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let atlas = common::copy_atlas(dir.path());
+        for (path, text) in files {
+            let path = atlas.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let inputs = Inputs {
+            atlas,
+            editable: true,
+            repository: None,
+        };
+        let store = GraphStore::build(&inputs, environment()).unwrap();
+        Self {
+            dir,
+            inputs,
+            store,
+            ids: common::ids(9),
+        }
+    }
+
+    fn path(&self, file: &str) -> PathBuf {
+        self.inputs.atlas.join(file)
+    }
+
+    fn text(&self, file: &str) -> String {
+        std::fs::read_to_string(self.path(file)).unwrap()
+    }
+
+    fn reopen(&mut self) {
+        self.store = GraphStore::build(&self.inputs, environment()).unwrap();
+    }
+
+    /// Change one text of a file by hand.
+    fn rewrite(&mut self, file: &str, from: &str, to: &str) {
+        let before = self.text(file);
+        assert!(before.contains(from), "{file} has no {from}");
+        std::fs::write(self.path(file), before.replacen(from, to, 1)).unwrap();
+        self.reopen();
+    }
+
+    /// Give a record of the fixture more lines at its top.
+    fn prepend(&mut self, key: &str, lines: &str) {
+        let file = record(key);
+        let text = self.text(&file);
+        std::fs::write(self.path(&file), format!("{lines}{text}")).unwrap();
+        self.reopen();
+    }
+
+    fn stage(&self, commands: &[Command]) -> Result<Draft, Error> {
+        let mut draft = Draft::default();
+        for command in commands {
+            let model = self.store.domain().unwrap().with_draft(&draft);
+            stage(command, &model, &self.ids, &mut draft)?;
+        }
+        Ok(draft)
+    }
+
+    /// Why a command is refused when it is staged.
+    #[track_caller]
+    fn refuses(&self, command: Command) -> String {
+        self.stage(&[command]).unwrap_err().to_string()
+    }
+
+    /// Save, and give the lines that went and came in each file.
+    #[track_caller]
+    fn save(&mut self, commands: &[Command]) -> Vec<(String, Vec<String>)> {
+        let read =
+            |desk: &Self, file: &str| std::fs::read_to_string(desk.path(file)).unwrap_or_default();
+        let draft = self.stage(commands).unwrap();
+        let planned = self.store.would_write(&draft).unwrap();
+        let before: Vec<String> = planned.catalogue.iter().map(|file| read(self, file)).collect();
+        let written: Written = self.store.commit(&draft).unwrap();
+        assert_eq!(written, planned);
+        let live = common::quads(&self.store);
+        self.reopen();
+        assert_eq!(live, common::quads(&self.store), "a rebuild gives the same");
+        assert_eq!(self.problems(), [], "a save leaves the catalogue sound");
+        planned
+            .catalogue
+            .into_iter()
+            .zip(before)
+            .map(|(file, before)| {
+                let lines = changed(&before, &read(self, &file));
+                (file, lines)
+            })
+            .collect()
+    }
+
+    /// The problems with the shared claims. The fixture has others.
+    fn problems(&self) -> Vec<Problem> {
+        let first = examine_fixture();
+        let mut problems = catalogue::examine(&self.inputs.atlas).unwrap().problems;
+        problems.retain(|problem| !first.contains(problem));
+        problems
+    }
+}
+
+fn examine_fixture() -> Vec<Problem> {
+    catalogue::examine(&common::atlas()).unwrap().problems
+}
+
+fn record(key: &str) -> String {
+    format!("intents/{key}.toml")
+}
+
+/// The lines that went, each after a `-`, and that came, each after a `+`.
+fn changed(before: &str, after: &str) -> Vec<String> {
+    let (old, new): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let rest = old.len().min(new.len()) - start;
+    let end = old.iter().rev().zip(new.iter().rev()).take(rest).take_while(|(a, b)| a == b);
+    let end = end.count();
+    let gone = old[start..old.len() - end].iter().map(|line| format!("-{line}"));
+    let came = new[start..new.len() - end].iter().map(|line| format!("+{line}"));
+    gone.chain(came).collect()
+}
+
+fn lines(file: &str, lines: &[&str]) -> (String, Vec<String>) {
+    (file.into(), lines.iter().map(|line| (*line).to_owned()).collect())
+}
+
+// What the files say.
+
+#[test]
+fn a_claim_file_is_a_claim_that_intents_and_other_threats_name() {
+    let mut desk = Desk::new();
+    desk.save(&[uses(GENERAL, PURPOSE)]);
+    let model = desk.store.domain().unwrap();
+    let view = model.claim(&shared(PURPOSE)).unwrap();
+    assert_eq!(view.text.value, "A reader cannot tell what the code is for.");
+    assert_eq!((view.kind, view.stands_alone), (ClaimKind::Threat, true));
+    assert_eq!(view.depended_on_by.len(), 1);
+    assert_eq!(model.intent(&intent(GENERAL)).unwrap().reasons[0].claim, shared(PURPOSE));
+    // The claim file is where each statement comes from.
+    assert!(ask(
+        &desk.store,
+        "ASK { GRAPH <https://vetzal.com/id/graph/claims.comprehension.purpose> {
+            <https://vetzal.com/id/claim/claims.comprehension.purpose> k:caseOf <https://vetzal.com/id/claim/claims.comprehension.understanding> ;
+                dcterms:replaces <https://vetzal.com/id/claim/craftsperson.isolate-functional-core.threat> } }"
+    ));
+    assert!(ask(
+        &desk.store,
+        "ASK { <https://vetzal.com/id/claim/craftsperson.isolate-functional-core.threat>
+            k:wordingAtMerge \"Logic tangled with effects is slow and fragile to test.\" ;
+            k:rewordedAs \"A reader cannot tell what the code is for.\" .
+            FILTER NOT EXISTS {
+                <https://vetzal.com/id/claim/craftsperson.isolate-functional-core.threat> k:statement ?text } }"
+    ));
+}
+
+#[test]
+fn no_intent_can_have_the_name_of_a_claim_file() {
+    let mut desk = Desk::new();
+    let text = desk.text(&record(SPARSE));
+    let path = desk.path("intents/claims/comprehension/purpose.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+    desk.reopen();
+    assert_eq!(desk.store.domain().unwrap().claim(&shared(PURPOSE)).unwrap().text.value, {
+        "A reader cannot tell what the code is for."
+    });
+    let problems = desk.problems();
+    assert!(
+        problems.iter().any(|problem| {
+            problem.file == "intents/claims/comprehension/purpose.toml" && problem.field.is_none()
+        }),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_claim_that_nothing_uses_is_no_problem() {
+    let desk = Desk::new();
+    assert_eq!(desk.problems(), []);
+    let examined = catalogue::examine(&desk.inputs.atlas).unwrap();
+    assert_eq!((examined.claims, examined.records), (3, 6));
+}
+
+#[test]
+fn a_claim_file_that_cannot_be_used_is_reported_and_the_rest_still_loads() {
+    let mut desk = Desk::new();
+    desk.save(&[uses(GENERAL, PURPOSE)]);
+    std::fs::write(desk.path("claims/comprehension/purpose.toml"), "kind = ").unwrap();
+    desk.reopen();
+    let failures = &desk.store.report().parse_failures;
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.path == "claims/comprehension/purpose.toml"),
+        "{failures:?}"
+    );
+    let warnings = desk.store.report().warnings.join("\n");
+    assert!(warnings.contains(GENERAL), "{warnings}");
+    let model = desk.store.domain().unwrap();
+    let view = model.intent(&intent(GENERAL)).unwrap();
+    assert_eq!(view.title.value, "Isolate the functional core");
+    assert!(view.reasons.iter().all(|reason| reason.kind != ClaimKind::Threat));
+    assert!(model.claim(&shared(UNDERSTANDING)).is_some());
+    let files: Vec<String> = desk
+        .problems()
+        .into_iter()
+        .map(|problem| format!("{} {}", problem.file, problem.field.unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "claims/comprehension/purpose.toml ",
+            "intents/craftsperson/isolate-functional-core.toml threat.claim"
+        ]
+    );
+}
+
+// What is wrong with them.
+
+/// Each is a text of one file that is put in place of another, and the
+/// problems that this gives.
+#[test]
+fn each_problem_is_told_with_its_place_and_a_way_to_correct_it() {
+    let general = record(GENERAL);
+    let purpose = "claims/comprehension/purpose.toml";
+    let broadest = "claims/comprehension/understanding.toml";
+    let own_threat = "threat = \"Logic tangled with effects is slow and fragile to test.\"";
+    let name_one = "Name a claim by the path of its file under claims, without .toml.";
+    let cases: Vec<(&str, &str, String, Vec<[&str; 4]>)> = vec![
+        (
+            purpose,
+            "kind = 'threat'",
+            "kind = 'reason'".into(),
+            vec![[
+                purpose,
+                "kind",
+                "'reason' is not a kind of claim.",
+                "Use one of these: threat, expectation, tradeoff.",
+            ]],
+        ),
+        (
+            purpose,
+            "kind = 'threat'\n",
+            String::new(),
+            vec![[
+                purpose,
+                "kind",
+                "It is missing or empty.",
+                "Use one of these: threat, expectation, tradeoff.",
+            ]],
+        ),
+        (
+            purpose,
+            "text = \"A reader cannot tell what the code is for.\"",
+            "text = \" \"".into(),
+            vec![[
+                purpose,
+                "text",
+                "It is missing or empty.",
+                "Add text = \"TEXT\".",
+            ]],
+        ),
+        (
+            purpose,
+            "\"comprehension/understanding\"",
+            "\"comprehension/none\"".into(),
+            vec![[
+                purpose,
+                "case_of[1]",
+                "The catalogue has no claim 'comprehension/none'.",
+                name_one,
+            ]],
+        ),
+        (
+            purpose,
+            "\"comprehension/understanding\"",
+            "\"purpose\"".into(),
+            vec![[
+                purpose,
+                "case_of[1]",
+                "'purpose' is not the key of a claim.",
+                name_one,
+            ]],
+        ),
+        (
+            purpose,
+            "\"comprehension/understanding\"",
+            "\"general/others-change-code\"".into(),
+            vec![[
+                purpose,
+                "case_of[1]",
+                "'general/others-change-code' is an expectation, and this has to be a threat.",
+                "Name a claim file with kind = \"threat\".",
+            ]],
+        ),
+        (
+            purpose,
+            "\"comprehension/understanding\"",
+            "\"comprehension/purpose\"".into(),
+            vec![[
+                purpose,
+                "case_of[1]",
+                "The threat is a case of itself.",
+                "Name the broader threat, or take this out.",
+            ]],
+        ),
+        (
+            purpose,
+            "kind = 'threat'",
+            "kind = 'tradeoff'".into(),
+            vec![[
+                purpose,
+                "case_of",
+                "Only a threat can be a case of a broader threat.",
+                "Take it out.",
+            ]],
+        ),
+        (
+            broadest,
+            "kind = \"threat\"\n",
+            "kind = \"threat\"\ncase_of = [\"comprehension/purpose\"]\n".into(),
+            vec![
+                [
+                    purpose,
+                    "case_of[1]",
+                    "The threat is a case of itself: comprehension/purpose, then comprehension/understanding, then comprehension/purpose.",
+                    "Take out the link that goes from the broader threat to the narrower one.",
+                ],
+                [
+                    broadest,
+                    "case_of[1]",
+                    "The threat is a case of itself: comprehension/understanding, then comprehension/purpose, then comprehension/understanding.",
+                    "Take out the link that goes from the broader threat to the narrower one.",
+                ],
+            ],
+        ),
+        (
+            &general,
+            own_threat,
+            "threat = { claim = \"comprehension/none\" }".into(),
+            vec![[
+                &general,
+                "threat.claim",
+                "The catalogue has no claim 'comprehension/none'.",
+                name_one,
+            ]],
+        ),
+        (
+            &general,
+            own_threat,
+            "threat = { claim = \"general/others-change-code\" }".into(),
+            vec![[
+                &general,
+                "threat.claim",
+                "'general/others-change-code' is an expectation, and this has to be a threat.",
+                "Name a claim file with kind = \"threat\".",
+            ]],
+        ),
+        (
+            &general,
+            own_threat,
+            format!("{own_threat}\nthreat_case_of = [\"comprehension/purpose\", \"no key\"]"),
+            vec![[
+                &general,
+                "threat_case_of[2]",
+                "'no key' is not the key of a claim.",
+                name_one,
+            ]],
+        ),
+    ];
+    for (file, from, to, expected) in cases {
+        let mut desk = Desk::new();
+        desk.rewrite(file, from, &to);
+        assert_eq!(told(&desk.problems()), expected, "{to}");
+    }
+}
+
+/// The file, the field, the problem and the way to correct it.
+fn told(problems: &[Problem]) -> Vec<[&str; 4]> {
+    problems
+        .iter()
+        .map(|one| {
+            [
+                one.file.as_str(),
+                one.field.as_deref().unwrap_or_default(),
+                one.problem.as_str(),
+                one.fix.as_str(),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn a_record_links_its_own_threat_and_nothing_else() {
+    // A claim file says itself what it is a case of.
+    let mut desk = Desk::new();
+    desk.save(&[uses(GENERAL, PURPOSE)]);
+    desk.prepend(GENERAL, "threat_case_of = [\"comprehension/understanding\"]\n");
+    let problems = desk.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].field.as_deref(), Some("threat_case_of"));
+    assert!(problems[0].fix.contains("claims/comprehension/purpose.toml"), "{problems:?}");
+    assert!(desk.store.domain().unwrap().claim(&own(GENERAL, "threat")).is_none());
+
+    // The record with one field has no threat at all.
+    let mut desk = Desk::new();
+    desk.prepend(SPARSE, "threat_case_of = [\"comprehension/purpose\"]\n");
+    let problems = desk.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].field.as_deref(), Some("threat_case_of"));
+}
+
+#[test]
+fn a_table_for_a_claim_holds_the_name_of_a_claim_file() {
+    for table in [
+        "{ claim = \"comprehension/purpose\", text = \"More.\" }",
+        "{ text = \"More.\" }",
+        "{ claim = 3 }",
+        "{}",
+    ] {
+        let mut desk = Desk::new();
+        let threat = "\"Logic tangled with effects is slow and fragile to test.\"";
+        desk.rewrite(&record(GENERAL), threat, table);
+        let problems = desk.problems();
+        assert_eq!(problems.len(), 1, "{table}: {problems:?}");
+        assert_eq!(problems[0].field.as_deref(), Some("threat"));
+        assert!(problems[0].problem.starts_with("It cannot be read: "), "{problems:?}");
+    }
+}
+
+#[test]
+fn old_words_are_those_of_an_intent_that_uses_the_claim() {
+    let entry = |intent: &str, rest: &str| format!("\n[[reworded]]\nintent = \"{intent}\"\n{rest}");
+    let words = "was = \"Old.\"\nas = \"A reader cannot tell what the code is for.\"\n";
+    let none = "The catalogue has no intent 'craftsperson/none'.";
+    let unused = "'craftsperson/rust/isolate-functional-core' does not use this claim.";
+    let twice = "There is an entry for 'craftsperson/isolate-functional-core' already.";
+    for (entry, field, problem) in [
+        (entry("craftsperson/none", words), "reworded[2].intent", none),
+        (entry(RUST, words), "reworded[2].intent", unused),
+        (entry(GENERAL, words), "reworded[2].intent", twice),
+        (entry(GENERAL, "was = \"Old.\"\n"), "reworded[2].as", "It is missing or empty."),
+        (
+            entry("No key!", words),
+            "reworded[2].intent",
+            "'No key!' is not the key of a record.",
+        ),
+    ] {
+        let mut desk = Desk::new();
+        desk.save(&[uses(GENERAL, PURPOSE)]);
+        let file = "claims/comprehension/purpose.toml";
+        let text = desk.text(file);
+        std::fs::write(desk.path(file), text + &entry).unwrap();
+        let problems = desk.problems();
+        let found = problems.iter().find(|one| one.field.as_deref() == Some(field));
+        assert_eq!(found.map(|one| one.problem.as_str()), Some(problem), "{problems:?}");
+        assert!(problems.iter().all(|one| one.file == file), "{problems:?}");
+    }
+}
+
+// What an edit does to the files.
+
+#[test]
+fn a_new_claim_is_a_new_file_and_nothing_else_changes() {
+    let mut desk = Desk::new();
+    let saved = desk.save(&[new_claim(
+        "comprehension/inner/cause",
+        "The \"why\" is lost.",
+        &[PURPOSE, UNDERSTANDING],
+    )]);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        desk.text("claims/comprehension/inner/cause.toml"),
+        "kind = \"threat\"
+text = \"The \\\"why\\\" is lost.\"
+case_of = [\"comprehension/purpose\", \"comprehension/understanding\"]
+"
+    );
+}
+
+#[test]
+fn a_catalogue_without_claims_gets_its_first_one() {
+    let mut desk = Desk::with(&[]);
+    assert!(!desk.path("claims").exists());
+    let saved = desk.save(&[
+        new_claim(UNDERSTANDING, "Code is hard to follow.", &[]),
+        Command::MarkCaseOf {
+            threat: own(GENERAL, "threat"),
+            broader: shared(UNDERSTANDING),
+        },
+    ]);
+    assert_eq!(
+        saved[1],
+        lines(&record(GENERAL), &["+threat_case_of = [\"comprehension/understanding\"]"])
+    );
+}
+
+#[test]
+fn what_a_person_wrote_in_a_claim_file_stays() {
+    let mut desk = Desk::new();
+    let file = "claims/comprehension/purpose.toml";
+    let saved = desk.save(&[reword(PURPOSE, "A reader is lost.")]);
+    assert_eq!(
+        saved,
+        [lines(
+            file,
+            &[
+                "-text = \"A reader cannot tell what the code is for.\" # or what it means",
+                "+text = \"A reader is lost.\" # or what it means",
+            ]
+        )]
+    );
+    let broader = new_claim("general/cost", "Change costs more than it should.", &[]);
+    let mark = Command::MarkCaseOf {
+        threat: shared(PURPOSE),
+        broader: shared("general/cost"),
+    };
+    let saved = desk.save(&[broader, mark]);
+    assert_eq!(saved[0], lines(file, &["+  \"general/cost\","]));
+    let unmark = |broader| Command::UnmarkCaseOf {
+        threat: shared(PURPOSE),
+        broader: shared(broader),
+    };
+    let saved = desk.save(&[unmark("general/cost")]);
+    assert_eq!(saved, [lines(file, &["-  \"general/cost\","])]);
+    // The last one takes the field with it.
+    desk.save(&[unmark(UNDERSTANDING)]);
+    assert!(!desk.text(file).contains("case_of"), "{}", desk.text(file));
+}
+
+#[test]
+fn an_intent_that_uses_a_claim_leaves_its_old_words_there_and_gets_them_back() {
+    let mut desk = Desk::new();
+    let claim_file = "claims/comprehension/purpose.toml";
+    let before = [desk.text(&record(GENERAL)), desk.text(claim_file)];
+    let own_threat = "Logic tangled with effects is slow and fragile to test.";
+    let saved = desk.save(&[uses(GENERAL, PURPOSE)]);
+    assert_eq!(
+        saved,
+        [
+            lines(
+                claim_file,
+                &[
+                    "+",
+                    "+[[reworded]]",
+                    "+intent = \"craftsperson/isolate-functional-core\"",
+                    &format!("+was = \"{own_threat}\""),
+                    "+as = \"A reader cannot tell what the code is for.\"",
+                ]
+            ),
+            lines(
+                &record(GENERAL),
+                &[
+                    &format!("-threat = \"{own_threat}\""),
+                    "+threat = { claim = \"comprehension/purpose\" }",
+                ]
+            ),
+        ]
+    );
+    let model = desk.store.domain().unwrap();
+    assert_eq!(
+        model.earlier_words(&intent(GENERAL), &shared(PURPOSE)).as_deref(),
+        Some(own_threat)
+    );
+    desk.save(&[
+        Command::UseOwnWords {
+            intent: intent(GENERAL),
+            kind: ClaimKind::Threat,
+            text: own_threat.into(),
+        },
+        // It stays a case of what the claim is a case of, unless that is
+        // taken out.
+        Command::UnmarkCaseOf {
+            threat: own(GENERAL, "threat"),
+            broader: shared(UNDERSTANDING),
+        },
+    ]);
+    assert_eq!([desk.text(&record(GENERAL)), desk.text(claim_file)], before);
+}
+
+#[test]
+fn the_words_of_one_intent_become_a_claim_that_several_use_in_one_save() {
+    let mut desk = Desk::new();
+    desk.save(&[Command::MarkCaseOf {
+        threat: own(RUST, "threat"),
+        broader: shared(PURPOSE),
+    }]);
+    let saved = desk.save(&[Command::ShareClaim {
+        claim: own(GENERAL, "threat"),
+        key: "testing/tangled-logic".into(),
+        with: vec![own(RUST, "threat")],
+    }]);
+    let files: Vec<&str> = saved.iter().map(|(file, _)| file.as_str()).collect();
+    assert_eq!(
+        files,
+        [
+            "claims/testing/tangled-logic.toml",
+            &record(GENERAL),
+            &record(RUST)
+        ]
+    );
+    // The claim says what the words of the Rust intent were a case of.
+    assert_eq!(
+        desk.text(files[0]),
+        "kind = \"threat\"
+text = \"Logic tangled with effects is slow and fragile to test.\"
+case_of = [\"comprehension/purpose\"]
+
+[[reworded]]
+intent = \"craftsperson/isolate-functional-core\"
+was = \"Logic tangled with effects is slow and fragile to test.\"
+as = \"Logic tangled with effects is slow and fragile to test.\"
+
+[[reworded]]
+intent = \"craftsperson/rust/isolate-functional-core\"
+was = \"Async and I/O types leak into domain functions.\"
+as = \"Logic tangled with effects is slow and fragile to test.\"
+"
+    );
+    assert!(!desk.text(&record(RUST)).contains("threat_case_of"));
+}
+
+#[test]
+fn a_claim_is_removed_with_its_file_once_nothing_uses_it() {
+    let mut desk = Desk::new();
+    desk.save(&[uses(GENERAL, PURPOSE)]);
+    let remove = |claim| Command::RemoveClaim {
+        claim: shared(claim),
+    };
+    for claim in [PURPOSE, UNDERSTANDING] {
+        let refusal = desk.refuses(remove(claim));
+        assert!(refusal.contains("is in use"), "{refusal}");
+    }
+    let saved = desk.save(&[
+        Command::UseOwnWords {
+            intent: intent(GENERAL),
+            kind: ClaimKind::Threat,
+            text: "Tangled.".into(),
+        },
+        remove(PURPOSE),
+    ]);
+    assert_eq!(saved.len(), 2);
+    assert!(!desk.path("claims/comprehension/purpose.toml").exists());
+    assert!(desk.store.domain().unwrap().claim(&shared(PURPOSE)).is_none());
+}
+
+#[test]
+fn a_claim_needs_a_name_in_a_folder_that_is_free() {
+    let desk = Desk::new();
+    for key in [
+        "purpose",
+        "comprehension/",
+        "comprehension/not this",
+        "../intents/x",
+        "/x/y",
+    ] {
+        let refusal = desk.refuses(new_claim(key, "Something.", &[]));
+        assert!(refusal.contains("cannot be the name of a claim"), "{key}: {refusal}");
+    }
+    assert_eq!(
+        desk.refuses(new_claim(PURPOSE, "Something.", &[])),
+        "The catalogue has claims/comprehension/purpose.toml already. Choose another name."
+    );
+}
+
+// What protects the files.
+
+#[test]
+fn a_claim_file_that_changed_since_it_was_read_is_not_overwritten() {
+    let mut desk = Desk::new();
+    let file = "claims/comprehension/purpose.toml";
+    let changes = [
+        reword(PURPOSE, "A reader is lost."),
+        Command::RemoveClaim {
+            claim: shared(PURPOSE),
+        },
+        new_claim("general/new", "Something.", &[]),
+    ];
+    for change in changes {
+        let draft = desk.stage(std::slice::from_ref(&change)).unwrap();
+        let by_hand = format!("# Another hand.\n{PURPOSE_TEXT}");
+        let place = if matches!(change, Command::CreateClaim(_)) {
+            "claims/general/new.toml"
+        } else {
+            file
+        };
+        std::fs::write(desk.path(place), &by_hand).unwrap();
+        let error = desk.store.commit(&draft).unwrap_err().to_string();
+        assert!(error.contains(place), "{error}");
+        assert_eq!(desk.text(place), by_hand);
+        std::fs::write(desk.path(file), PURPOSE_TEXT).unwrap();
+        desk.reopen();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link_that_leads_out_of_the_catalogue() {
+    let mut desk = Desk::new();
+    let outside = desk.dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let file = outside.join("purpose.toml");
+    std::fs::write(&file, PURPOSE_TEXT).unwrap();
+    std::fs::remove_file(desk.path("claims/comprehension/purpose.toml")).unwrap();
+    std::os::unix::fs::symlink(&file, desk.path("claims/comprehension/purpose.toml")).unwrap();
+    std::os::unix::fs::symlink(&outside, desk.path("claims/away")).unwrap();
+    desk.reopen();
+    for change in [
+        reword(PURPOSE, "A reader is lost."),
+        Command::RemoveClaim {
+            claim: shared(PURPOSE),
+        },
+        new_claim("away/new", "Something.", &[]),
+    ] {
+        // A file behind a link may not be read at all, and then there is no
+        // claim to change.
+        if let Ok(draft) = desk.stage(&[change]) {
+            desk.store.commit(&draft).unwrap_err();
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), PURPOSE_TEXT);
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn other_ways_to_write_the_same_in_toml_can_be_edited_too() {
+    let own_threat = "threat = \"Logic tangled with effects is slow and fragile to test.\"\n";
+    let general = record(GENERAL);
+    for (at_its_place, at_the_end) in [
+        ("threat.claim = \"comprehension/purpose\"\n", ""),
+        ("", "\n[threat]\nclaim = \"comprehension/purpose\"\n"),
+        ("threat = { \"claim\" = 'comprehension/purpose' } # shared\n", ""),
+    ] {
+        let mut desk = Desk::new();
+        desk.rewrite(&general, own_threat, at_its_place);
+        let text = desk.text(&general);
+        std::fs::write(desk.path(&general), text + at_the_end).unwrap();
+        let entry = "reworded = [{ intent = 'craftsperson/isolate-functional-core', was = 'Old.', as = 'New.' }]\n";
+        desk.rewrite("claims/comprehension/purpose.toml", "kind", &format!("{entry}kind"));
+        assert_eq!(desk.problems(), [], "{at_its_place}{at_the_end}");
+
+        desk.save(&[uses(RUST, PURPOSE)]);
+        let claim = desk.text("claims/comprehension/purpose.toml");
+        assert!(claim.contains("'Old.'") && claim.contains(RUST), "{claim}");
+        desk.save(&[uses(GENERAL, UNDERSTANDING)]);
+        desk.save(&[Command::UseOwnWords {
+            intent: intent(GENERAL),
+            kind: ClaimKind::Threat,
+            text: "Tangled.".into(),
+        }]);
+        assert!(desk.text(&general).contains("\"Tangled.\""));
+        assert!(!desk.text("claims/comprehension/purpose.toml").contains(GENERAL));
+    }
+}

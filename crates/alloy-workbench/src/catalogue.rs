@@ -17,7 +17,7 @@ use std::{
 };
 
 /// The parts of a catalogue that decide what a run does.
-const READ: [&str; 3] = ["intents", "checks", "ecosystems.toml"];
+const READ: [&str; 4] = ["intents", "claims", "checks", "ecosystems.toml"];
 
 /// The folder in the user's cache that holds the copies. It has the name of the
 /// first command line that wrote there. A copy is named for what it holds, so

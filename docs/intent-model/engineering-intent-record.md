@@ -100,6 +100,19 @@ The tradeoff field is not optional polish — see [[why-tradeoffs-matter]] for w
 it is what keeps records useful. For complete records drawn from real projects,
 see [[example-intent-records]].
 
+## Reasons that records share
+
+A record states its threat, expectation and tradeoff in its own words. When
+several intents have the same reason, the claim can have a file of its own in the
+catalogue, and each of those records names it. The record still has one threat, one
+expectation and one tradeoff.
+
+A threat can also be a case of a broader threat: one way in which the broader
+threat comes about. "Vendor SDK types spread into domain modules" is a case of "A
+change in one place breaks another". A broad threat has a file of its own, and from
+it a person can find every intent that guards against one of its cases. See
+[[data-model]] for where these are kept.
+
 ## Minimal Engineering Intent Record JSON Shape
 
 ```json

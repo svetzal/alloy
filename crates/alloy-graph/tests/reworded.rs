@@ -1,7 +1,8 @@
-//! A merge of two claims of the same kind says that their two texts say the
-//! same thing. An intent that was checked on the first text was checked
-//! against what it asks now, so it does not read as changed. That holds for
-//! the two texts as they stood at the merge, and for nothing else.
+//! An intent that uses a claim with a file of its own says that its old words
+//! and the words of the claim mean the same. An intent that was checked on the
+//! old words was checked against what it asks now, so it does not read as
+//! changed. That holds for the two texts as they stood then, and for nothing
+//! else.
 mod common;
 
 use alloy_graph::{
@@ -10,15 +11,16 @@ use alloy_graph::{
         ClaimKind, DomainModel, Outcome, StandingKind,
         commands::{Command, IntentField},
     },
-    model::NamedNode,
+    model::{Literal, NamedNode, Term},
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
-use common::{Desk, FixedRevision, build_from, copy_atlas, repo_with, sentences};
+use common::{Desk, FixedRevision, build_from, copy_atlas, new_intent, repo_with};
 use std::path::{Path, PathBuf};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
 const RUST: &str = "craftsperson/rust/isolate-functional-core";
+const SHARED: &str = "A rule that needs a database cannot be tested alone.";
 const LEAKS: &str = "Async and I/O types leak into domain functions.";
 const TANGLED: &str = "Logic tangled with effects is slow and fragile to test.";
 const CHANGED: StandingKind = StandingKind::IntentChanged {
@@ -58,10 +60,19 @@ fn threat(key: &str) -> NamedNode {
     claim(key, "threat")
 }
 
-fn merge(from: &NamedNode, into: &NamedNode) -> Command {
-    Command::MergeClaims {
-        from: from.clone(),
-        into: into.clone(),
+/// The Rust intent uses a claim in place of its own.
+fn uses(claim: &NamedNode) -> Command {
+    Command::UseClaim {
+        intent: intent(RUST),
+        claim: claim.clone(),
+    }
+}
+
+fn own_words(kind: ClaimKind, text: &str) -> Command {
+    Command::UseOwnWords {
+        intent: intent(RUST),
+        kind,
+        text: text.into(),
     }
 }
 
@@ -103,35 +114,58 @@ impl World {
         }
     }
 
-    /// The same, with the Rust intent found held before anything is merged.
+    /// The same, with the Rust intent found held on its own words.
     fn checked() -> Self {
         let mut world = Self::new();
         world.apply(looked(Outcome::BorneOut));
         world
     }
 
-    /// Build again from what is on disk, as a later start of the program. What
-    /// is laid over it stays.
+    /// A claim file with a threat.
+    fn shared(&mut self) -> NamedNode {
+        self.new_claim(SHARED, ClaimKind::Threat)
+    }
+
+    /// Build again from what is on disk, as a later start of the program.
     fn reopen(&mut self) {
         self.desk.store = store(&self.atlas, &self.root);
     }
 
-    /// Give a claim another kind.
-    fn turn(&mut self, claim: &NamedNode, from: &str, to: &str) {
-        let kind =
-            |kind: &str| Statement::new(claim.clone(), vocab::rdf("type"), vocab::k(kind)).unwrap();
-        let mut draft = Draft::default();
-        draft.stage_remove(kind(from));
-        draft.stage_add(kind(to));
-        self.keep(draft);
-    }
-
-    /// Change one text of an atlas record on disk.
-    fn rewrite(&self, key: &str, from: &str, to: &str) {
-        let path = self.atlas.join("intents").join(format!("{key}.toml"));
+    /// Change one text of a file of the atlas on disk, by hand.
+    fn rewrite(&mut self, file: &str, from: &str, to: &str) {
+        let path = self.atlas.join(file);
         let before = std::fs::read_to_string(&path).unwrap();
         assert!(before.contains(from), "the record has the text");
-        std::fs::write(path, before.replace(from, to)).unwrap();
+        std::fs::write(path, before.replacen(from, to, 1)).unwrap();
+        self.reopen();
+    }
+
+    /// Merge two claims of the codebase itself, as its records hold it.
+    /// `earlier` was merged into the first of them before.
+    fn merge_by_hand(&mut self, from: &NamedNode, into: &NamedNode, earlier: &[&NamedNode]) {
+        let model = self.model();
+        let owner = self.model().local_intent(&intent(RUST)).unwrap();
+        let kind = vocab::k("Expectation");
+        let text = |claim| Literal::new_simple_literal(model.claim_text(claim));
+        let (old, new) = (text(from), text(into));
+        let say = |subject: &NamedNode, predicate, object: Term| {
+            Statement::new(subject.clone(), predicate, object).unwrap()
+        };
+        let mut draft = Draft::default();
+        for link in [from, into] {
+            draft.stage_remove(say(&owner, vocab::i("restsOn"), link.clone().into()));
+        }
+        draft.stage_remove(say(from, vocab::rdf("type"), kind.into()));
+        draft.stage_remove(say(from, vocab::k("statement"), old.clone().into()));
+        draft.stage_add(say(&owner, vocab::i("restsOn"), into.clone().into()));
+        draft.stage_add(say(into, vocab::dcterms("replaces"), from.clone().into()));
+        draft.stage_add(say(from, vocab::k("wordingAtMerge"), old.into()));
+        draft.stage_add(say(from, vocab::k("rewordedAs"), new.into()));
+        for merged in earlier {
+            draft.stage_remove(say(from, vocab::dcterms("replaces"), (*merged).clone().into()));
+            draft.stage_add(say(into, vocab::dcterms("replaces"), (*merged).clone().into()));
+        }
+        self.store.commit(&draft).unwrap();
     }
 
     /// How the Rust intent stands. It is the same after a rebuild from the
@@ -146,23 +180,49 @@ impl World {
     }
 }
 
-// A merge of two claims of one kind is only a rewording.
+// Using a claim in place of the same thing in other words.
 
 #[test]
-fn a_check_made_before_a_merge_still_counts_after_it() {
+fn a_check_made_on_the_old_words_still_counts() {
     for outcome in [Outcome::BorneOut, Outcome::NotBorneOut] {
         let mut world = World::new();
         world.apply(looked(outcome));
         let before = world.stands();
         let asked = world.model().intent_fingerprint(&intent(RUST));
-        world.apply(merge(&threat(RUST), &threat(GENERAL)));
+        let shared = world.shared();
+        world.apply(uses(&shared));
         assert_eq!(world.stands(), before);
         let model = world.model();
         assert!(!model.standing(&intent(RUST)).unwrap().observation.unwrap().intent_changed);
+        assert!(model.claim(&threat(RUST)).is_none(), "the intent has no threat of its own");
         // The intent does rest on the other text now. Its recorded
         // fingerprint is accepted, not made to look the same.
         assert_ne!(model.intent_fingerprint(&intent(RUST)), asked);
     }
+}
+
+#[test]
+fn words_that_are_the_same_already_still_count() {
+    // The name of the claim is in what the intent asks, so the old words have
+    // to be kept even when they are the words of the claim.
+    let mut world = World::checked();
+    let shared = world.new_claim(LEAKS, ClaimKind::Threat);
+    world.apply(uses(&shared));
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
+}
+
+#[test]
+fn sharing_the_words_of_one_intent_keeps_every_check() {
+    let mut world = World::checked();
+    let shared = world
+        .apply(Command::ShareClaim {
+            claim: threat(GENERAL),
+            key: "testing/tangled".into(),
+            with: vec![threat(RUST)],
+        })
+        .unwrap();
+    assert_eq!(world.model().claim(&shared).unwrap().depended_on_by.len(), 2);
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
 }
 
 #[test]
@@ -184,69 +244,104 @@ fn the_fingerprint_of_a_known_record_does_not_change_by_accident() {
 }
 
 #[test]
-fn an_unsaved_merge_reads_as_it_will_when_it_is_saved() {
-    let world = World::checked();
+fn what_is_not_saved_yet_reads_as_it_will() {
+    let mut world = World::checked();
+    let shared = world.shared();
     let mut draft = Draft::default();
-    let command = merge(&threat(RUST), &threat(GENERAL));
-    world.stage(&mut draft, &command);
+    world.stage(&mut draft, &uses(&shared));
     let kind = |model: DomainModel| model.standing(&intent(RUST)).unwrap().kind;
     assert_eq!(kind(world.model().with_draft(&draft)), StandingKind::HeldUnrecorded);
 }
 
 #[test]
-fn costs_and_expectations_are_reworded_by_a_merge_too() {
+fn all_three_claims_of_an_intent_can_be_replaced() {
     let mut world = World::checked();
-    for slot in ["expectation", "tradeoff"] {
-        world.apply(merge(&claim(RUST, slot), &claim(GENERAL, slot)));
-        assert_eq!(world.stands(), StandingKind::HeldUnrecorded, "{slot}");
+    for (kind, text) in [
+        (ClaimKind::Expectation, "More systems will be added."),
+        (ClaimKind::Cost, "Every boundary costs a type."),
+        (ClaimKind::Threat, SHARED),
+    ] {
+        let shared = world.new_claim(text, kind);
+        world.apply(uses(&shared));
+        assert_eq!(world.stands(), StandingKind::HeldUnrecorded, "{kind:?}");
     }
+    // One of them no longer says what it said then.
+    let cost = world.model().intent(&intent(RUST)).unwrap().costs[0].claim.clone();
+    world.apply(reword(&cost, "Everything takes twice as long."));
+    assert_eq!(world.stands(), CHANGED);
 }
 
-// It holds for the two texts as they stood at the merge.
+#[test]
+fn a_claim_that_many_intents_use_counts_for_each_of_them() {
+    // Every intent uses the same three claims. The old words of the others are
+    // not an earlier form of this one, so they do not use up the search.
+    let mut world = World::checked();
+    let claims: Vec<NamedNode> = ClaimKind::ALL
+        .into_iter()
+        .map(|kind| world.new_claim("The same for all.", kind))
+        .collect();
+    let mut draft = Draft::default();
+    for number in 0..20 {
+        let new = new_intent(&format!("craftsperson/made-{number}"), &format!("Made {number}"));
+        let made = world.stage(&mut draft, &Command::CreateIntent(Box::new(new))).unwrap();
+        for claim in &claims {
+            let intent = made.clone();
+            let claim = claim.clone();
+            world.stage(&mut draft, &Command::UseClaim { intent, claim });
+        }
+    }
+    world.keep(draft);
+    for claim in &claims {
+        world.apply(uses(claim));
+    }
+    assert_eq!(world.model().claim(&claims[0]).unwrap().depended_on_by.len(), 21);
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
+}
+
+// It holds for the two texts as they stood then.
 
 #[test]
-fn a_later_edit_of_the_claim_that_stayed_is_a_change() {
+fn a_later_edit_of_the_claim_is_a_change() {
     let mut world = World::checked();
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    world.apply(reword(&threat(GENERAL), "Tangled logic cannot be tested at all."));
+    let shared = world.shared();
+    world.apply(uses(&shared));
+    world.apply(reword(&shared, "Tangled logic cannot be tested at all."));
     assert_eq!(world.stands(), CHANGED);
-    // Put back in the same words, it says what the merge said it says.
-    world.apply(reword(&threat(GENERAL), TANGLED));
+    // Put back in the same words, it says what the old words said.
+    world.apply(reword(&shared, SHARED));
     assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
 }
 
 #[test]
-fn a_later_edit_of_the_atlas_record_of_either_claim_is_a_change() {
-    for (key, text) in [(GENERAL, TANGLED), (RUST, LEAKS)] {
-        let mut world = World::checked();
-        world.apply(merge(&threat(RUST), &threat(GENERAL)));
-        world.rewrite(key, text, "No crate may name an async runtime.");
-        world.reopen();
-        assert_eq!(world.stands(), CHANGED, "{key}");
-        world.rewrite(key, "No crate may name an async runtime.", text);
-        world.reopen();
-        assert_eq!(world.stands(), StandingKind::HeldUnrecorded, "{key}");
-    }
+fn an_edit_of_the_files_by_hand_counts_in_the_same_way() {
+    let mut world = World::checked();
+    let shared = world.shared();
+    world.apply(uses(&shared));
+    let key = vocab::shared_claim_key(&shared).unwrap();
+    let file = format!("claims/{key}.toml");
+    let text = |text: &str| format!("text = \"{text}\"");
+    world.rewrite(&file, &text(SHARED), &text("No crate may name an async runtime."));
+    assert_eq!(world.stands(), CHANGED);
+    world.rewrite(&file, &text("No crate may name an async runtime."), &text(SHARED));
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
+
+    // Words of its own again, with the entry for the old ones left behind.
+    let record = format!("intents/{RUST}.toml");
+    let used = format!("{{ claim = \"{key}\" }}");
+    world.rewrite(&record, &used, "\"No crate may name an async runtime.\"");
+    assert_eq!(world.stands(), CHANGED);
+    world.rewrite(&record, "No crate may name an async runtime.", LEAKS);
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
 }
 
 #[test]
-fn a_merge_says_nothing_about_a_text_the_claim_had_before_it() {
-    // The check was made on the first text. The record then changed, and the
-    // merge was made on the second.
+fn it_says_nothing_about_words_the_intent_had_before() {
+    // The check was made on the first words. They then changed, and the claim
+    // took the place of the second ones.
     let mut world = World::checked();
-    world.rewrite(RUST, LEAKS, "No crate may name an async runtime.");
-    world.reopen();
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    assert_eq!(world.stands(), CHANGED);
-    // Putting the record back does not make the merge one of the first text.
-    world.rewrite(RUST, "No crate may name an async runtime.", LEAKS);
-    world.reopen();
-    assert_eq!(world.stands(), CHANGED);
-
-    // The same with an edit made in the app.
-    let mut world = World::checked();
+    let shared = world.shared();
     world.apply(reword(&threat(RUST), "No crate may name an async runtime."));
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
+    world.apply(uses(&shared));
     assert_eq!(world.stands(), CHANGED);
 }
 
@@ -258,8 +353,8 @@ fn editing_the_text_of_a_claim_is_a_change_as_before() {
 }
 
 #[test]
-fn any_other_change_to_the_intent_is_a_change_with_or_without_a_merge() {
-    for merged in [false, true] {
+fn any_other_change_to_the_intent_is_a_change_with_its_own_words_or_without() {
+    for replaced in [false, true] {
         for change in [
             Command::SetIntentText {
                 intent: intent(RUST),
@@ -274,8 +369,9 @@ fn any_other_change_to_the_intent_is_a_change_with_or_without_a_merge() {
             reword(&claim(RUST, "expectation"), "Integrations will double."),
         ] {
             let mut world = World::checked();
-            if merged {
-                world.apply(merge(&threat(RUST), &threat(GENERAL)));
+            if replaced {
+                let shared = world.shared();
+                world.apply(uses(&shared));
             }
             world.apply(change);
             assert_eq!(world.stands(), CHANGED);
@@ -284,98 +380,90 @@ fn any_other_change_to_the_intent_is_a_change_with_or_without_a_merge() {
 }
 
 #[test]
-fn a_merge_into_a_claim_of_another_kind_is_a_change() {
+fn what_a_threat_is_a_case_of_never_changes_how_an_intent_stands() {
     let mut world = World::checked();
-    world.apply(merge(&threat(RUST), &claim(GENERAL, "expectation")));
-    assert_eq!(world.stands(), CHANGED);
-    // And so it stays when the claim then takes the first kind.
-    world.turn(&claim(GENERAL, "expectation"), "Expectation", "Threat");
-    assert_eq!(world.stands(), CHANGED);
-}
-
-#[test]
-fn a_claim_that_takes_another_kind_after_the_merge_is_a_change() {
-    let mut world = World::checked();
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    world.turn(&threat(GENERAL), "Threat", "Expectation");
-    assert_eq!(world.stands(), CHANGED);
-}
-
-// Several merges.
-
-#[test]
-fn one_merge_leads_on_to_the_next() {
-    let mut world = World::checked();
-    let last = world.new_claim("Nobody can test the rules.", ClaimKind::Threat);
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    world.apply(merge(&threat(GENERAL), &last));
+    let broad = world.new_claim("People cannot change the system.", ClaimKind::Threat);
+    let shared = world.shared();
+    let link = |threat: &NamedNode, broader: &NamedNode| {
+        let (threat, broader) = (threat.clone(), broader.clone());
+        Command::MarkCaseOf { threat, broader }
+    };
+    let unlink = |threat: &NamedNode, broader: &NamedNode| {
+        let (threat, broader) = (threat.clone(), broader.clone());
+        Command::UnmarkCaseOf { threat, broader }
+    };
+    world.apply(link(&threat(RUST), &broad));
     assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
-    // A check made between the two counts as well.
-    let mut between = World::new();
-    let last = between.new_claim("Nobody can test the rules.", ClaimKind::Threat);
-    between.apply(merge(&threat(RUST), &threat(GENERAL)));
-    between.apply(looked(Outcome::BorneOut));
-    between.apply(merge(&threat(GENERAL), &last));
-    assert_eq!(between.stands(), StandingKind::HeldUnrecorded);
-    // The text at the end is what every merge in the row led to.
-    world.apply(reword(&last, "The rules cannot be read."));
-    assert_eq!(world.stands(), CHANGED);
-}
-
-#[test]
-fn an_edit_between_two_merges_breaks_the_row() {
-    let mut world = World::checked();
-    let last = world.new_claim("Nobody can test the rules.", ClaimKind::Threat);
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    world.apply(reword(&threat(GENERAL), "The rules are slow to build."));
-    world.apply(merge(&threat(GENERAL), &last));
-    assert_eq!(world.stands(), CHANGED);
-}
-
-#[test]
-fn a_row_with_a_claim_of_another_kind_in_it_is_a_change() {
-    let mut world = World::checked();
-    world.apply(merge(&threat(RUST), &claim(GENERAL, "expectation")));
-    let last = world.new_claim("Rules change weekly.", ClaimKind::Expectation);
-    world.apply(merge(&claim(GENERAL, "expectation"), &last));
-    assert_eq!(world.stands(), CHANGED);
-}
-
-#[test]
-fn several_claims_merged_into_one_each_count() {
-    let mut world = World::checked();
-    for text in [
-        "Tests are slow.",
-        "Tests are flaky.",
-        "Tests need a network.",
-    ] {
-        let other = world.new_claim(text, ClaimKind::Threat);
-        world.apply(merge(&other, &threat(GENERAL)));
-    }
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
+    world.apply(unlink(&threat(RUST), &broad));
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
+    world.apply(uses(&shared));
+    world.apply(link(&shared, &broad));
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
+    world.apply(unlink(&shared, &broad));
     assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
 }
 
+// Words of its own again, and another claim.
+
 #[test]
-fn several_claims_of_one_intent_each_merged_elsewhere_count_together() {
+fn an_intent_with_its_old_words_back_is_the_intent_that_was_checked() {
     let mut world = World::checked();
-    for slot in ["threat", "expectation", "tradeoff"] {
-        world.apply(merge(&claim(RUST, slot), &claim(GENERAL, slot)));
-    }
+    let shared = world.shared();
+    world.apply(uses(&shared));
+    assert_eq!(world.model().earlier_words(&intent(RUST), &shared).unwrap(), LEAKS);
+    world.apply(own_words(ClaimKind::Threat, LEAKS));
     assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
-    // One of them no longer says what it said at its merge.
-    world.apply(reword(&claim(GENERAL, "tradeoff"), "Everything takes twice as long."));
+    assert_eq!(world.model().earlier_words(&intent(RUST), &shared), None);
+    // Other words are a change.
+    world.apply(uses(&shared));
+    world.apply(own_words(ClaimKind::Threat, "Tests are slow."));
     assert_eq!(world.stands(), CHANGED);
 }
 
 #[test]
-fn an_intent_that_rested_on_both_claims_is_not_changed_by_their_merge() {
+fn a_check_made_on_the_claim_does_not_count_for_words_of_its_own() {
     let mut world = World::new();
-    world.rest(&intent(RUST), &threat(GENERAL));
+    let shared = world.shared();
+    world.apply(uses(&shared));
     world.apply(looked(Outcome::BorneOut));
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
+    world.apply(own_words(ClaimKind::Threat, LEAKS));
+    assert_eq!(world.stands(), CHANGED);
+}
+
+#[test]
+fn the_old_words_go_along_from_one_claim_to_the_next() {
+    let mut world = World::checked();
+    let first = world.shared();
+    let next = world.new_claim("Nobody can test the rules.", ClaimKind::Threat);
+    world.apply(uses(&first));
+    world.apply(uses(&next));
+    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
+    assert_eq!(world.model().earlier_words(&intent(RUST), &next).unwrap(), LEAKS);
+    assert_eq!(world.model().earlier_words(&intent(RUST), &first), None);
+    world.apply(reword(&next, "The rules cannot be read."));
+    assert_eq!(world.stands(), CHANGED);
+
+    // A claim with the same words takes them along too.
+    let mut world = World::checked();
+    let (first, next) = (world.shared(), world.shared());
+    world.apply(uses(&first));
+    world.apply(uses(&next));
     assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
 }
+
+#[test]
+fn the_old_words_do_not_go_along_from_a_claim_that_was_reworded() {
+    let mut world = World::checked();
+    let first = world.shared();
+    let next = world.new_claim("Nobody can test the rules.", ClaimKind::Threat);
+    world.apply(uses(&first));
+    world.apply(reword(&first, "The rules are slow to build."));
+    world.apply(uses(&next));
+    assert_eq!(world.stands(), CHANGED);
+}
+
+// The records of a codebase can hold a merge of two claims of its own.
 
 #[test]
 fn what_the_codebase_states_for_an_intent_can_be_reworded_by_a_merge() {
@@ -393,87 +481,53 @@ fn what_the_codebase_states_for_an_intent_can_be_reworded_by_a_merge() {
         kind: ClaimKind::Expectation,
     };
     let first = world.apply(reason("Prices change often.")).unwrap();
+    world.apply(looked(Outcome::BorneOut));
     let second = world.apply(reason("Pricing rules change every quarter.")).unwrap();
-    world.apply(looked(Outcome::BorneOut));
-    // Both claims are in the repository's own records, so the merge is too.
-    world.apply(merge(&first, &second));
+    assert_eq!(world.stands(), CHANGED);
+    world.merge_by_hand(&first, &second, &[]);
     assert_eq!(world.stands(), StandingKind::Held);
-    let records = std::fs::read_to_string(world.root.join(".intent/intents.ttl")).unwrap();
-    assert!(
-        records.contains("k:rewordedAs \"Pricing rules change every quarter.\""),
-        "{records}"
-    );
-    world.apply(reword(&second, "Prices never change."));
+    // One merge leads on to the next.
+    let third = world.apply(reason("Nobody can say what a price will be.")).unwrap();
+    world.merge_by_hand(&second, &third, &[&first]);
+    assert_eq!(world.stands(), StandingKind::Held);
+    world.apply(reword(&third, "Prices never change."));
     assert_eq!(world.stands(), CHANGED);
-}
-
-#[test]
-fn undoing_a_merge_leaves_the_check_as_good_as_it_was() {
-    let mut world = World::checked();
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    let undo = world.undone();
-    world.keep(undo);
-    assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
-    assert!(world.model().claim(&threat(RUST)).is_some());
-    assert_eq!(
-        world.told(),
-        [
-            format!("Undid the merge of '{LEAKS}' into '{TANGLED}'"),
-            format!("Added the reason '{LEAKS}' to 'Isolate the functional core in Rust'"),
-            format!("Removed the reason '{TANGLED}' from 'Isolate the functional core in Rust'"),
-        ]
-    );
-    // A check made while the two were one was of the second text, and the
-    // person has since said that the merge does not hold.
-    let mut world = World::new();
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    let undo = world.undone();
-    world.apply(looked(Outcome::BorneOut));
-    world.keep(undo);
-    assert_eq!(world.stands(), CHANGED);
+    assert!(world.root.join(".intent/intents.ttl").is_file());
 }
 
 // Whether a failed check has drifted uses the same comparison.
 
 #[test]
-fn a_failed_check_after_a_merge_has_drifted_and_after_a_change_it_has_not() {
+fn a_failed_check_on_the_claim_has_drifted_and_after_a_change_it_has_not() {
     let mut world = World::checked();
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
+    let shared = world.shared();
+    world.apply(uses(&shared));
     world.apply(looked(Outcome::NotBorneOut));
     assert_eq!(world.stands(), StandingKind::NotHeld { drifted: true });
 
     let mut world = World::checked();
-    world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    world.apply(reword(&threat(GENERAL), "Tangled logic cannot be tested at all."));
+    let shared = world.shared();
+    world.apply(uses(&shared));
+    world.apply(reword(&shared, "Tangled logic cannot be tested at all."));
     world.apply(looked(Outcome::NotBorneOut));
     assert_eq!(world.stands(), StandingKind::NotHeld { drifted: false });
 }
 
-// The text that a merge keeps is not a claim.
+// The words that are kept are not a claim.
 
 #[test]
-fn the_kept_text_of_a_merged_claim_is_not_a_claim_again() {
+fn the_old_words_are_not_a_claim_again() {
     let mut world = World::new();
     let claims = world.model().claim_rows().len();
-    let twin = world.new_claim(TANGLED, ClaimKind::Threat);
+    let shared = world.new_claim(LEAKS, ClaimKind::Threat);
     assert_eq!(world.model().overview().twin_groups.len(), 1);
-    world.apply(merge(&twin, &threat(GENERAL)));
+    world.apply(uses(&shared));
     for _ in 0..2 {
         let model = world.model();
-        assert!(model.claim(&twin).is_none());
+        assert!(model.claim(&threat(RUST)).is_none());
         assert_eq!(model.claim_rows().len(), claims);
         assert!(model.overview().twin_groups.is_empty());
-        assert!(model.claim(&threat(GENERAL)).unwrap().same_idea.is_empty());
+        assert!(model.claim(&shared).unwrap().same_idea.is_empty());
         world.reopen();
     }
-    assert_eq!(world.told(), [format!("Merged an identical claim into '{TANGLED}'")]);
-}
-
-#[test]
-fn a_claim_made_and_merged_away_in_one_edit_is_told_as_one_merge() {
-    let mut world = World::new();
-    let made = world.new_claim("Tests are slow.", ClaimKind::Threat);
-    world.apply(merge(&made, &threat(GENERAL)));
-    let told = sentences(&world.model(), &world.edits);
-    assert_eq!(told, [format!("Merged 'Tests are slow.' into '{TANGLED}'")]);
 }

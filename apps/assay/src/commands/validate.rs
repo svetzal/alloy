@@ -13,7 +13,7 @@ use alloy_workbench::{
     catalogue::{Catalogue, State, user_cache},
 };
 use anyhow::{Context, Result, anyhow};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -51,11 +51,7 @@ pub fn run(common: &Common) -> Result<Answer> {
                 "revision": revision,
                 "working_files": catalogue.is_working_files(),
             },
-            "examined": {
-                "records": examined.records,
-                "checks": examined.checks,
-                "ecosystems": examined.ecosystems,
-            },
+            "examined": counts(&examined),
             "valid": examined.problems.is_empty(),
             "problems": examined.problems,
             "exit_code": code,
@@ -129,9 +125,26 @@ fn list(problems: &[Problem]) -> String {
         .collect()
 }
 
+/// What was looked at. Claim files are named only when the catalogue has some.
+fn counts(examined: &Examined) -> Value {
+    let mut counts = json!({
+        "records": examined.records,
+        "checks": examined.checks,
+        "ecosystems": examined.ecosystems,
+    });
+    if examined.claims > 0 {
+        counts["claims"] = examined.claims.into();
+    }
+    counts
+}
+
 fn summary(examined: &Examined) -> String {
+    let claims = match examined.claims {
+        0 => String::new(),
+        number => format!(", {}", count(number, "claim file", "claim files")),
+    };
     let looked_at = format!(
-        "{}, {} and {}",
+        "{}{claims}, {} and {}",
         count(examined.records, "record", "records"),
         count(examined.checks, "check", "checks"),
         count(examined.ecosystems, "ecosystem", "ecosystems")

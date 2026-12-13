@@ -319,6 +319,29 @@ Do not bring these in. If one now seems right, ask for the decision to be change
 }
 
 #[test]
+fn a_reason_that_intents_share_is_written_like_one_in_their_own_words() {
+    let world = World::written();
+    let before = (world.file("AGENTS.md"), world.file(DETAILS));
+    for (key, kind, text) in [
+        ("brittle-tests", "threat", "Mocks make tests brittle."),
+        ("fakes-are-code", "tradeoff", "Fakes are code to keep."),
+    ] {
+        let file = world.catalogue().join(format!("claims/testing/{key}.toml"));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, format!("kind = \"{kind}\"\ntext = \"{text}\"\n")).unwrap();
+    }
+    let record = fs::read_to_string(world.catalogue().join(format!("intents/{FAKES}.toml")))
+        .unwrap()
+        .replace("\"Mocks make tests brittle.\"", "{ claim = \"testing/brittle-tests\" }")
+        .replace("\"Fakes are code to keep.\"", "{ claim = \"testing/fakes-are-code\" }");
+    assert_eq!(record.matches("claim = ").count(), 2);
+    world.teach(FAKES, &record);
+    assert_eq!(world.status(), up_to_date());
+    world.ok(&["write", "--apply"]);
+    assert_eq!((world.file("AGENTS.md"), world.file(DETAILS)), before);
+}
+
+#[test]
 fn writing_again_changes_nothing() {
     let world = World::written();
     let before = (world.file("AGENTS.md"), world.file(DETAILS));

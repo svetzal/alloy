@@ -8,10 +8,11 @@ use alloy_graph::{
         check::{Location, Report, Run, Verdict},
         commands::{Command, stage},
         new_intent::{EvidenceInput, NewIntent},
+        shared::NewClaim,
     },
     ecosystems::Project,
     env::{Clock, IdSource, RevisionGateway},
-    model::{Literal, NamedNode, Term},
+    model::{NamedNode, Term},
     repository::FOLDER,
     store::{ExportFormat, QueryOutcome},
     vocab::{self, Kind},
@@ -356,10 +357,10 @@ pub fn passing(model: &DomainModel) -> Vec<Report> {
 
 /// A store with edits laid over it.
 ///
-/// Some things that the model understands have no place in a file of the
-/// catalogue: a threat that is a case of a broader one, or two claims that
-/// were merged. They are laid over what the store holds, as they are before a
-/// save. An edit that has a place in the files is saved.
+/// Some things that the model understands have no place in a file, such as an
+/// intent with two threats. They are laid over what the store holds, as they
+/// are before a save, and so is every edit of a catalogue that is only read.
+/// An edit that has a place in the files is saved.
 pub struct Desk {
     pub store: GraphStore,
     pub edits: Draft,
@@ -451,19 +452,16 @@ impl Desk {
         self.keep(draft);
     }
 
-    /// A claim that no intent rests on.
+    /// A claim that stands on its own and that no intent uses.
     pub fn new_claim(&mut self, text: &str, kind: ClaimKind) -> NamedNode {
-        let claim = vocab::instance(Kind::Claim, &[&self.ids.next_id().to_string()]);
-        let class = vocab::k(match kind {
-            ClaimKind::Threat => "Threat",
-            ClaimKind::Expectation => "Expectation",
-            ClaimKind::Cost => "Tradeoff",
-        });
-        self.say([
-            (claim.clone(), vocab::rdf("type"), class.into()),
-            (claim.clone(), vocab::k("statement"), Literal::new_simple_literal(text).into()),
-        ]);
-        claim
+        let name = self.ids.next_id().to_string();
+        self.apply(Command::CreateClaim(Box::new(NewClaim {
+            key: ["made", &name].join("/"),
+            kind,
+            text: text.into(),
+            case_of: vec![],
+        })))
+        .unwrap()
     }
 
     /// Rest an intent on a claim that is there.

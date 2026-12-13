@@ -11,8 +11,14 @@ tags: [data-model, graph, schema]
 Engineering intent is kept as an RDF graph. A Rust library builds it in memory
 from files in git (see [[architectural-decision]]):
 
-- the catalogue's records of shared intents
+- the catalogue's records of shared intents, in `intents/`
+- the catalogue's claims that stand on their own, in `claims/`: reasons that
+  several intents share, and the broad threats that others are cases of
 - each codebase's own records, as Turtle files in its `.intent/` folder
+
+A claim that only one intent has stays in the record of that intent. When an intent
+takes a shared claim in place of its own words, the claim's file keeps the old words,
+because what was checked against them still counts.
 
 There is no database. The entity lists below describe what Alloy must be able to
 hold, not how it is stored.

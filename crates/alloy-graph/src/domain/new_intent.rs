@@ -3,7 +3,7 @@
 //! The name of an intent is the place of its file: the collection, the folder
 //! of its ecosystem when it has one, and a name of its own. The names of its
 //! parts follow from that, as they do for an intent that was read.
-use super::{ClaimKind, DomainModel, GENERAL, Status, T, ecosystem_of_key};
+use super::{DomainModel, GENERAL, Status, T, ecosystem_of_key};
 use crate::{
     error::Error,
     projection,
@@ -65,11 +65,6 @@ pub fn proposed_name(title: &str) -> String {
 
 fn parted(key: &str) -> (&str, &str) {
     key.rsplit_once('/').unwrap_or(("", key))
-}
-
-/// The claim that a record states for each kind.
-pub(super) fn claim_of(intent_key: &str, kind: ClaimKind) -> NamedNode {
-    vocab::instance(Kind::Claim, &[intent_key, projection::slot(kind)])
 }
 
 impl DomainModel {

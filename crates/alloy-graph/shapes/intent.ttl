@@ -13,7 +13,8 @@
 # two independent claims in one sentence. This is a deliberate extension.
 #
 # k:caseOf is a second addition: a threat may say which broader
-# threats it is a case of. It is about the claim, so the Alloy record of an
+# threats it is a case of. In the catalogue, only a threat with a file of its
+# own has cases. It is about the claim, so the Alloy record of an
 # intent stays as it is.
 #
 # A rule for one kind only is written "either the intent is the other kind,
@@ -188,9 +189,9 @@ shape:CaseOfAThreat a sh:NodeShape ;
     sh:class k:Threat ;
     sh:message "Only a threat is a case of a broader threat." .
 
-# What is left of a claim that was merged into another of the same kind: the
-# two texts as they stood, and no kind. It may have a statement again, when its
-# atlas record changed after the merge.
+# What is left of a claim when another of the same kind took its place: the two
+# texts as they stood, and no kind. It may have a statement again, when a
+# person gave the intent its own words back and left the old entry behind.
 shape:MergedClaim a sh:NodeShape ;
     sh:targetSubjectsOf k:wordingAtMerge , k:rewordedAs ;
     sh:closed true ;

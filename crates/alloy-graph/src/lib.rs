@@ -5,6 +5,7 @@
 //! revisions of the checkouts are passed in through [`env::Environment`].
 pub mod catalogue;
 mod catalogue_files;
+mod claim_files;
 mod disk;
 pub mod domain;
 pub mod ecosystems;

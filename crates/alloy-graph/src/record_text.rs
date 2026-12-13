@@ -1,16 +1,24 @@
-//! The text of a catalogue record, changed only where it has to say something
-//! else.
+//! The text of a file of the catalogue, changed only where it has to say
+//! something else.
 //!
 //! People write these files, so everything they chose stays: comments, the
-//! order of the keys, the quotes and the layout. A new record is an empty text
+//! order of the keys, the quotes and the layout. A new file is an empty text
 //! that is made to say what it should, so there is one way to write a field.
-use crate::projection::SPECIALIZES;
+use crate::{
+    claim_files::{CASE_OF, ClaimFile, Reworded},
+    projection::{CLAIM, Reason, SPECIALIZES, THREAT_CASE_OF},
+};
 use std::collections::BTreeSet;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
-/// The order of the fields in the records of a catalogue. A field that a
-/// record does not have yet is put after the one that comes before it here.
-const ORDER: [&str; 16] = [
+/// The order of the fields in the files of a catalogue: those of a claim file,
+/// then those of a record. A field that a file does not have yet is put after
+/// the one that comes before it here.
+const ORDER: [&str; 21] = [
+    "kind",
+    "text",
+    CASE_OF,
+    REWORDED,
     "id",
     "title",
     "category",
@@ -20,6 +28,7 @@ const ORDER: [&str; 16] = [
     "confidence",
     "capability",
     "threat",
+    THREAT_CASE_OF,
     "expectation",
     "strategy",
     "evidence",
@@ -29,15 +38,19 @@ const ORDER: [&str; 16] = [
     "examples",
 ];
 
+const REWORDED: &str = "reworded";
+
 /// The relations that can be edited. Any other relation stays as it is.
 pub(crate) const EDITED_RELATIONS: [&str; 3] = [SPECIALIZES, "supersedes", "related-to"];
 
 /// What a record says in the fields that can be edited.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Content {
-    /// The fields that hold one text, by name. A field that is not here is
-    /// not in the record.
-    pub texts: Vec<(&'static str, String)>,
+    /// The fields that hold one text, or the name of a claim file in its
+    /// place, by name. A field that is not here is not in the record.
+    pub texts: Vec<(&'static str, Reason)>,
+    /// The keys of the broader threats of the intent's own threat.
+    pub threat_case_of: BTreeSet<String>,
     pub confidence: Option<f64>,
     /// The type and the target of each relation in [`EDITED_RELATIONS`].
     pub relations: BTreeSet<(String, String)>,
@@ -46,11 +59,8 @@ pub(crate) struct Content {
 }
 
 impl Content {
-    pub(crate) fn text(&self, field: &str) -> Option<&str> {
-        self.texts
-            .iter()
-            .find(|(name, _)| *name == field)
-            .map(|(_, text)| text.as_str())
+    fn said(&self, field: &str) -> Option<&Reason> {
+        self.texts.iter().find(|(name, _)| *name == field).map(|(_, said)| said)
     }
 }
 
@@ -82,6 +92,72 @@ pub(crate) const TEXTS: [&str; 9] = [
 /// the reason as the end of a sentence, when the text cannot be changed
 /// without changing the rest of it.
 pub(crate) fn edited(text: &str, before: &Content, after: &Content) -> Result<String, String> {
+    changed(text, |record| {
+        for field in TEXTS {
+            if before.said(field) != after.said(field) {
+                set_field(record, field, after.said(field))?;
+            }
+        }
+        if before.threat_case_of != after.threat_case_of {
+            set_names(record, THREAT_CASE_OF, &after.threat_case_of)?;
+        }
+        if before.confidence != after.confidence {
+            match after.confidence {
+                Some(number) => {
+                    let is_new = !record.contains_key("confidence");
+                    set_value(record, "confidence", Value::from(number));
+                    if is_new {
+                        put_in_place(record, "confidence");
+                    }
+                }
+                None => {
+                    record.remove("confidence");
+                }
+            }
+        }
+        if before.relations != after.relations {
+            set_relations(record, &after.relations)?;
+        }
+        if before.evidence != after.evidence {
+            set_evidence(record, &before.evidence, &after.evidence)?;
+        }
+        Ok(())
+    })
+}
+
+/// The text of a claim file that says `before`, made to say `after`, in the
+/// same way.
+pub(crate) fn edited_claim(
+    text: &str,
+    before: &ClaimFile,
+    after: &ClaimFile,
+) -> Result<String, String> {
+    changed(text, |file| {
+        for (field, old, new) in [
+            ("kind", &before.kind, &after.kind),
+            ("text", &before.text, &after.text),
+        ] {
+            if old != new {
+                set_field(file, field, new.clone().map(Reason::Own).as_ref())?;
+            }
+        }
+        let names = |claim: &ClaimFile| claim.case_of.iter().cloned().collect::<BTreeSet<_>>();
+        if names(before) != names(after) {
+            set_names(file, CASE_OF, &names(after))?;
+        }
+        if before.reworded != after.reworded {
+            set_reworded(file, &before.reworded, &after.reworded)?;
+        }
+        Ok(())
+    })
+}
+
+/// A text after a change to its fields, with its line ends and the layout of
+/// everything else as they were.
+fn changed(
+    text: &str,
+    change: impl FnOnce(&mut Table) -> Result<(), String>,
+) -> Result<String, String> {
     // Line ends are put back as they were, when all of them are the same.
     let breaks = text.matches('\n').count();
     let returns = text.matches("\r\n").count();
@@ -98,36 +174,7 @@ pub(crate) fn edited(text: &str, before: &Content, after: &Content) -> Result<St
         return Err("its layout cannot be kept".into());
     }
 
-    let record = document.as_table_mut();
-    for field in TEXTS {
-        if before.text(field) != after.text(field) {
-            let is_new = !record.contains_key(field);
-            set_text(record, field, after.text(field))?;
-            if is_new {
-                put_in_place(record, field);
-            }
-        }
-    }
-    if before.confidence != after.confidence {
-        match after.confidence {
-            Some(number) => {
-                let is_new = !record.contains_key("confidence");
-                set_value(record, "confidence", Value::from(number));
-                if is_new {
-                    put_in_place(record, "confidence");
-                }
-            }
-            None => {
-                record.remove("confidence");
-            }
-        }
-    }
-    if before.relations != after.relations {
-        set_relations(record, &after.relations)?;
-    }
-    if before.evidence != after.evidence {
-        set_evidence(record, &before.evidence, &after.evidence)?;
-    }
+    change(document.as_table_mut())?;
 
     let mut out = document.to_string();
     if no_last_break && out.ends_with('\n') {
@@ -219,6 +266,23 @@ fn set_text(
         _ => String::new(),
     };
     set_value(fields, field, parsed(&quoted(text, &like))?);
+    Ok(())
+}
+
+/// Make a field say a text, name a claim file, or go away.
+fn set_field(fields: &mut Table, field: &'static str, said: Option<&Reason>) -> Result<(), String> {
+    let is_new = !fields.contains_key(field);
+    match said {
+        Some(Reason::Shared(key)) => {
+            let named = parsed(&format!("{{ {CLAIM} = {} }}", quoted(key, "")))?;
+            set_value(fields, field, named);
+        }
+        Some(Reason::Own(text)) => set_text(fields, field, Some(text))?,
+        None => set_text(fields, field, None)?,
+    }
+    if is_new && said.is_some() {
+        put_in_place(fields, field);
+    }
     Ok(())
 }
 
@@ -384,46 +448,21 @@ impl<'a> List<'a> {
     /// Add an entry after the others, laid out as they are. `over_lines` says
     /// how the first one is laid out.
     fn push(&mut self, fields: Vec<Field>, over_lines: bool) -> Result<(), String> {
-        let array = match self {
+        match self {
             Self::Headings(tables) => {
                 let mut table = Table::new();
                 for (name, value) in fields {
                     table.insert(name, Item::Value(value));
                 }
                 tables.push(table);
-                return Ok(());
             }
-            Self::Brackets(array) => array,
-        };
-        let written: Vec<String> =
-            fields.iter().map(|(name, value)| format!("{name} = {value}")).collect();
-        let mut entry = parsed(&format!("{{ {} }}", written.join(", ")))?;
-        let trailing = array.trailing().as_str().unwrap_or_default().to_owned();
-        let count = array.len();
-        let space = match count.checked_sub(1).and_then(|last| array.get_mut(last)) {
-            Some(last) => {
-                let own = before(last);
-                match own.rfind('\n') {
-                    // What follows the last entry on its line stays there.
-                    Some(indent) => {
-                        let end = format!("{}{trailing}", after(last));
-                        last.decor_mut().set_suffix("");
-                        let (on_its_line, rest) = at_line_end(&end);
-                        array.set_trailing(rest);
-                        format!("{on_its_line}{}", &own[indent..])
-                    }
-                    None => " ".into(),
-                }
+            Self::Brackets(array) => {
+                let written: Vec<String> =
+                    fields.iter().map(|(name, value)| format!("{name} = {value}")).collect();
+                let entry = parsed(&format!("{{ {} }}", written.join(", ")))?;
+                push_value(array, entry, over_lines);
             }
-            None if over_lines => {
-                array.set_trailing("\n");
-                array.set_trailing_comma(true);
-                "\n  ".into()
-            }
-            None => String::new(),
-        };
-        entry.decor_mut().set_prefix(space);
-        array.push_formatted(entry);
+        }
         Ok(())
     }
 
@@ -435,6 +474,123 @@ impl<'a> List<'a> {
             Self::Headings(_) => false,
         }
     }
+}
+
+/// Add a value to a list after the others, laid out as they are.
+fn push_value(array: &mut Array, mut entry: Value, over_lines: bool) {
+    let trailing = array.trailing().as_str().unwrap_or_default().to_owned();
+    let count = array.len();
+    let space = match count.checked_sub(1).and_then(|last| array.get_mut(last)) {
+        Some(last) => {
+            let own = before(last);
+            match own.rfind('\n') {
+                // What follows the last entry on its line stays there.
+                Some(indent) => {
+                    let end = format!("{}{trailing}", after(last));
+                    last.decor_mut().set_suffix("");
+                    let (on_its_line, rest) = at_line_end(&end);
+                    array.set_trailing(rest);
+                    format!("{on_its_line}{}", &own[indent..])
+                }
+                None => " ".into(),
+            }
+        }
+        None if over_lines => {
+            array.set_trailing("\n");
+            array.set_trailing_comma(true);
+            "\n  ".into()
+        }
+        None => String::new(),
+    };
+    entry.decor_mut().set_prefix(space);
+    array.push_formatted(entry);
+}
+
+/// True when a comment stands above a field.
+fn is_noted(record: &Table, field: &str) -> bool {
+    record
+        .key(field)
+        .and_then(|key| key.leaf_decor().prefix())
+        .and_then(|space| space.as_str())
+        .is_some_and(|space| space.contains('#'))
+}
+
+/// Make a list of names hold these and no others. The ones it has stay where
+/// they are, and a new name takes the place of one that goes.
+fn set_names(
+    record: &mut Table,
+    field: &'static str,
+    wanted: &BTreeSet<String>,
+) -> Result<(), String> {
+    let mut list = List::of(record, field)?;
+    let List::Brackets(array) = &mut list else {
+        return Err(format!("its {field} is not a list of names"));
+    };
+    let names: Vec<String> =
+        array.iter().map(|name| name.as_str().unwrap_or_default().to_owned()).collect();
+    let mut missing: Vec<&String> = wanted.iter().filter(|name| !names.contains(name)).collect();
+    let gone: Vec<usize> = (0..names.len()).filter(|at| !wanted.contains(&names[*at])).collect();
+    for index in gone.into_iter().rev() {
+        let List::Brackets(array) = &mut list else {
+            break;
+        };
+        match (missing.pop(), array.get_mut(index)) {
+            (Some(name), Some(old)) => replace(old, parsed(&quoted(name, ""))?),
+            _ => list.remove(index),
+        }
+    }
+    let List::Brackets(array) = &mut list else {
+        return Ok(());
+    };
+    for name in missing {
+        push_value(array, parsed(&quoted(name, ""))?, false);
+    }
+    let empty = list.len() == 0 && !list.has_comment();
+    if empty && !is_noted(record, field) {
+        record.remove(field);
+    }
+    Ok(())
+}
+
+/// Make the entries about reworded intents the wanted ones. An entry is told
+/// by its intent, and one that stays is left as it is.
+fn set_reworded(file: &mut Table, before: &[Reworded], after: &[Reworded]) -> Result<(), String> {
+    if !file.contains_key(REWORDED) {
+        file.insert(REWORDED, Item::ArrayOfTables(ArrayOfTables::new()));
+        put_in_place(file, REWORDED);
+    }
+    let mut list = List::of(file, REWORDED)?;
+    for (index, old) in before.iter().enumerate().rev() {
+        let Some(new) = after.iter().find(|new| new.intent == old.intent) else {
+            list.remove(index);
+            continue;
+        };
+        list.change(index, |entry| {
+            for (field, old, new) in [("was", &old.was, &new.was), ("as", &old.now, &new.now)] {
+                if old != new {
+                    set_text(entry, field, new.as_deref())?;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    for entry in after.iter().filter(|new| !before.iter().any(|old| old.intent == new.intent)) {
+        let mut fields = vec![];
+        for (field, text) in [
+            ("intent", &entry.intent),
+            ("was", &entry.was),
+            ("as", &entry.now),
+        ] {
+            if let Some(text) = text {
+                fields.push((field, parsed(&quoted(text, ""))?));
+            }
+        }
+        list.push(fields, true)?;
+    }
+    if list.len() == 0 && !list.has_comment() && !is_noted(file, REWORDED) {
+        file.remove(REWORDED);
+    }
+    Ok(())
 }
 
 fn set_relations(record: &mut Table, wanted: &BTreeSet<(String, String)>) -> Result<(), String> {
@@ -473,12 +629,7 @@ fn set_relations(record: &mut Table, wanted: &BTreeSet<(String, String)>) -> Res
     }
     // A record with no relation has no such field, unless a comment is there.
     let empty = list.len() == 0 && !list.has_comment();
-    let noted = record
-        .key(FIELD)
-        .and_then(|key| key.leaf_decor().prefix())
-        .and_then(|space| space.as_str())
-        .is_some_and(|space| space.contains('#'));
-    if empty && !noted {
+    if empty && !is_noted(record, FIELD) {
         record.remove(FIELD);
     }
     Ok(())
@@ -539,7 +690,10 @@ mod tests {
 
     fn content(texts: &[(&'static str, &str)]) -> Content {
         Content {
-            texts: texts.iter().map(|(name, text)| (*name, (*text).to_owned())).collect(),
+            texts: texts
+                .iter()
+                .map(|(name, text)| (*name, Reason::Own((*text).to_owned())))
+                .collect(),
             ..Content::default()
         }
     }

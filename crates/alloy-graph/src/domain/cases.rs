@@ -9,6 +9,7 @@
 //! walk here visits a threat once.
 use super::{
     ClaimKind, ClaimRef, ClaimRow, DomainModel, IntentRef, StandingGroup, StandingKind, T,
+    shared::stands_alone,
 };
 use oxigraph::model::NamedNode;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -144,49 +145,34 @@ impl DomainModel {
         Self::reach(self.cases_of(threat), |next| self.cases_of(next))
     }
 
-    /// True when joining two threats into one would leave links that go in a
-    /// circle. A link straight from one to the other disappears with the
-    /// merge. A way from one to the other through a third threat does not.
-    pub(crate) fn merging_makes_a_circle(&self, one: &NamedNode, other: &NamedNode) -> bool {
-        let joined = [one, other];
-        let outward = joined
-            .into_iter()
-            .flat_map(|end| self.broader_than(end))
-            .filter(|t| !joined.contains(t));
-        let reached = Self::reach(outward, |next| self.broader_than(next));
-        joined.iter().any(|end| reached.contains(end))
-    }
-
-    /// The threats that a threat can be marked as a case of: every threat but
-    /// itself, the ones it is marked with already, and its own cases.
+    /// The threats that a threat can be marked as a case of: every threat that
+    /// stands on its own but itself, the ones it is marked with already, and
+    /// its own cases.
     pub fn possible_broader(&self, threat: &NamedNode) -> Vec<&ClaimRow> {
-        let below = self.all_cases(threat);
-        let linked: HashSet<&NamedNode> = self.broader_than(threat).collect();
-        self.other_threats(threat, &below, &linked)
+        let mut left_out = self.all_cases(threat);
+        left_out.extend(self.broader_than(threat));
+        self.other_threats(threat, &left_out).filter(|row| row.stands_alone).collect()
     }
 
-    /// The threats that can be marked as a case of a threat.
+    /// The threats that can be marked as a case of a threat. There are none
+    /// for a threat in the words of one intent.
     pub fn possible_cases(&self, threat: &NamedNode) -> Vec<&ClaimRow> {
-        let above = self.all_broader(threat);
-        let linked: HashSet<&NamedNode> = self.cases_of(threat).collect();
-        self.other_threats(threat, &above, &linked)
+        if !stands_alone(threat) {
+            return vec![];
+        }
+        let mut left_out = self.all_broader(threat);
+        left_out.extend(self.cases_of(threat));
+        self.other_threats(threat, &left_out).collect()
     }
 
     fn other_threats(
         &self,
         threat: &NamedNode,
-        circular: &HashSet<&NamedNode>,
-        linked: &HashSet<&NamedNode>,
-    ) -> Vec<&ClaimRow> {
-        self.claim_rows()
-            .iter()
-            .filter(|row| {
-                row.kind == ClaimKind::Threat
-                    && row.iri != *threat
-                    && !circular.contains(&row.iri)
-                    && !linked.contains(&row.iri)
-            })
-            .collect()
+        left_out: &HashSet<&NamedNode>,
+    ) -> impl Iterator<Item = &ClaimRow> {
+        self.claim_rows().iter().filter(move |row| {
+            row.kind == ClaimKind::Threat && row.iri != *threat && !left_out.contains(&row.iri)
+        })
     }
 
     /// The intents that guard against a threat directly or through a case at

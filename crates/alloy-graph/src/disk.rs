@@ -15,6 +15,11 @@ pub(crate) fn text(path: &Path) -> Result<Option<String>, Error> {
     }
 }
 
+/// Remove a file. Its folder stays.
+pub(crate) fn remove(path: &Path) -> Result<(), Error> {
+    fs::remove_file(path).map_err(|e| Error::io(path, e))
+}
+
 /// Write a file in one step: whoever reads it finds the old text or the new
 /// one. Its folder is created when needed, and it keeps its permissions.
 pub(crate) fn replace(path: &Path, text: &str) -> Result<(), Error> {

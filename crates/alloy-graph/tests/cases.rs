@@ -1,5 +1,5 @@
-//! Threats that are cases of broader threats: marking them, merging them and
-//! what their pages show.
+//! Threats that are cases of broader threats: marking them, and what their
+//! pages show.
 mod common;
 
 use alloy_graph::{
@@ -72,10 +72,10 @@ fn no_longer(threat: &NamedNode, broader: &NamedNode) -> Command {
     }
 }
 
-fn merge(from: &NamedNode, into: &NamedNode) -> Command {
-    Command::MergeClaims {
-        from: from.clone(),
-        into: into.clone(),
+fn uses(key: &str, claim: &NamedNode) -> Command {
+    Command::UseClaim {
+        intent: intent(key),
+        claim: claim.clone(),
     }
 }
 
@@ -182,7 +182,8 @@ fn only_two_different_threats_are_linked_once_and_never_in_a_circle() {
     assert_eq!(world.refusal(case(&broad, &broad)), "A threat cannot be a case of itself.");
 
     world.apply(case(&middle, &broad));
-    world.apply(case(&threat(GENERAL), &middle));
+    let narrow = world.new_threat("The rules are spread over many files.");
+    world.apply(case(&narrow, &middle));
     assert_eq!(
         world.refusal(case(&middle, &broad)),
         format!("'{MIDDLE}' is already a case of '{BROAD}'.")
@@ -193,8 +194,10 @@ fn only_two_different_threats_are_linked_once_and_never_in_a_circle() {
         format!("'{MIDDLE}' is already a case of '{BROAD}', so this would go in a circle.")
     );
     assert_eq!(
-        world.refusal(case(&broad, &threat(GENERAL))),
-        format!("'{TANGLED}' is already a case of '{BROAD}', so this would go in a circle.")
+        world.refusal(case(&broad, &narrow)),
+        format!(
+            "'The rules are spread over many files.' is already a case of '{BROAD}', so this would go in a circle."
+        )
     );
 }
 
@@ -203,6 +206,7 @@ fn the_choices_offered_are_the_ones_the_command_takes() {
     let mut world = World::new();
     let broad = world.new_threat(BROAD);
     let middle = world.new_threat(MIDDLE);
+    world.new_threat("Nobody dares to touch it.");
     world.apply(case(&middle, &broad));
     world.apply(case(&threat(GENERAL), &middle));
     let model = world.model();
@@ -216,91 +220,79 @@ fn the_choices_offered_are_the_ones_the_command_takes() {
             assert_eq!(offered, taken, "{command:?}");
         }
     }
-    assert_eq!(model.possible_broader(&middle).len(), 2);
+    // Nothing can be a case of a threat in the words of one intent.
+    assert!(model.possible_cases(&threat(GENERAL)).is_empty());
+    assert_eq!(
+        model.possible_broader(&middle).iter().map(|row| &row.text).collect::<Vec<_>>(),
+        ["Nobody dares to touch it."]
+    );
+    assert_eq!(
+        world.refusal(case(&middle, &threat(RUST))),
+        format!(
+            "'{LEAKS}' is in the words of one intent, and nothing can be a case of that. Share those words first."
+        )
+    );
 }
 
-// Merging.
+// Using a claim that stands on its own in place of a threat with links.
 
 #[test]
-fn a_merge_carries_the_links_at_both_ends_once() {
+fn what_an_intents_threat_is_a_case_of_goes_to_the_claim_it_uses() {
     let mut world = World::new();
     let broad = world.new_threat(BROAD);
-    let from = world.new_threat("First wording.");
-    let into = world.new_threat("Second wording.");
-    // Both are a case of the broad threat, and each has a case of its own
-    // and one they share.
-    world.apply(case(&from, &broad));
-    world.apply(case(&into, &broad));
-    world.apply(case(&threat(GENERAL), &from));
-    world.apply(case(&threat(RUST), &from));
-    world.apply(case(&threat(RUST), &into));
-    world.apply(merge(&from, &into));
+    let middle = world.new_threat(MIDDLE);
+    let shared = world.new_threat("A change breaks something far away.");
+    world.apply(case(&shared, &broad));
+    world.apply(case(&threat(GENERAL), &broad));
+    world.apply(case(&threat(GENERAL), &middle));
+    world.apply(uses(GENERAL, &shared));
 
-    assert_eq!(world.told(), ["Merged 'First wording.' into 'Second wording.'"]);
-    assert_eq!(texts(&world.view(&into).broader), [BROAD]);
-    let cases = world.view(&into).cases;
-    assert_eq!(texts(cases.iter().map(|case| &case.claim)), [LEAKS, TANGLED]);
     assert_eq!(
-        texts(world.view(&broad).cases.iter().map(|case| &case.claim)),
-        ["Second wording."]
+        world.told(),
+        [
+            "'Isolate the functional core' now uses the shared threat 'A change breaks something far away.'"
+        ]
+    );
+    assert_eq!(texts(&world.view(&shared).broader), [MIDDLE, BROAD]);
+    assert_eq!(world.view(&broad).cases.len(), 1);
+    assert_eq!(world.links(), 2);
+
+    // And they stay with the intent when it has words of its own again.
+    world.apply(Command::UseOwnWords {
+        intent: intent(GENERAL),
+        kind: ClaimKind::Threat,
+        text: TANGLED.into(),
+    });
+    assert_eq!(texts(&world.view(&threat(GENERAL)).broader), [MIDDLE, BROAD]);
+    assert_eq!(
+        world.told()[0],
+        format!("Gave 'Isolate the functional core' words of its own again: '{TANGLED}'")
     );
 }
 
 #[test]
-fn merging_a_case_into_its_broader_threat_leaves_no_link_to_itself() {
+fn an_intent_that_uses_its_own_broader_threat_leaves_no_link_to_itself() {
     let mut world = World::new();
     let broad = world.new_threat(BROAD);
     world.apply(case(&threat(GENERAL), &broad));
-    let mut other_way = World::new();
-    let other_broad = other_way.new_threat(BROAD);
-    other_way.apply(case(&threat(GENERAL), &other_broad));
-
-    world.apply(merge(&threat(GENERAL), &broad));
-    other_way.apply(merge(&other_broad, &threat(GENERAL)));
-    for (world, kept) in [(&world, &broad), (&other_way, &threat(GENERAL))] {
-        let view = world.view(kept);
-        assert!(view.broader.is_empty() && view.cases.is_empty());
-        assert_eq!(world.links(), 0);
-        assert_eq!(world.told().len(), 1);
-    }
+    world.apply(uses(GENERAL, &broad));
+    let view = world.view(&broad);
+    assert!(view.broader.is_empty() && view.cases.is_empty());
+    assert_eq!(view.guarded_by.len(), 1);
+    assert_eq!(world.links(), 0);
 }
 
 #[test]
-fn a_merge_that_would_go_in_a_circle_is_refused_both_ways() {
+fn using_a_claim_that_would_make_a_circle_is_refused() {
     let mut world = World::new();
     let broad = world.new_threat(BROAD);
     let middle = world.new_threat(MIDDLE);
     world.apply(case(&middle, &broad));
     world.apply(case(&threat(GENERAL), &middle));
-    // A link straight from one to the other does not make up for the way
-    // round by the middle one.
-    world.apply(case(&threat(GENERAL), &broad));
     assert_eq!(
-        world.refusal(merge(&threat(GENERAL), &broad)),
-        format!(
-            "One of '{TANGLED}' and '{BROAD}' is a case of the other by way of a third threat, so merging them would go in a circle."
-        )
+        world.refusal(uses(GENERAL, &broad)),
+        format!("'{MIDDLE}' is already a case of '{BROAD}', so this would go in a circle.")
     );
-    assert!(world.refusal(merge(&broad, &threat(GENERAL))).contains("go in a circle"));
-}
-
-#[test]
-fn a_linked_threat_is_not_merged_into_an_expectation() {
-    let mut world = World::new();
-    let broad = world.new_threat(BROAD);
-    world.apply(case(&threat(GENERAL), &broad));
-    for linked in [(&threat(GENERAL), TANGLED), (&broad, BROAD)] {
-        assert_eq!(
-            world.refusal(merge(linked.0, &expectation())),
-            format!(
-                "'{}' is linked to a broader threat or to a case of it, and '{EXPECTATION}' is an expectation. Remove those links first.",
-                linked.1
-            )
-        );
-    }
-    // The other way round the links stay on a threat.
-    world.apply(merge(&expectation(), &broad));
-    assert_eq!(world.view(&broad).cases.len(), 1);
 }
 
 // The read model.
@@ -451,7 +443,7 @@ fn a_link_between_threats_is_not_a_change_to_the_intents_that_rest_on_them() {
     let before: Vec<_> =
         [GENERAL, RUST].map(|key| world.model().intent_fingerprint(&intent(key))).into();
     world.apply(case(&threat(GENERAL), &broad));
-    world.apply(case(&threat(RUST), &threat(GENERAL)));
+    world.apply(case(&threat(RUST), &broad));
     let after: Vec<_> =
         [GENERAL, RUST].map(|key| world.model().intent_fingerprint(&intent(key))).into();
     assert!(before.iter().all(Option::is_some));

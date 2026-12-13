@@ -640,6 +640,45 @@ fn the_catalogue_is_read_from_its_commit_unless_its_files_are_asked_for() {
 }
 
 #[test]
+fn a_reason_that_intents_share_reads_as_one_in_their_own_words() {
+    let world = World::described();
+    let words = "Nobody can tell what went wrong.";
+    let review =
+        "evidence = [{ type = \"static-check\", language = \"rust\", run = \"checks/pass.sh\" }]";
+    let teach = |threat: &str| {
+        world.teach(&[("team/rust/told", &format!("{threat}\n{review}"))]);
+    };
+    teach(&format!("threat = \"{words}\""));
+    world.ok(&["check", "--apply"]);
+    let standing = |world: &World| {
+        let (_, report) = world.json(&["status"]);
+        report["intents"].clone()
+    };
+    let before = (world.ok(&["show", "told"]), standing(&world));
+    assert!(before.0.contains(words), "{}", before.0);
+
+    let claim = |text: &str| {
+        let file = world.catalogue().join("claims/telling/nobody-can-tell.toml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let entry = format!(
+            "[[reworded]]\nintent = \"team/rust/told\"\nwas = \"{words}\"\nas = \"{words}\"\n"
+        );
+        fs::write(file, format!("kind = \"threat\"\ntext = \"{text}\"\n\n{entry}")).unwrap();
+    };
+    claim(words);
+    // A claim file is a part of the catalogue that is read from its commit.
+    let output = world.run(&["status"]);
+    assert!(said(&output.stderr).contains("changes that are not committed"), "{output:?}");
+    teach("threat = { claim = \"telling/nobody-can-tell\" }");
+    assert_eq!((world.ok(&["show", "told"]), standing(&world)), before);
+
+    claim("Nobody can tell anything.");
+    commit(&world.catalogue(), "Say more");
+    assert!(world.ok(&["show", "told"]).contains("Nobody can tell anything."));
+    assert_ne!(standing(&world), before.1);
+}
+
+#[test]
 fn a_damaged_copy_in_the_cache_is_written_again() {
     let world = World::described();
     world.ok(&["check"]);

@@ -23,7 +23,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   its local intents, its observations with their measures and findings, and its
   agents are written to the open repository's `.intent/codebase.ttl`,
   `.intent/intents.ttl` and `.intent/observations.ttl`. Statements about a shared
-  intent are written to its record in the catalogue, `intents/<key>.toml`. An edit
+  intent are written to its record in the catalogue, `intents/<key>.toml`, and those
+  about a claim that stands on its own to its file, `claims/<key>.toml`. An edit
   that neither has a place for is refused. There is no third home. Git is the history
   of both: do not add a journal, a list of saved edits or an undo of a saved edit.
 - `GraphStore::commit` is the one way to save. It works out every file first, and
@@ -57,12 +58,14 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   `catalogue::examine`. Do not write a second set. A problem that was there before does
   not stop an edit of something else.
 - Only a catalogue that was opened as working files can be changed (`Inputs::editable`).
-  Only `.toml` records below the catalogue's `intents/` are written, and never through
-  a link that leads out of it.
-- A record holds one threat, one expectation and one tradeoff, each its own. So it has
-  no place for a claim that two intents share, a claim that no intent holds, another
-  kind for a claim, a merge, support or a contest, two claims marked as the same idea,
-  or a case of a broader threat. Do not add a field for one of these without asking.
+  Only `.toml` files below the catalogue's `intents/` and `claims/` are written or
+  removed, and never through a link that leads out of them. A claim file is the one
+  kind of file that can be removed.
+- An intent has one threat, one expectation and one tradeoff: its own, or one that
+  stands on its own. The files have no place for a second one of a kind, for a claim
+  that no intent holds and that has no file, for another kind for a claim, for a link to
+  the claim of another intent, or for support or a contest. Do not add a field for one
+  of these without asking.
 - **Evidence is named by its place in the file.** When one is removed, those after it
   get the next lower number, as they do when a person deletes the lines. An
   observation that is there already keeps the number it was written with, so it can
@@ -71,6 +74,60 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   gets the new numbers.
 - The key of a new intent is the name that the projection gives its file, so a decision
   about it can be in the same save. Renaming a record is not supported.
+
+### Claims that stand on their own
+
+Stacey Vetzal was asked whether a threat can be a case of a broader one and two intents
+can share a reason. She answered on 2026-12-12: "Yes, let the catalogue files link
+reasons". That licenses the fields below and no others.
+
+A claim that stands on its own has a file, `claims/<folder>/<slug>.toml`, beside
+`intents/`. Its key is the path under `claims/` without `.toml`.
+
+```toml
+kind = "threat" # or expectation, or tradeoff
+text = "A reader cannot tell what the code is for."
+case_of = ["comprehension/understanding"] # only on a threat: broader threats, by key
+
+[[reworded]] # an intent whose own words this claim took the place of
+intent = "team/rust/say-why"
+was = "Nobody knows why the code is as it is." # the words it had
+as = "A reader cannot tell what the code is for." # the words of this claim at that moment
+```
+
+A record gives each reason in its own words, or names a claim file of that kind:
+
+```toml
+threat = "Nobody knows why the code is as it is."
+threat_case_of = ["comprehension/purpose"] # its own threat is a case of these
+
+threat = { claim = "comprehension/purpose" } # or it rests on this claim file
+```
+
+- A catalogue needs no `claims/`. Without it, every record means what it meant.
+- `threat_case_of` goes with a threat in the record's own words. A claim file says
+  itself what it is a case of. Only a claim file has cases.
+- The name of a claim file in the graph starts with `claims`:
+  `claims/comprehension/purpose.toml` is `claim:claims.comprehension.purpose`. An
+  intent's own claim is `claim:<intent key>.<field>`. To keep the two apart, no intent
+  can have `claims` as its first folder. `vocab::shared_claim` makes the name and
+  `vocab::shared_claim_key` reads it. A claim file has to be in a folder.
+- **Using a claim file says that the old words and the words of the claim mean the same.**
+  The `[[reworded]]` entry keeps both, also when the two texts are equal, because the
+  name of a claim is a part of what an intent asks. A check made on the old words then
+  still counts, for as long as the claim says what `as` says. Edit the text of the claim
+  and every intent that uses it reads as changed. Entries are projected to what a merge
+  states, so there is one rule, in `domain/asked.rs`.
+- An entry covers the intent's own words only. A check that was made while the intent
+  used one claim does not carry over to another claim, or to words of its own.
+- An entry is for an intent that uses the claim now. One for an intent that has words of
+  its own again, or uses another claim, is a problem in `catalogue::examine`: it says
+  nothing that is so, and it would count again unseen if the intent came back. The
+  library takes the entry out when it gives an intent its own words.
+- A claim file that nothing uses is not a problem. A person can write the broad threats
+  first. It can be removed when no intent uses it and no threat is a case of it.
+- A record that names a claim file that is not there or cannot be read is reported. It is
+  read without that reason, and everything else still loads.
 
 ### Names
 
@@ -122,15 +179,20 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   is left out, and do not add to it without asking.
 - She decided that a pure rewording does not count as "Intent changed", because
   the code has no new target to meet. That is all she decided. The library reads
-  it this way: a merge of two claims of the same kind is a rewording, for their
-  texts as they stood at the merge, and an edit of a claim's text is a change.
+  it this way: an intent that uses a claim file in place of its own words is
+  reworded, for the two texts as they stood at that moment, and an edit of a claim's
+  text is a change. The same holds for a merge of two claims of the same kind that a
+  codebase's records have.
   Recorded fingerprints are never rewritten and `intent_fingerprint` does not
   hide a merge. The comparison is in `domain/asked.rs`, and the standing and
   `o:heldBefore` both use it. Do not compare two intent fingerprints anywhere
   else.
-- A merged claim keeps `k:wordingAtMerge` and `k:rewordedAs`, and has no kind
-  and no `k:statement`. Do not give it back its `k:statement`: one that is there
-  means that its catalogue record changed after the merge.
+- A claim whose place another took keeps `k:wordingAtMerge` and `k:rewordedAs`, and has
+  no kind and no `k:statement`. Do not give it back its `k:statement`: one that is
+  there means that its record got words of its own after that.
+- The search for an earlier form of an intent leaves out the old words of other
+  intents. A claim that a hundred intents use has a hundred of them, and they say
+  nothing about this one.
 - An edit to one intent changes how that intent stands and no other. An
   observation is stale only when the check code changed (`checks/`), never
   because an intent record did. Do not put intent records back into a
@@ -261,7 +323,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   `edit` (the edits that are not saved yet), `store` (building and saving, and
   `query` and `export`, which only tests use), `repository` (a repository's Turtle
   records), `catalogue_files` (what an edit makes of the catalogue's records),
-  `record_text` (changing a field of a record and nothing else), `disk` (replacing a
+  `claim_files` (what a claim file says, and TOML to RDF for it),
+  `record_text` (changing a field of a file and nothing else), `disk` (replacing a
   file whole),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
   that reads them), `env` (injected effects), `ecosystems` (the projects of a
@@ -269,7 +332,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   catalogue) and `domain`.
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still
-  counts, `cases` for broader threats, `new_intent` for the name and the fields of a
+  counts, `cases` for broader threats, `shared` for the claims that stand on their own,
+  `new_intent` for the name and the fields of a
   new record, `check` for recording what checks found, `resolve` for settling "next
   after" pointers, `without_record` for the intents that are for a codebase and
   that nothing is recorded about, and `guidance` for what was decided, as guidance

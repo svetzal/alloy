@@ -14,7 +14,8 @@
 use super::{
     ClaimKind, Decision, DomainModel, Measure, MeasureValue, Method, Outcome, StandingKind, Status,
     T,
-    new_intent::{self, EvidenceInput, NewIntent},
+    new_intent::{EvidenceInput, NewIntent},
+    shared::NewClaim,
 };
 use crate::{
     Revision,
@@ -430,13 +431,52 @@ pub enum Command {
         /// The new statement.
         text: String,
     },
+    /// Start a claim that stands on its own, for intents to use and for
+    /// threats to be cases of.
+    CreateClaim(Box<NewClaim>),
+    /// Make a claim that stands on its own of the words that one intent has,
+    /// and have that intent use it. It says that the words of the others mean
+    /// the same, so that an intent checked on its old words is not changed.
+    ShareClaim {
+        /// The claim in the words of one intent.
+        claim: NamedNode,
+        /// The path of the new file under `claims/`, without `.toml`.
+        key: String,
+        /// The claims of other intents that are to use it as well.
+        with: Vec<NamedNode>,
+    },
+    /// Have an intent use a claim that stands on its own in place of what it
+    /// has of that kind. It says that the two texts mean the same as they
+    /// stand: an intent checked on its old words is not changed by it.
+    UseClaim {
+        /// The intent.
+        intent: NamedNode,
+        /// The claim that stands on its own.
+        claim: NamedNode,
+    },
+    /// Give an intent words of its own again in place of a claim that stands
+    /// on its own. [`DomainModel::earlier_words`] has the ones it had.
+    UseOwnWords {
+        /// The intent.
+        intent: NamedNode,
+        /// Which of its claims.
+        kind: ClaimKind,
+        /// The words.
+        text: String,
+    },
+    /// Remove a claim that stands on its own. It is refused while an intent
+    /// uses it or a threat is a case of it.
+    RemoveClaim {
+        /// The claim.
+        claim: NamedNode,
+    },
     /// Mark a threat as a case of a broader threat: one way the broader
     /// threat comes about. A threat can be a case of several. It is
     /// knowledge about the threat. It says nothing about an intent.
     MarkCaseOf {
         /// The narrower threat, which is what the statement is about.
         threat: NamedNode,
-        /// The broader threat.
+        /// The broader threat, which stands on its own.
         broader: NamedNode,
     },
     /// Undo [`Command::MarkCaseOf`]. Both threats stay.
@@ -445,17 +485,6 @@ pub enum Command {
         threat: NamedNode,
         /// The broader threat.
         broader: NamedNode,
-    },
-    /// Merge one claim into another. Every intent that rests on or accepts
-    /// the first then rests on or accepts the second, and the first is gone.
-    /// Merging two claims of the same kind says that their texts, as they
-    /// stand, say the same thing: an intent checked on the first is not
-    /// changed by it.
-    MergeClaims {
-        /// The claim that goes away.
-        from: NamedNode,
-        /// The claim that stays.
-        into: NamedNode,
     },
     /// Set the status and the confidence of an intent. `None` clears the
     /// value.
@@ -550,11 +579,11 @@ pub enum Command {
     },
 }
 
-fn refuse<T>(message: impl Into<String>) -> Result<T, Error> {
+pub(super) fn refuse<T>(message: impl Into<String>) -> Result<T, Error> {
     Err(Error::Command(message.into()))
 }
 
-fn text_literal(value: &str) -> Term {
+pub(super) fn text_literal(value: &str) -> Term {
     Literal::new_simple_literal(value).into()
 }
 
@@ -582,7 +611,7 @@ fn in_place_of(old: &Term, new: Term) -> Term {
     }
 }
 
-fn required_text(text: &str, what: &str) -> Result<String, Error> {
+pub(super) fn required_text(text: &str, what: &str) -> Result<String, Error> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         refuse(format!("{what} cannot be empty."))
@@ -600,8 +629,8 @@ fn check_confidence(confidence: Option<f64>) -> Result<(), Error> {
 
 const NO_CODEBASE: &str = "No repository is open, so there is nowhere to record this.";
 
-struct Stager<'a> {
-    model: &'a DomainModel,
+pub(super) struct Stager<'a> {
+    pub(super) model: &'a DomainModel,
     ids: &'a dyn IdSource,
     draft: Draft,
     /// The codebase's own intent this command created, which the model does
@@ -610,7 +639,12 @@ struct Stager<'a> {
 }
 
 impl Stager<'_> {
-    fn add(&mut self, subject: &NamedNode, predicate: &NamedNode, object: impl Into<Term>) {
+    pub(super) fn add(
+        &mut self,
+        subject: &NamedNode,
+        predicate: &NamedNode,
+        object: impl Into<Term>,
+    ) {
         self.draft.stage_add(Statement {
             subject: subject.clone(),
             predicate: predicate.clone(),
@@ -618,7 +652,12 @@ impl Stager<'_> {
         });
     }
 
-    fn remove(&mut self, subject: &NamedNode, predicate: &NamedNode, object: impl Into<Term>) {
+    pub(super) fn remove(
+        &mut self,
+        subject: &NamedNode,
+        predicate: &NamedNode,
+        object: impl Into<Term>,
+    ) {
         self.draft.stage_remove(Statement {
             subject: subject.clone(),
             predicate: predicate.clone(),
@@ -627,7 +666,7 @@ impl Stager<'_> {
     }
 
     /// Remove every value of a property, then add the new one when given.
-    fn set(&mut self, subject: &NamedNode, predicate: &NamedNode, value: Option<Term>) {
+    pub(super) fn set(&mut self, subject: &NamedNode, predicate: &NamedNode, value: Option<Term>) {
         let current: Vec<Term> =
             self.model.objects(subject, predicate).map(|fact| fact.object.clone()).collect();
         let value = value.map(|new| match current.as_slice() {
@@ -649,7 +688,7 @@ impl Stager<'_> {
     }
 
     /// Remove everything said about a resource.
-    fn erase(&mut self, subject: &NamedNode) {
+    pub(super) fn erase(&mut self, subject: &NamedNode) {
         erase(self.model, subject, &mut self.draft);
     }
 
@@ -671,7 +710,7 @@ impl Stager<'_> {
 
     /// The key of the record that holds an intent. `None` when the intent is
     /// the codebase's own.
-    fn record_key(&self, intent: &NamedNode) -> Option<String> {
+    pub(super) fn record_key(&self, intent: &NamedNode) -> Option<String> {
         let local = self.fresh_local.as_ref() == Some(intent) || self.model.is_local(intent);
         vocab::key(intent, Kind::Intent).filter(|_| !local)
     }
@@ -749,7 +788,7 @@ impl Stager<'_> {
             (ClaimKind::Cost, &new.tradeoff, &T.accepts, "What it costs"),
         ] {
             let text = required_text(text, what)?;
-            let claim = new_intent::claim_of(&new.key, kind);
+            let claim = projection::own_claim(&new.key, kind);
             self.state_claim(&claim, &text, kind);
             self.add(&intent, link, claim);
         }
@@ -893,7 +932,7 @@ impl Stager<'_> {
         Ok(())
     }
 
-    fn intent(&self, iri: &NamedNode) -> Result<String, Error> {
+    pub(super) fn intent(&self, iri: &NamedNode) -> Result<String, Error> {
         if self.model.is_intent(iri) {
             Ok(self.model.title(iri))
         } else {
@@ -901,14 +940,19 @@ impl Stager<'_> {
         }
     }
 
-    fn claim(&self, iri: &NamedNode) -> Result<(ClaimKind, String), Error> {
+    pub(super) fn claim(&self, iri: &NamedNode) -> Result<(ClaimKind, String), Error> {
         match self.model.claim_kind(iri) {
             Some(kind) => Ok((kind, self.model.claim_text(iri))),
             None => refuse("That is not a claim."),
         }
     }
 
-    fn linked(&self, subject: &NamedNode, predicate: &NamedNode, object: &NamedNode) -> bool {
+    pub(super) fn linked(
+        &self,
+        subject: &NamedNode,
+        predicate: &NamedNode,
+        object: &NamedNode,
+    ) -> bool {
         self.model.nodes(subject, predicate).any(|node| node == object)
     }
 
@@ -925,22 +969,21 @@ impl Stager<'_> {
             None => self.mint_for(Kind::Claim, home),
             // A record has one field for each kind of claim.
             Some(key) => {
-                let claim = new_intent::claim_of(&key, kind);
-                if self.model.claim_kind(&claim).is_some() {
+                if self.model.claim_of_intent(home, kind).is_some() {
                     return refuse(format!(
                         "'{}' has {} already, and a record of the catalogue holds one. Change the text of that one.",
                         self.model.title(home),
                         kind.noun()
                     ));
                 }
-                claim
+                projection::own_claim(&key, kind)
             }
         };
         self.state_claim(&claim, &text, kind);
         Ok(claim)
     }
 
-    fn state_claim(&mut self, claim: &NamedNode, text: &str, kind: ClaimKind) {
+    pub(super) fn state_claim(&mut self, claim: &NamedNode, text: &str, kind: ClaimKind) {
         self.add(claim, &T.rdf_type, kind.class());
         self.add(claim, &T.statement, text_literal(text));
     }
@@ -1016,106 +1059,6 @@ impl Stager<'_> {
             }
         }
         self.set(intent, &T.specializes, parent.map(|parent| parent.clone().into()));
-        Ok(())
-    }
-
-    /// True when the claim is a case of something or something is a case of
-    /// it.
-    fn in_a_family(&self, claim: &NamedNode) -> bool {
-        self.model.nodes(claim, &T.case_of).next().is_some()
-            || self.model.pointing(claim, &T.case_of).next().is_some()
-    }
-
-    fn mark_case_of(&mut self, threat: &NamedNode, broader: &NamedNode) -> Result<(), Error> {
-        let (kind, text) = self.claim(threat)?;
-        let (broader_kind, broader_text) = self.claim(broader)?;
-        for (kind, text) in [(kind, &text), (broader_kind, &broader_text)] {
-            if kind != ClaimKind::Threat {
-                return refuse(format!(
-                    "Only a threat can be a case of another threat. '{text}' is {}.",
-                    kind.noun()
-                ));
-            }
-        }
-        if threat == broader {
-            return refuse("A threat cannot be a case of itself.");
-        }
-        if self.linked(threat, &T.case_of, broader) {
-            return refuse(format!("'{text}' is already a case of '{broader_text}'."));
-        }
-        if self.model.all_broader(broader).contains(threat) {
-            return refuse(format!(
-                "'{broader_text}' is already a case of '{text}', so this would go in a circle."
-            ));
-        }
-        self.add(threat, &T.case_of, broader.clone());
-        Ok(())
-    }
-
-    fn merge(&mut self, from: &NamedNode, into: &NamedNode) -> Result<(), Error> {
-        let (from_kind, from_text) = self.claim(from)?;
-        let (into_kind, into_text) = self.claim(into)?;
-        if from == into {
-            return refuse("A claim cannot be merged into itself.");
-        }
-        if (from_kind == ClaimKind::Cost) != (into_kind == ClaimKind::Cost) {
-            return refuse("A cost can only be merged into another cost.");
-        }
-        if into_kind != ClaimKind::Threat && self.in_a_family(from) {
-            return refuse(format!(
-                "'{from_text}' is linked to a broader threat or to a case of it, and '{into_text}' is {}. Remove those links first.",
-                into_kind.noun()
-            ));
-        }
-        if self.model.merging_makes_a_circle(from, into) {
-            return refuse(format!(
-                "One of '{from_text}' and '{into_text}' is a case of the other by way of a third threat, so merging them would go in a circle."
-            ));
-        }
-        // Everything that pointed at the first claim points at the second.
-        for (subject, predicate) in self.model.incoming(from).to_vec() {
-            self.remove(&subject, &predicate, from.clone());
-            if subject != *into && subject != *from && !self.linked(&subject, &predicate, into) {
-                self.add(&subject, &predicate, into.clone());
-            }
-        }
-        // What the first claim said about itself moves across, apart from its
-        // own text and kind.
-        let facts: Vec<(NamedNode, Term)> = self
-            .model
-            .facts(from)
-            .iter()
-            .map(|fact| (fact.predicate.clone(), fact.object.clone()))
-            .collect();
-        for (predicate, object) in facts {
-            let carries = [
-                &T.supported_by,
-                &T.contested_by,
-                &T.case_of,
-                &T.close_match,
-                &T.replaces,
-            ]
-            .contains(&&predicate);
-            let already = self.model.objects(into, &predicate).any(|fact| fact.object == object);
-            let to_itself = [from, into].iter().any(|end| object == Term::from((*end).clone()));
-            if carries && !to_itself && !already {
-                self.add(into, &predicate, object.clone());
-            }
-            self.remove(from, &predicate, object);
-        }
-        self.add(into, &T.replaces, from.clone());
-        // Two claims of one kind say the same thing when they are merged, in
-        // the words they have now. Keep both texts, so that a check of an
-        // intent on the first is known to be a check of what it asks on the
-        // second, for as long as the second says this.
-        if from_kind == into_kind {
-            let text = |claim| self.model.objects(claim, &T.statement).next();
-            if let (Some(old), Some(new)) = (text(from), text(into)) {
-                let (old, new) = (old.object.clone(), new.object.clone());
-                self.add(from, &T.wording_at_merge, old);
-                self.add(from, &T.reworded_as, new);
-            }
-        }
         Ok(())
     }
 
@@ -1236,15 +1179,16 @@ impl Stager<'_> {
                 self.set(claim, &T.statement, Some(text_literal(&text)));
             }
             Command::MarkCaseOf { threat, broader } => self.mark_case_of(threat, broader)?,
-            Command::UnmarkCaseOf { threat, broader } => {
-                let (_, text) = self.claim(threat)?;
-                let (_, broader_text) = self.claim(broader)?;
-                if !self.linked(threat, &T.case_of, broader) {
-                    return refuse(format!("'{text}' is not a case of '{broader_text}'."));
-                }
-                self.remove(threat, &T.case_of, broader.clone());
+            Command::UnmarkCaseOf { threat, broader } => self.unmark_case_of(threat, broader)?,
+            Command::CreateClaim(new) => return self.create_claim(new).map(Some),
+            Command::ShareClaim { claim, key, with } => {
+                return self.share_claim(claim, key, with).map(Some);
             }
-            Command::MergeClaims { from, into } => self.merge(from, into)?,
+            Command::UseClaim { intent, claim } => self.use_claim(intent, claim)?,
+            Command::UseOwnWords { intent, kind, text } => {
+                return self.use_own_words(intent, *kind, text).map(Some);
+            }
+            Command::RemoveClaim { claim } => self.remove_claim(claim)?,
             Command::SetStatus {
                 intent,
                 status,

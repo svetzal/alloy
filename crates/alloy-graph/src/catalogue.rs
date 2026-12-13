@@ -1,15 +1,21 @@
-//! Whether a catalogue can be used: every problem in its records, in its
-//! `ecosystems.toml` and in the checks that its records name.
+//! Whether a catalogue can be used: every problem in its records, in its claim
+//! files, in its `ecosystems.toml` and in the checks that its records name.
 //!
 //! This uses the types and the rules that the rest of the library reads a
 //! catalogue with, so that what is found sound here is what can be used. It
 //! only reads, and it runs no check.
 use crate::{
-    domain::{Status, folders_of_key},
+    claim_files::{self, CASE_OF, ClaimFile},
+    domain::{ClaimKind, Status, folders_of_key},
     ecosystems::{self, Declared},
     error::Error,
-    projection::{self, Evidence, Record, SPECIALIZES, TARGET},
+    projection::{
+        self, CLAIM, CLAIM_TARGET, CatalogueFile, Evidence, Reason, Record, SPECIALIZES, TARGET,
+        THREAT_CASE_OF,
+    },
+    vocab,
 };
+use serde::de::DeserializeOwned;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
@@ -36,6 +42,8 @@ pub struct Problem {
 pub struct Examined {
     /// The number of record files.
     pub records: usize,
+    /// The number of files that hold a claim of their own.
+    pub claims: usize,
     /// The number of checks that the records name.
     pub checks: usize,
     /// The number of ecosystems that are declared.
@@ -67,7 +75,7 @@ impl Fault {
     }
 
     /// A fault of a file as a whole.
-    fn of_file(what: impl Into<String>, fix: impl Into<String>) -> Self {
+    pub(crate) fn of_file(what: impl Into<String>, fix: impl Into<String>) -> Self {
         Self {
             field: None,
             what: what.into(),
@@ -171,17 +179,17 @@ pub fn examine(root: &Path) -> Result<Examined, Error> {
             root.display()
         )));
     }
-    let records: Vec<(String, Result<String, String>)> = projection::record_files(&root)?
+    let files: Texts = projection::catalogue_files(&root)?
         .into_iter()
-        .map(|(key, path)| (key, fs::read_to_string(path).map_err(|error| error.to_string())))
+        .map(|(file, path)| (file, fs::read_to_string(path).map_err(|error| error.to_string())))
         .collect();
-    if records.is_empty() {
+    if !files.keys().any(|file| matches!(file, CatalogueFile::Intent(_))) {
         return Err(Error::Reading(format!(
             "the catalogue in {} has no records. They are the TOML files in its intents folder",
             root.display()
         )));
     }
-    Ok(look_at(&records, declaration(&root), &|run| check_fault(&root, run)))
+    Ok(look_at(&files, declaration(&root), &|run| check_fault(&root, run)))
 }
 
 /// The declaration of ecosystems as it is on disk, when there is one.
@@ -193,21 +201,18 @@ fn declaration(root: &Path) -> Option<Text> {
     }
 }
 
-/// The problems that a catalogue has with the records of `after` and not with
+/// The problems that a catalogue has with the files of `after` and not with
 /// those of `before`. One that only moved to another entry of its list is not
 /// new.
 pub(crate) fn new_problems(
     root: &Path,
-    before: &BTreeMap<String, Text>,
-    after: &BTreeMap<String, Text>,
+    before: &Texts,
+    after: &Texts,
 ) -> Result<Vec<Problem>, Error> {
     let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
     let declared = declaration(&root);
-    let problems = |records: &BTreeMap<String, Text>| {
-        let records: Vec<(String, Text)> =
-            records.iter().map(|(key, text)| (key.clone(), text.clone())).collect();
-        look_at(&records, declared.clone(), &|run| check_fault(&root, run)).problems
-    };
+    let problems =
+        |files: &Texts| look_at(files, declared.clone(), &|run| check_fault(&root, run)).problems;
     let same = |one: &Problem, other: &Problem| {
         let unnumbered = |problem: &Problem| {
             problem
@@ -234,6 +239,9 @@ pub(crate) fn new_problems(
 /// A text, or why it cannot be read.
 pub(crate) type Text = Result<String, String>;
 
+/// The text of each file of a catalogue as it was read, or why it was not.
+pub(crate) type Texts = BTreeMap<CatalogueFile, Text>;
+
 fn unreadable(why: &str) -> Fault {
     Fault::of_file(
         format!("It cannot be read: {}", plain(why)),
@@ -241,24 +249,38 @@ fn unreadable(why: &str) -> Fault {
     )
 }
 
-/// What is wrong with these records and this declaration of ecosystems.
+/// What is wrong with these files and this declaration of ecosystems.
 fn look_at(
-    records: &[(String, Text)],
+    files: &Texts,
     ecosystems: Option<Text>,
     check_fault: &dyn Fn(&str) -> Option<(String, String)>,
 ) -> Examined {
     let mut found: Vec<(String, Fault)> = vec![];
     let mut read: Vec<(&str, Record)> = vec![];
-    for (key, text) in records {
-        let (record, faults) = match text {
-            Ok(text) => read_record(text),
-            Err(why) => (None, vec![unreadable(why)]),
+    let mut claims = Claims::default();
+    let mut keys: BTreeSet<&str> = BTreeSet::new();
+    for (file, text) in files {
+        let faults = match file {
+            CatalogueFile::Intent(key) => {
+                keys.insert(key);
+                let (record, faults) = match text {
+                    Ok(text) => read_record(text),
+                    Err(why) => (None, vec![unreadable(why)]),
+                };
+                read.extend(record.map(|record| (key.as_str(), record)));
+                faults
+            }
+            CatalogueFile::Claim(key) => {
+                let (claim, faults) = match text {
+                    Ok(text) => read_claim(key, text),
+                    Err(why) => (None, vec![unreadable(why)]),
+                };
+                claims.files.insert(key, claim);
+                faults
+            }
         };
-        found.extend(faults.into_iter().map(|fault| (projection::record_path(key), fault)));
-        read.extend(record.map(|record| (key.as_str(), record)));
+        found.extend(faults.into_iter().map(|fault| (file.path(), fault)));
     }
-
-    let keys: BTreeSet<&str> = records.iter().map(|(key, _)| key.as_str()).collect();
     let in_declaration = |fault| (ecosystems::FILE.to_owned(), fault);
     let declared = match ecosystems {
         None => {
@@ -288,6 +310,16 @@ fn look_at(
             found.extend(faults.map(|fault| (projection::record_path(key), fault)));
         }
     }
+    let users: BTreeMap<&str, &Record> = read.iter().map(|(key, record)| (*key, record)).collect();
+    for (key, claim) in &claims.files {
+        let Some(claim) = claim else { continue };
+        let faults = claims
+            .faults_of_links(key, claim)
+            .into_iter()
+            .chain(faults_of_rewording(key, claim, &keys, &users));
+        let path = CatalogueFile::Claim((*key).into()).path();
+        found.extend(faults.map(|fault| (path.clone(), fault)));
+    }
     let all = Together::of(&keys, &read);
     for (key, record) in &read {
         let projected = projection::project(key, record);
@@ -295,6 +327,7 @@ fn look_at(
             .refused
             .into_iter()
             .chain(projected.skipped)
+            .chain(claims.faults_of_use(record))
             .chain(all.faults(key, record))
             .chain(status_fault(record))
             .chain(evidence_faults(record, declared.as_ref(), check_fault))
@@ -305,7 +338,8 @@ fn look_at(
     // Stable, so the problems of one file stay in the order they were found.
     found.sort_by(|(one, _), (other, _)| one.cmp(other));
     Examined {
-        records: records.len(),
+        records: keys.len(),
+        claims: claims.files.len(),
         checks: read
             .iter()
             .flat_map(|(_, record)| &record.evidence)
@@ -326,10 +360,9 @@ fn look_at(
 
 // --- One record -------------------------------------------------------------
 
-/// Read a record, with every field that has the wrong shape or is missing. A
-/// field that cannot be read is left out of the record. There is no record
-/// when the text is not TOML.
-fn read_record(text: &str) -> (Option<Record>, Vec<Fault>) {
+/// The fields of a file that can be read, with a fault for each that has the
+/// wrong shape. There is nothing when the text is not TOML.
+fn read_fields<T: DeserializeOwned>(text: &str) -> (Option<(T, toml::Table)>, Vec<Fault>) {
     let fields: toml::Table = match toml::from_str(text) {
         Ok(fields) => fields,
         Err(error) => return (None, vec![Fault::not_toml(text, &error)]),
@@ -337,30 +370,45 @@ fn read_record(text: &str) -> (Option<Record>, Vec<Fault>) {
     let mut faults = vec![];
     let mut kept = toml::Table::new();
     for (name, value) in &fields {
-        match alone(name, value.clone()) {
+        match alone::<T>(name, value.clone()) {
             Ok(_) => {
                 kept.insert(name.clone(), value.clone());
             }
-            Err(error) => faults.extend(wrong_shape(name, value, &error)),
+            Err(error) => faults.extend(wrong_shape::<T>(name, value, &error)),
         }
     }
-    let Ok(record) = kept.try_into::<Record>() else {
-        // Each field was read alone, so all of them can be read together.
+    // Each field was read alone, so all of them can be read together.
+    let read = kept.try_into::<T>().ok().map(|read| (read, fields));
+    (read, faults)
+}
+
+/// Read a record, with every field that has the wrong shape or is missing. A
+/// field that cannot be read is left out of the record. There is no record
+/// when the text is not TOML.
+fn read_record(text: &str) -> (Option<Record>, Vec<Fault>) {
+    let (read, mut faults) = read_fields::<Record>(text);
+    let Some((record, fields)) = read else {
         return (None, faults);
     };
+    // A claim that has a file of its own has its words there.
+    let reason = |kind| match record.reason(kind) {
+        Some(Reason::Own(text)) => Some(text),
+        Some(Reason::Shared(key)) => Some(key),
+        None => None,
+    };
     for (name, text) in [
-        ("id", &record.id),
-        ("title", &record.title),
-        ("category", &record.category),
-        ("status", &record.status),
-        ("capability", &record.capability),
-        ("threat", &record.threat),
-        ("expectation", &record.expectation),
-        ("strategy", &record.strategy),
-        ("tradeoff", &record.tradeoff),
+        ("id", record.id.as_ref()),
+        ("title", record.title.as_ref()),
+        ("category", record.category.as_ref()),
+        ("status", record.status.as_ref()),
+        ("capability", record.capability.as_ref()),
+        ("threat", reason(ClaimKind::Threat)),
+        ("expectation", reason(ClaimKind::Expectation)),
+        ("strategy", record.strategy.as_ref()),
+        ("tradeoff", reason(ClaimKind::Cost)),
     ] {
         let of_wrong_shape = fields.contains_key(name) && text.is_none();
-        if is_blank(text.as_ref()) && !of_wrong_shape {
+        if is_blank(text) && !of_wrong_shape {
             faults.push(missing(name, format!("Add {name} = \"TEXT\".")));
         }
     }
@@ -376,14 +424,40 @@ fn read_record(text: &str) -> (Option<Record>, Vec<Fault>) {
     (Some(record), faults)
 }
 
-/// A record with one field and nothing else.
-fn alone(name: &str, value: toml::Value) -> Result<Record, toml::de::Error> {
+/// Read a claim file in the same way, with everything that is wrong in the
+/// file alone.
+fn read_claim(key: &str, text: &str) -> (Option<ClaimFile>, Vec<Fault>) {
+    let (read, mut faults) = read_fields::<ClaimFile>(text);
+    let Some((claim, fields)) = read else {
+        return (None, faults);
+    };
+    let known = |faults: &[Fault], field: &Option<String>| {
+        field.is_some() && faults.iter().any(|fault| fault.field == *field)
+    };
+    let projected = claim_files::project(key, &claim);
+    for fault in projected.refused.into_iter().chain(projected.skipped) {
+        if !known(&faults, &fault.field) {
+            faults.push(fault);
+        }
+    }
+    if is_blank(claim.text.as_ref()) && (claim.text.is_some() || !fields.contains_key("text")) {
+        faults.push(missing("text", "Add text = \"TEXT\"."));
+    }
+    (Some(claim), faults)
+}
+
+/// What a file says with one field and nothing else.
+fn alone<T: DeserializeOwned>(name: &str, value: toml::Value) -> Result<T, toml::de::Error> {
     toml::Table::from_iter([(name.to_owned(), value)]).try_into()
 }
 
 /// Why a field cannot be read: each entry at fault when it is a list, and the
 /// field when it is not.
-fn wrong_shape(name: &str, value: &toml::Value, error: &toml::de::Error) -> Vec<Fault> {
+fn wrong_shape<T: DeserializeOwned>(
+    name: &str,
+    value: &toml::Value,
+    error: &toml::de::Error,
+) -> Vec<Fault> {
     let fault = |field: String, error: &toml::de::Error| {
         Fault::in_field(
             field,
@@ -397,7 +471,7 @@ fn wrong_shape(name: &str, value: &toml::Value, error: &toml::de::Error) -> Vec<
         .flatten()
         .enumerate()
         .filter_map(|(index, entry)| {
-            let error = alone(name, toml::Value::Array(vec![entry.clone()])).err()?;
+            let error = alone::<T>(name, toml::Value::Array(vec![entry.clone()])).err()?;
             Some(fault(format!("{name}[{}]", index + 1), &error))
         })
         .collect();
@@ -498,6 +572,154 @@ fn example_faults(record: &Record, declared: &Declared) -> Vec<Fault> {
 fn use_a_declared_name(declared: &Declared) -> String {
     let names: Vec<&str> = declared.names.iter().map(String::as_str).collect();
     format!("Use a name that {} declares: {}.", ecosystems::FILE, names.join(", "))
+}
+
+// --- Claims with a file of their own ----------------------------------------
+
+/// Every claim file, with what it says when it can be read.
+#[derive(Default)]
+struct Claims<'a> {
+    files: BTreeMap<&'a str, Option<ClaimFile>>,
+}
+
+impl Claims<'_> {
+    fn kind(&self, key: &str) -> Option<ClaimKind> {
+        claim_files::kind_of_word(self.files.get(key)?.as_ref()?.kind.as_deref()?.trim())
+    }
+
+    /// Why a file cannot name the claim of this key as one of this kind. A
+    /// name that cannot be a key is reported where it is read.
+    fn fault_of_name(&self, field: String, key: &str, wanted: ClaimKind) -> Option<Fault> {
+        vocab::shared_claim(key).ok()?;
+        if !self.files.contains_key(key) {
+            return Some(Fault::in_field(
+                field,
+                format!("The catalogue has no claim '{key}'."),
+                CLAIM_TARGET,
+            ));
+        }
+        let path = CatalogueFile::Claim(key.into()).path();
+        match self.kind(key) {
+            None => Some(Fault::in_field(
+                field,
+                format!("It names {path}, which cannot be used."),
+                "Correct that file.",
+            )),
+            Some(kind) if kind != wanted => Some(Fault::in_field(
+                field,
+                format!("'{key}' is {}, and this has to be {}.", kind.noun(), wanted.noun()),
+                format!("Name a claim file with kind = \"{}\".", projection::slot(wanted)),
+            )),
+            Some(_) => None,
+        }
+    }
+
+    /// What is wrong with the claims that a record names.
+    fn faults_of_use(&self, record: &Record) -> Vec<Fault> {
+        let named = ClaimKind::ALL.into_iter().filter_map(|kind| match record.reason(kind)? {
+            Reason::Shared(key) => {
+                self.fault_of_name(format!("{}.{CLAIM}", projection::slot(kind)), key, kind)
+            }
+            Reason::Own(_) => None,
+        });
+        let broader = matches!(record.threat, Some(Reason::Own(_)))
+            .then_some(record.threat_case_of.as_slice())
+            .unwrap_or_default();
+        named.chain(self.faults_of_broader(THREAT_CASE_OF, broader)).collect()
+    }
+
+    fn faults_of_broader<'b>(
+        &'b self,
+        field: &'b str,
+        keys: &'b [String],
+    ) -> impl Iterator<Item = Fault> + 'b {
+        keys.iter().enumerate().filter_map(move |(index, key)| {
+            self.fault_of_name(format!("{field}[{}]", index + 1), key, ClaimKind::Threat)
+        })
+    }
+
+    /// What is wrong with the links of a claim file to broader threats.
+    fn faults_of_links(&self, key: &str, claim: &ClaimFile) -> Vec<Fault> {
+        if self.kind(key) != Some(ClaimKind::Threat) {
+            return vec![];
+        }
+        let mut faults: Vec<Fault> = self.faults_of_broader(CASE_OF, &claim.case_of).collect();
+        for (index, broader) in claim.case_of.iter().enumerate() {
+            let field = format!("{CASE_OF}[{}]", index + 1);
+            if broader == key {
+                faults.push(Fault::in_field(
+                    field,
+                    "The threat is a case of itself.",
+                    "Name the broader threat, or take this out.",
+                ));
+                continue;
+            }
+            // The way round that starts with this link.
+            let next = |name: &str| {
+                if name == key {
+                    return vec![broader.clone()];
+                }
+                let claim = self.files.get(name).and_then(Option::as_ref);
+                claim.map(|claim| claim.case_of.clone()).unwrap_or_default()
+            };
+            if let Some(circle) = way_back(key, next) {
+                faults.push(Fault::in_field(
+                    field,
+                    format!("The threat is a case of itself: {}.", circle.join(", then ")),
+                    "Take out the link that goes from the broader threat to the narrower one.",
+                ));
+            }
+        }
+        faults
+    }
+}
+
+/// What is wrong with the intents that a claim file says had other words. An
+/// entry is about an intent that uses the claim now. When the intent has words
+/// of its own again, or uses another claim, the entry says nothing that is so,
+/// and it would count again without anyone looking if the intent came back.
+fn faults_of_rewording(
+    key: &str,
+    claim: &ClaimFile,
+    keys: &BTreeSet<&str>,
+    records: &BTreeMap<&str, &Record>,
+) -> Vec<Fault> {
+    let kind = claim.kind.as_deref().map(str::trim).and_then(claim_files::kind_of_word);
+    let mut faults = vec![];
+    let mut seen = BTreeSet::new();
+    for (index, entry) in claim.reworded.iter().enumerate() {
+        let Some(intent) =
+            entry.intent.as_deref().filter(|key| projection::intent_iri(key).is_ok())
+        else {
+            continue;
+        };
+        let field = format!("reworded[{}].intent", index + 1);
+        if !seen.insert(intent) {
+            faults.push(Fault::in_field(
+                field,
+                format!("There is an entry for '{intent}' already."),
+                "Keep the entry with the words that the intent had last.",
+            ));
+        } else if !keys.contains(intent) {
+            faults.push(Fault::in_field(
+                field,
+                format!("The catalogue has no intent '{intent}'."),
+                "Take the entry out, or correct the key.",
+            ));
+        } else if let (Some(record), Some(kind)) = (records.get(intent), kind)
+            && record.reason(kind) != Some(&Reason::Shared(key.to_owned()))
+        {
+            faults.push(Fault::in_field(
+                field,
+                format!("'{intent}' does not use this claim."),
+                format!(
+                    "Take the entry out, or give the intent {} = {{ {CLAIM} = \"{key}\" }}.",
+                    projection::slot(kind)
+                ),
+            ));
+        }
+    }
+    faults
 }
 
 // --- Records together -------------------------------------------------------
