@@ -52,12 +52,6 @@ fn badge_words(standing: &Standing) -> &'static str {
     }
 }
 
-/// A note of the library with the name this app has for the catalogue. The
-/// command lines print the note as the library gives it.
-fn in_our_words(note: &str) -> String {
-    note.replace("the atlas", "the catalogue")
-}
-
 /// The badge on a standing whose check was made with check code that is not
 /// the catalogue's now.
 const OLDER_CHECK_CODE: &str = "Older check code";
@@ -139,7 +133,7 @@ fn observation(ui: &mut Ui, observation: &ObservationView, p: Palette) -> Option
             }
             // What is known about a check made before its commit existed.
             for note in &observation.pointer_notes {
-                atoms::muted(ui, &in_our_words(note), p);
+                atoms::muted(ui, note, p);
             }
             if !observation.measures.is_empty() {
                 ui.label(
@@ -463,17 +457,4 @@ pub(crate) fn page(ui: &mut Ui, codebase: &CodebaseView, p: Palette) -> Option<A
         act = act.take().or(row(ui, standing, p));
     }
     act
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_note_about_where_the_catalogue_stood_has_the_words_of_the_app() {
-        assert_eq!(
-            in_our_words("Weaker evidence: the atlas had uncommitted changes after abc123."),
-            "Weaker evidence: the catalogue had uncommitted changes after abc123."
-        );
-    }
 }

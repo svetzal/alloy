@@ -23,7 +23,7 @@ impl Tree {
     fn words(self) -> &'static str {
         match self {
             Self::Codebase => "the codebase",
-            Self::Atlas => "the atlas",
+            Self::Atlas => "the catalogue",
         }
     }
 }
@@ -263,13 +263,13 @@ mod tests {
         assert_eq!(Verdict::NoFingerprint.words(), "cannot be resolved: no fingerprint recorded");
         assert_eq!(
             Verdict::NoFingerprint.note(Tree::Atlas, commit).unwrap(),
-            "Weaker evidence: the atlas had uncommitted changes after fc16afe, and this check cannot be matched to a commit."
+            "Weaker evidence: the catalogue had uncommitted changes after fc16afe, and this check cannot be matched to a commit."
         );
         let resolved = Verdict::Resolved("1234567890abcdef".into());
         assert_eq!(resolved.words(), "resolved: at revision 1234567");
         assert_eq!(
             resolved.note(Tree::Atlas, commit).unwrap(),
-            "What was checked in the atlas has since been committed as revision 1234567."
+            "What was checked in the catalogue has since been committed as revision 1234567."
         );
     }
 }
