@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 pub fn run(common: &Common, intent: &str) -> Result<Answer> {
     let session = Session::open(common)?;
     let intent = Names::of(&session.model).find(intent)?;
-    let settings = Settings::read(&session.root, &session.model)?;
+    let settings = Settings::read(session.root()?, &session.model)?;
     let mut notices = session.notices();
     // Why an intent matters can be read whatever the codebase is written in.
     let projects = session.projects().unwrap_or_else(|error| {

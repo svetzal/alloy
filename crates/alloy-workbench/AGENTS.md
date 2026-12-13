@@ -1,8 +1,8 @@
-# AGENTS.md: what the command lines share (`crates/alloy-workbench/`)
+# AGENTS.md: what the front ends share (`crates/alloy-workbench/`)
 
-A library for the command lines that work beside the code: they read a codebase
-and a checkout of the catalogue on one computer, and talk to no server. `assay`
-and `smelt` use it.
+A library for the front ends that work beside the code: they read a checkout of the
+catalogue, and mostly a codebase, on one computer, and talk to no server. The
+command lines `assay` and `smelt` use it, and so does the desktop app.
 
 **Suggested subagent:** `rust-craftsperson`.
 
@@ -10,18 +10,23 @@ and `smelt` use it.
 
 | Path | What it holds |
 | --- | --- |
-| `src/common.rs` | The options that name the codebase and the catalogue, and `--json` |
+| `src/common.rs` | The options that name the codebase and the catalogue (`Places`), and those of the command lines with `--json` (`Common`) |
 | `src/catalogue.rs` | Which catalogue is read, and the copy of its commit in the cache |
-| `src/session.rs` | A codebase and a catalogue read together, and edits to the records |
+| `src/session.rs` | A catalogue read with a codebase or alone, and edits to the records |
+| `src/author.rs` | Who is deciding |
 | `src/settings.rs` | The check tables of `assay.toml` |
 | `src/answer.rs` | How an answer, its notices and its exit code leave the program |
 | `src/names.rs` | Finding an intent by what a person typed |
 
 ## Rules
 
-- **Put a thing here when a second command line needs it.** What one command
-  does, and the words it prints, stay with that command line. So do running checks
-  and the shape of its JSON.
+- **Put a thing here when a second front end needs it.** What one command or page
+  does, and the words it shows, stay with that front end. So do running checks and
+  the shape of the JSON.
+- **Keep one path for opening and one for saving.** `Session::read` reads, and
+  `Session::save` saves. A codebase is optional, because the desktop app shows a
+  catalogue alone. `Session::root` is the one way to the codebase, and refuses when
+  there is none.
 - **Decide nothing about intents here.** How an intent stands, which projects
   a codebase has and which intents are for it are rules of
   `crates/alloy-graph/`, so that every tool gives the same answers.
@@ -31,8 +36,9 @@ and `smelt` use it.
   and by `apps/assay/README.md` and `apps/smelt/README.md`, which describe them. Add to them, and do not
   rename them.
 - **An error says what to do next.**
-- What this library does is tested by running a command line
-  (`apps/assay/tests/cli.rs`, `apps/smelt/tests/cli.rs`). Unit tests in `src/` do not touch the file
+- What this library does is tested through a front end
+  (`apps/assay/tests/cli.rs`, `apps/smelt/tests/cli.rs`,
+  `apps/desktop/tests/window.rs`). Unit tests in `src/` do not touch the file
   system or the clock.
 
 ## Quality gate

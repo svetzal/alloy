@@ -14,7 +14,7 @@ writes, exit codes and JSON. Keep it true when you change any of them.
 - **Never use what a check found.** It changes with every run. Point to
   `assay status`.
 - The words, the section and its markers, and the files stay here. What another
-  command line beside the code needs too is in `crates/alloy-workbench/`.
+  front end needs too is in `crates/alloy-workbench/`.
 
 ## Layout
 

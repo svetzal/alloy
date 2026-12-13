@@ -125,14 +125,14 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     if args.apply.apply {
         before.needs_records()?;
     }
-    let settings = Settings::read(&before.root, &before.model)?;
+    let settings = Settings::read(before.root()?, &before.model)?;
     let projects = before.projects()?;
     let selection = checks::select(&before.model, &projects, &args.intents)?;
     let progress = Progress::new(selection.checks.len());
     let at = Utc::now();
     let reports = Runner {
         catalogue: &before.catalogue.folder,
-        codebase: &before.root,
+        codebase: before.root()?,
         settings: &settings,
         timeout: Duration::from_secs(args.timeout),
     }

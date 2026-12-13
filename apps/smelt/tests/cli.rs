@@ -6,7 +6,7 @@ use alloy_graph::{
     model::NamedNode,
     vocab::{self, Kind},
 };
-use alloy_workbench::{Common, Edit, Session};
+use alloy_workbench::{Common, Edit, Places, Session};
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::Value;
 use std::{
@@ -149,8 +149,10 @@ good = "struct FakeMailer;"
     /// Change the codebase's records, as another tool does.
     fn record(&self, changes: &[Change]) {
         let mut session = Session::open(&Common {
-            repo: Some(self.codebase()),
-            catalogue: Some(self.catalogue()),
+            places: Places {
+                repo: Some(self.codebase()),
+                catalogue: Some(self.catalogue()),
+            },
             catalogue_revision: None,
             working_files: true,
             json: false,

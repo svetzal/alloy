@@ -11,61 +11,33 @@ use alloy_graph::{
     },
     ecosystems::{self, Project},
     env::{RandomIds, SystemClock},
-    git,
+    model::NamedNode,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
-/// The root of the codebase a command is about.
-pub fn codebase_root(common: &Common) -> Result<PathBuf> {
-    if let Some(named) = &common.repo {
-        let root = named
-            .canonicalize()
-            .with_context(|| format!("the folder {} cannot be read", named.display()))?;
-        if !root.is_dir() {
-            bail!("{} is not a folder", named.display());
-        }
-        return Ok(root);
-    }
-    let here = std::env::current_dir().context("the current folder cannot be read")?;
-    let top = git::read(&here, &["rev-parse", "--show-toplevel"], b"")
-        .and_then(|top| String::from_utf8(top).ok())
-        .ok_or_else(|| {
-            anyhow!("this folder is not in a git repository. Name the codebase with --repo DIR")
-        })?;
-    let top = top.trim_end_matches(['\n', '\r']);
-    Path::new(top)
-        .canonicalize()
-        .with_context(|| format!("the folder {top} cannot be read"))
-}
-
-/// A codebase and its catalogue, read at one moment.
+/// A catalogue, and a codebase when there is one, read at one moment.
 pub struct Session {
-    /// The root of the codebase, in full.
-    pub root: PathBuf,
+    root: Option<PathBuf>,
     /// The catalogue.
     pub catalogue: Catalogue,
     store: GraphStore,
-    /// What both say.
+    /// What they say.
     pub model: DomainModel,
 }
 
 impl Session {
     /// Read the codebase and the catalogue a command names.
     pub fn open(common: &Common) -> Result<Self> {
-        let root = codebase_root(common)?;
-        let checkout = common.catalogue.as_ref().ok_or_else(|| {
-            anyhow!(
-                "no catalogue is named. Give a git checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one"
-            )
-        })?;
+        let root = common.places.codebase()?;
+        let checkout = common.places.checkout()?;
         let state = if common.working_files {
             State::WorkingFiles
         } else {
             State::Commit(common.catalogue_revision.clone().unwrap_or_else(|| "HEAD".into()))
         };
         let catalogue = Catalogue::open(checkout, &state, user_cache)?;
-        Self::read(root, catalogue)
+        Self::read(Some(root), catalogue)
     }
 
     /// Read both again, as they are now.
@@ -73,11 +45,12 @@ impl Session {
         Self::read(self.root.clone(), self.catalogue.clone())
     }
 
-    fn read(root: PathBuf, catalogue: Catalogue) -> Result<Self> {
+    /// Read a catalogue, with the codebase at a root or on its own.
+    pub fn read(root: Option<PathBuf>, catalogue: Catalogue) -> Result<Self> {
         if !catalogue.folder.join("intents").is_dir() {
             bail!("the catalogue has no intents folder, so it is not a catalogue of intents");
         }
-        let store = build(&root, &catalogue)?;
+        let store = build(root.as_deref(), &catalogue)?;
         if store.report().records == 0 {
             bail!("the catalogue has no intent that can be read");
         }
@@ -88,6 +61,11 @@ impl Session {
             store,
             model,
         })
+    }
+
+    /// The root of the codebase, in full.
+    pub fn root(&self) -> Result<&Path> {
+        self.root.as_deref().ok_or_else(|| anyhow!(NO_CODEBASE))
     }
 
     /// The codebase.
@@ -106,7 +84,7 @@ impl Session {
     /// The projects of the codebase: the one its settings describe, or those the
     /// catalogue recognizes.
     pub fn projects(&self) -> Result<Vec<Project>> {
-        Ok(ecosystems::of_codebase(&self.catalogue.folder, &self.root, &self.model)?)
+        Ok(ecosystems::of_codebase(&self.catalogue.folder, self.root()?, &self.model)?)
     }
 
     /// Things to tell the person about what was read.
@@ -138,13 +116,15 @@ impl Session {
 /// What to do when a codebase has no records.
 pub const NO_RECORDS: &str = "this codebase has no records yet. Describe it first, such as: assay init --name \"Rate card\" --description \"Works out what a shipment costs.\" --apply";
 
-/// Read a codebase with a catalogue.
-fn build(root: &Path, catalogue: &Catalogue) -> Result<GraphStore> {
+const NO_CODEBASE: &str = "no codebase is open";
+
+/// Read a catalogue, with a codebase when there is one.
+fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
     let store = GraphStore::build(
         &Inputs {
             atlas: catalogue.folder.clone(),
             journal: None,
-            repository: Some(root.to_owned()),
+            repository: root.map(Path::to_owned),
         },
         Environment {
             clock: Box::new(SystemClock),
@@ -170,14 +150,14 @@ pub fn records_alone(root: &Path) -> Result<(GraphStore, DomainModel)> {
     std::fs::create_dir(nothing.path().join("intents"))
         .context("a temporary folder cannot be made")?;
     let catalogue = Catalogue::open(nothing.path(), &State::WorkingFiles, user_cache)?;
-    let store = build(root, &catalogue)?;
+    let store = build(Some(root), &catalogue)?;
     let model = store.domain()?;
     Ok((store, model))
 }
 
 /// The codebase a model was read from.
 pub fn codebase(model: &DomainModel) -> Result<&CodebaseView> {
-    model.codebase().ok_or_else(|| anyhow!("the codebase cannot be read"))
+    model.codebase().ok_or_else(|| anyhow!(NO_CODEBASE))
 }
 
 /// Say which record files a change touches, and write them when asked.
@@ -212,15 +192,11 @@ impl Edit {
         }
     }
 
-    /// Add one command. Returns false when it changes nothing.
-    pub fn make(&mut self, command: &Command) -> Result<bool> {
-        let size = |draft: &Draft| (draft.adds().len(), draft.removes().len());
-        let before = size(&self.draft);
-        commands::stage(command, &self.model, &RandomIds, &mut self.draft)?;
-        if size(&self.draft) == before {
-            return Ok(false);
-        }
+    /// Add one command. Returns the resource it creates, or the codebase's own
+    /// intent that it is about, when there is one.
+    pub fn make(&mut self, command: &Command) -> Result<Option<NamedNode>> {
+        let resource = commands::stage(command, &self.model, &RandomIds, &mut self.draft)?;
         self.model = self.base.with_draft(&self.draft);
-        Ok(true)
+        Ok(resource)
     }
 }

@@ -212,7 +212,7 @@ impl Plan {
 }
 
 fn section_file(session: &Session, shown: &str, section: Option<&str>) -> Result<File> {
-    let path = files::place_for_section(&session.root, shown)?;
+    let path = files::place_for_section(session.root()?, shown)?;
     let before = files::read(&path, shown)?;
     let after = section::put(before.as_deref(), section)
         .map_err(|why| anyhow!("{shown} cannot be used: {why}"))?;
@@ -231,12 +231,12 @@ fn section_file(session: &Session, shown: &str, section: Option<&str>) -> Result
 }
 
 fn details_file(session: &Session, shown: String, text: Option<&str>) -> Result<File> {
-    let folder = session.root.join(FOLDER);
+    let folder = session.root()?.join(FOLDER);
     let path = if folder.is_dir() {
-        files::place(&session.root, &shown)?
+        files::place(session.root()?, &shown)?
     } else {
         // With no records there is nothing to say and no file.
-        session.root.join(&shown)
+        session.root()?.join(&shown)
     };
     let before = files::read(&path, &shown)?;
     let after = text.map(|text| section::with_endings_of(before.as_deref(), text));

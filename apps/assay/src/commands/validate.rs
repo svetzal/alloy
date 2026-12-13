@@ -25,7 +25,7 @@ const HAS_PROBLEMS: u8 = 1;
 /// Look at the files on disk, because an editor wants to know before the
 /// commit. A commit is read when one is named.
 pub fn run(common: &Common) -> Result<Answer> {
-    let checkout = match &common.catalogue {
+    let checkout = match &common.places.catalogue {
         Some(named) => named.clone(),
         None => around(&std::env::current_dir().context("the current folder cannot be read")?)
             .ok_or_else(|| {

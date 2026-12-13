@@ -1,7 +1,7 @@
 //! The catalogue: where its intents and its checks are read from.
 //!
-//! Unless it is told otherwise, a command line reads a commit of the catalogue and not
-//! the files in the checkout. The commit's files are written to a folder in the
+//! A command line reads a commit of the catalogue, unless it is told to read the
+//! files in the checkout as they are. The desktop app always reads those files. The commit's files are written to a folder in the
 //! user's cache, named for what they hold. Each run compares the folder with
 //! the commit first, and writes it again when they differ. Git is only read.
 use alloy_graph::{
@@ -107,11 +107,15 @@ impl Catalogue {
     /// True when the checkout holds changes to the catalogue that are not in
     /// the commit that is read.
     pub fn leaves_changes_out(&self) -> bool {
-        self.commit.as_ref().is_some_and(|(_, checkout)| {
-            GitRevision
-                .revision(checkout, Scope::Only(&READ))
-                .is_some_and(|revision| !revision.is_clean())
-        })
+        self.commit.is_some() && self.has_uncommitted_changes()
+    }
+
+    /// True when the checkout holds changes to the catalogue that are not
+    /// committed, whether they are read or not.
+    pub fn has_uncommitted_changes(&self) -> bool {
+        GitRevision
+            .revision(self.checkout(), Scope::Only(&READ))
+            .is_some_and(|revision| !revision.is_clean())
     }
 
     /// What to tell a person whose changes are not read.

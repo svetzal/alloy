@@ -5,15 +5,11 @@ use crate::{
     json,
     words::{self, line},
 };
-use alloy_graph::{
-    domain::{Decision, Standing, StandingKind, commands::Command},
-    git,
-};
-use alloy_workbench::{Common, Edit, Names, Session, key};
-use anyhow::{Context, Result, bail};
+use alloy_graph::domain::{Decision, Standing, StandingKind, commands::Command};
+use alloy_workbench::{Common, Edit, Names, Session, author, key};
+use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{Value, json};
-use std::path::Path;
 
 /// A decision to record.
 pub struct Request<'a> {
@@ -38,7 +34,7 @@ pub fn run(common: &Common, request: &Request<'_>) -> Result<Answer> {
             }
         }
     }
-    let by = author(&session.root)?;
+    let by = author(session.root()?)?;
     let at = Utc::now();
     let mut edit = Edit::new(&session.model);
     let (mut changed, mut unchanged) = (vec![], vec![]);
@@ -121,23 +117,4 @@ fn text(
     }
     text.push_str(&words::files(files, request.apply));
     text
-}
-
-/// Who is deciding: the name git records for commits, or the user's.
-fn author(root: &Path) -> Result<String> {
-    let name = |text: String| Some(text.trim().to_owned()).filter(|name| !name.is_empty());
-    let known = git::read(root, &["config", "user.name"], b"")
-        .and_then(|name| String::from_utf8(name).ok())
-        .and_then(name)
-        .or_else(|| {
-            ["USER", "USERNAME"]
-                .into_iter()
-                .find_map(|user| name(std::env::var(user).ok()?))
-        });
-    match known {
-        Some(name) => Ok(name),
-        None => bail!(
-            "a decision is recorded with a name. Set yours with: git config --global user.name \"Your Name\""
-        ),
-    }
 }

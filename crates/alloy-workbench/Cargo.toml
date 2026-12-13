@@ -3,7 +3,7 @@ name = "alloy-workbench"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "What the command lines that work beside the code share: the catalogue, the codebase and its settings"
+description = "What the front ends that work beside the code share: the catalogue, the codebase and its settings"
 license = "LicenseRef-Proprietary"
 publish = false
 

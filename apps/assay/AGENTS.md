@@ -16,7 +16,7 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   through `domain::check::draft`, decisions through `domain::commands`, and every
   write through `GraphStore::commit`.
 - Running checks, the commands, and what they print stay here. What another
-  command line beside the code needs too is in `crates/alloy-workbench/`: the
+  front end needs too is in `crates/alloy-workbench/`: the
   common options, the catalogue and its cache, `assay.toml`, finding an intent
   by name, and how an answer leaves the program.
 - Which projects and ecosystems a codebase has, and which intents are for it, is for
