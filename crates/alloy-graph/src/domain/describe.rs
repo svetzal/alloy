@@ -17,8 +17,6 @@ const NAME_CHARS: usize = 70;
 pub struct Sentence {
     /// The sentence.
     pub text: String,
-    /// The resources it is about, for the history of each.
-    pub about: Vec<NamedNode>,
 }
 
 fn shorten(text: &str) -> String {
@@ -102,17 +100,8 @@ impl<'a> Change<'a> {
         found.first().map(|index| &self.list(side)[*index])
     }
 
-    fn say(&mut self, text: String, about: &[&NamedNode]) {
-        let mut resources: Vec<NamedNode> = vec![];
-        for iri in about {
-            if !resources.contains(iri) {
-                resources.push((*iri).clone());
-            }
-        }
-        self.out.push(Sentence {
-            text,
-            about: resources,
-        });
+    fn say(&mut self, text: String) {
+        self.out.push(Sentence { text });
     }
 
     /// The recorded name of a resource: from this change, then the model.
@@ -155,7 +144,7 @@ impl<'a> Change<'a> {
             && self.take(Side::Add, |s| s.subject == codebase).is_some()
         {
             self.take(Side::Remove, |s| s.subject == codebase);
-            self.say("Changed how this codebase is described".into(), &[&codebase]);
+            self.say("Changed how this codebase is described".into());
         }
         // Observations recorded and removed. A codebase keeps one observation
         // of each intent, so a new one changes the one already there or takes
@@ -234,7 +223,7 @@ impl<'a> Change<'a> {
                 }
                 None => format!("Recorded an observation of {subject}"),
             };
-            self.say(text, &of.iter().collect::<Vec<_>>());
+            self.say(text);
             recorded.push(of);
         }
         for of in removed {
@@ -242,10 +231,7 @@ impl<'a> Change<'a> {
                 continue;
             }
             let subject = of.as_ref().map_or_else(|| "something".into(), |of| self.name(of));
-            self.say(
-                format!("Removed an observation of {subject}"),
-                &of.iter().collect::<Vec<_>>(),
-            );
+            self.say(format!("Removed an observation of {subject}"));
         }
         // Decisions.
         for index in self.open(Side::Add, |s| s.predicate == T.stance) {
@@ -286,16 +272,7 @@ impl<'a> Change<'a> {
                 Decision::Deferred => format!("Put off {name} in this codebase"),
                 Decision::Declined => format!("Decided against {name} in this codebase"),
             };
-            let shared = self
-                .adds
-                .iter()
-                .find(|s| s.subject == local && s.predicate == T.specializes)
-                .and_then(node)
-                .cloned()
-                .or_else(|| self.model.nodes(&local, &T.specializes).next().cloned());
-            let mut about = vec![&local];
-            about.extend(shared.iter());
-            self.say(text, &about);
+            self.say(text);
         }
     }
 
@@ -390,9 +367,7 @@ impl<'a> Change<'a> {
                 [only] => format!("Merged {} into {target}", self.name(only)),
                 many => format!("Merged {} claims into {target}", many.len()),
             };
-            let mut about: Vec<&NamedNode> = vec![&into];
-            about.extend(merged.iter());
-            self.say(text, &about);
+            self.say(text);
         }
     }
 
@@ -418,7 +393,7 @@ impl<'a> Change<'a> {
             });
             let into = &statement.subject;
             let text = format!("Undid the merge of {} into {}", self.name(from), self.name(into));
-            self.say(text, &[into, from]);
+            self.say(text);
         }
     }
 
@@ -447,7 +422,7 @@ impl<'a> Change<'a> {
                     parts.contains(&s.subject)
                         || (s.subject == subject && !links.contains(&&s.predicate))
                 });
-                self.say(format!("Created the intent {name}"), &[&subject]);
+                self.say(format!("Created the intent {name}"));
             } else if ClaimKind::from_class(class).is_some() {
                 self.used_adds[index] = true;
                 self.take(Side::Add, |s| s.subject == subject && s.predicate == T.statement);
@@ -463,14 +438,14 @@ impl<'a> Change<'a> {
                     self.used_adds[link] = true;
                     let intent = self.adds[link].subject.clone();
                     let text = format!("Added the reason {name} to {}", self.name(&intent));
-                    self.say(text, &[&intent, &subject]);
+                    self.say(text);
                 } else if let Some(link) = cost {
                     self.used_adds[link] = true;
                     let intent = self.adds[link].subject.clone();
                     let text = format!("Recorded the cost {name} for {}", self.name(&intent));
-                    self.say(text, &[&intent, &subject]);
+                    self.say(text);
                 } else {
-                    self.say(format!("Created the claim {name}"), &[&subject]);
+                    self.say(format!("Created the claim {name}"));
                 }
             } else if *class == T.evidence || *class == T.capability {
                 let link = if *class == T.evidence {
@@ -486,9 +461,7 @@ impl<'a> Change<'a> {
                 } else {
                     format!("Set what {intent} gives us")
                 };
-                let mut about: Vec<&NamedNode> = vec![&subject];
-                about.extend(owner.iter());
-                self.say(text, &about);
+                self.say(text);
             }
         }
     }
@@ -502,10 +475,10 @@ impl<'a> Change<'a> {
             let name = self.name(&subject);
             if *class == T.intent {
                 self.take(Side::Remove, |s| s.subject == subject);
-                self.say(format!("Removed the intent {name}"), &[&subject]);
+                self.say(format!("Removed the intent {name}"));
             } else if ClaimKind::from_class(class).is_some() {
                 self.take(Side::Remove, |s| s.subject == subject);
-                self.say(format!("Removed the claim {name}"), &[&subject]);
+                self.say(format!("Removed the claim {name}"));
             } else if *class == T.evidence || *class == T.capability {
                 let link = if *class == T.evidence {
                     &T.requires_evidence
@@ -520,9 +493,7 @@ impl<'a> Change<'a> {
                 } else {
                     format!("Cleared what {intent} gives us")
                 };
-                let mut about: Vec<&NamedNode> = vec![&subject];
-                about.extend(owner.iter());
-                self.say(text, &about);
+                self.say(text);
             }
         }
     }
@@ -565,7 +536,7 @@ impl<'a> Change<'a> {
                 (Some(old), None) => format!("Removed the title of '{}'", shorten(old)),
                 (None, None) => continue,
             };
-            self.say(text, &[&subject]);
+            self.say(text);
         }
         for subject in self.subjects_with(&[&T.strategy]) {
             let verb = match self.take_values(&subject, &[&T.strategy]) {
@@ -573,7 +544,7 @@ impl<'a> Change<'a> {
                 (None, Some(_)) => "Set",
                 _ => "Cleared",
             };
-            self.say(format!("{verb} the strategy of {}", self.name(&subject)), &[&subject]);
+            self.say(format!("{verb} the strategy of {}", self.name(&subject)));
         }
         for subject in self.subjects_with(&[&T.scope_path]) {
             let is_path = |s: &Statement| s.subject == subject && s.predicate == T.scope_path;
@@ -583,7 +554,7 @@ impl<'a> Change<'a> {
             } else {
                 "Cleared"
             };
-            self.say(format!("{verb} where {} applies", self.name(&subject)), &[&subject]);
+            self.say(format!("{verb} where {} applies", self.name(&subject)));
         }
         for subject in self.subjects_with(&[&T.statement]) {
             let text = match self.take_values(&subject, &[&T.statement]) {
@@ -594,21 +565,19 @@ impl<'a> Change<'a> {
                 (Some(old), None) => format!("Cleared the wording of '{}'", shorten(old)),
                 (None, None) => continue,
             };
-            self.say(text, &[&subject]);
+            self.say(text);
         }
         for subject in self.subjects_with(&[&T.description]) {
             let owner = self.owner(&subject, &T.pursues);
             self.take_values(&subject, &[&T.description]);
             let text = format!("Changed what {} gives us", self.owner_name(owner.as_ref()));
-            let mut about: Vec<&NamedNode> = vec![&subject];
-            about.extend(owner.iter());
-            self.say(text, &about);
+            self.say(text);
         }
         let standing = [&T.status, &T.confidence];
         for subject in self.subjects_with(&standing) {
             self.take_values(&subject, &standing);
             let text = format!("Changed the status or confidence of {}", self.name(&subject));
-            self.say(text, &[&subject]);
+            self.say(text);
         }
         let evidence = [
             &T.evidence_description,
@@ -621,9 +590,7 @@ impl<'a> Change<'a> {
             self.take_values(&subject, &evidence);
             let text =
                 format!("Changed the evidence {name} for {}", self.owner_name(owner.as_ref()));
-            let mut about: Vec<&NamedNode> = vec![&subject];
-            about.extend(owner.iter());
-            self.say(text, &about);
+            self.say(text);
         }
     }
 
@@ -646,14 +613,14 @@ impl<'a> Change<'a> {
                 match &statement.object {
                     Term::NamedNode(object) => {
                         let text = wording(&subject, &self.name(object));
-                        self.say(text, &[&statement.subject, object]);
+                        self.say(text);
                     }
                     other => {
                         let value = match other {
                             Term::Literal(literal) => format!("'{}'", shorten(literal.value())),
                             _ => "an unnamed item".into(),
                         };
-                        self.say(wording(&subject, &value), &[&statement.subject]);
+                        self.say(wording(&subject, &value));
                     }
                 }
             }
@@ -694,9 +661,7 @@ impl<'a> Change<'a> {
                         format!("{} threats are no longer cases of {whole}", many.len())
                     }
                 };
-                let mut about = vec![&broader];
-                about.extend(&cases);
-                self.say(text, &about);
+                self.say(text);
             }
         }
     }
@@ -716,7 +681,7 @@ impl<'a> Change<'a> {
                     self.name(&subject),
                     self.name(parent)
                 );
-                self.say(text, &[&subject, parent]);
+                self.say(text);
             }
         }
         self.links(
@@ -764,7 +729,7 @@ impl<'a> Change<'a> {
             } else {
                 format!("{count} other facts")
             };
-            self.say(format!("Changed {facts} about {}", self.name(&subject)), &[&subject]);
+            self.say(format!("Changed {facts} about {}", self.name(&subject)));
         }
     }
 }
