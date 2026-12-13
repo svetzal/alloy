@@ -17,8 +17,8 @@ traces, and throttle-controlled propagation. Alloy fills the missing layer
 between them: the explicit, structured expression of [[engineering-intent]].
 
 Alloy works beside the code: a catalogue of shared intents, records in each
-repository, and command-line tools that check the code and guide its agents. It
-has no server (see [[architectural-decision]]). Foundry should
+repository, command-line tools that check the code and guide its agents, and a desktop app
+for reading intents and deciding about them. It has no server (see [[architectural-decision]]). Foundry should
 remain the Rust-based execution substrate. The seam between them should be
 compiled runtime artifacts, especially immutable [[formation-brief|Formation Briefs]],
 rather than direct orchestration or shared internal models.

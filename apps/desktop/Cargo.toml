@@ -1,0 +1,27 @@
+[package]
+name = "alloy-desktop"
+version.workspace = true
+edition = "2024"
+rust-version = "1.100"
+description = "Desktop app to read a catalogue of intents and decide about them in a codebase"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+alloy-graph = { path = "../../crates/alloy-graph" }
+alloy-workbench = { path = "../../crates/alloy-workbench" }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clap = { version = "4", features = ["derive"] }
+# On Linux the window libraries are loaded when the app starts, so building and
+# testing need no system packages.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+
+[dev-dependencies]
+# wgpu and snapshot are for rendering the screens to PNG files. The other tests
+# do not draw, and need no GPU.
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+tempfile = "3"
+
+[lints]
+workspace = true

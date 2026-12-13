@@ -1,6 +1,6 @@
 ---
 title: Architectural Decision
-summary: Alloy is a catalogue, records beside the code and Rust command-line tools. Foundry is a separate Rust engine, and the two integrate through versioned artifacts.
+summary: Alloy is a catalogue, records beside the code and Rust tools, which are two command lines and a desktop app. Foundry is a separate Rust engine, and the two integrate through versioned artifacts.
 layer: leaf
 parent: integration-architecture
 tags: [decision, boundary, integration]
@@ -8,7 +8,7 @@ tags: [decision, boundary, integration]
 
 # Architectural Decision
 
-Alloy is made of a catalogue of shared intents, records that live with each codebase, and command-line tools that work beside the code. It has no server, no database and no web app.
+Alloy is made of a catalogue of shared intents, records that live with each codebase, and tools that work beside the code: two command lines and a desktop app. It has no server, no database and no web app.
 
 Foundry remains a separate Rust execution engine. The two integrate through versioned artifacts and requests, never through shared internals.
 
@@ -33,7 +33,7 @@ The graph is built in memory for each run, from the catalogue and the codebase's
 
 Alloy began as a Phoenix and PostgreSQL application. Stacey Vetzal retired it on 2026-12-12. By then the catalogue, the records beside the code and the command-line tools did the work, and the application was a second place to keep the same kind of record, with a database and a web framework to maintain.
 
-If people who do not use a terminal need to read about intent, a read-only site can be generated from the catalogue and the records. That needs no server.
+If people who do not use a terminal need to read about intent, the [[desktop-app|desktop app]] shows it, for those who have the catalogue and the codebase on their computer. For others, a read-only site can be generated from the catalogue and the records. Neither needs a server.
 
 ## Related
 

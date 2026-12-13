@@ -29,8 +29,8 @@ Brief (Draft v0.2)** and the **Alloy / Foundry Runtime Integration Architecture
 overview that links down into detailed leaf pages.
 
 **What exists today:** the catalogue, the `.intent/` records beside the code, and
-the command-line tools `assay` and `smelt`. There is no server, database or web
-app (see [[architectural-decision]]). Formation briefs, prompt packs, run
+the command-line tools `assay` and `smelt`, and a desktop app. There is no server,
+database or web app (see [[architectural-decision]]). Formation briefs, prompt packs, run
 requests, interviews and codebase archaeology are designs that are not built.
 
 ---
@@ -127,7 +127,8 @@ The entities behind the intent graph and the runtime.
 ### 10. [[interfaces|Interfaces]]
 How humans and machines drive Alloy.
 
-→ [[cli|CLI]]
+→ [[cli|CLI]] ·
+[[desktop-app|Desktop App]]
 
 ### 11. [[workflows|Workflows]]
 The end-to-end journeys Alloy supports.

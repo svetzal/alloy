@@ -19,7 +19,7 @@ The working architecture is a split system:
 
 ```text
 Alloy
-  Catalogue, .intent/ records and command-line tools beside the code
+  Catalogue, .intent/ records, command-line tools and a desktop app beside the code
   Intent graph, reviews, assistants, archaeology, briefs, prompt packs, evidence plans
 
         ↓ compiles and publishes

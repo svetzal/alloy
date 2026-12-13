@@ -71,12 +71,16 @@ Alloy is the one home for engineering intent. It has these parts:
   code holds its intents, and keeps the records in the repository.
 - **The `smelt` command line:** works beside the code too. It turns what a
   codebase decided about its intents into guidance for its coding agents.
+- **The desktop app:** works beside the code too. It shows the catalogue and how
+  its intents stand in a codebase, and records what the codebase decides. It does
+  not change the catalogue yet.
 - **The records in each repository:** the `.intent/` folder holds, in Turtle,
   what the codebase has decided about each intent and what was last found.
   Alloy's tools write it. Developers commit it and do not edit it by hand.
 
-The graph and its rules are one Rust library that `assay` and `smelt` both use,
-so that an intent stands the same way wherever it is looked at. The graph is built
+The command lines and the desktop app are front ends to one library layer, which
+has the graph, its rules, and how the catalogue and the records are opened and
+saved. So an intent stands the same way wherever it is looked at. The graph is built
 in memory from the catalogue and the records. Alloy has no server and no database:
 git keeps the files, their history and who changed them.
 

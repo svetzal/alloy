@@ -17,6 +17,9 @@ The catalogue
 assay and smelt
   Command-line tools, run by a person, an agent, a gate or a CI job
 
+The desktop app
+  A window, used by a person
+
         read and write
 
 The codebase

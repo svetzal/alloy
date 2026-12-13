@@ -3,8 +3,9 @@
 Alloy is a product for capturing and refining **engineering intent**. It
 sits above the Rust "Foundry" execution engine and integrates with it
 through versioned artifacts. This is a **monorepo** with two command-line tools,
-two Rust libraries behind them and a documentation site. There is no server, no
-database and no web app: Stacey Vetzal retired them on 2026-12-12.
+a desktop app, the two Rust libraries behind them and a documentation site. There
+is no server, no database and no web app: Stacey Vetzal retired them on
+2026-12-12.
 
 > **The product spec lives in `docs/`.** It is the authoritative source
 > of truth for the domain. Start at `docs/index.md`, then
@@ -27,6 +28,7 @@ context:**
 |--------------|-----------------------|--------------------------------|
 | `apps/assay/` | `apps/assay/AGENTS.md` | `rust-craftsperson`            |
 | `apps/smelt/` | `apps/smelt/AGENTS.md` | `rust-craftsperson`            |
+| `apps/desktop/` | `apps/desktop/AGENTS.md` | `rust-craftsperson`        |
 | `crates/alloy-graph/` | `crates/alloy-graph/AGENTS.md` | `rust-craftsperson` |
 | `crates/alloy-workbench/` | `crates/alloy-workbench/AGENTS.md` | `rust-craftsperson` |
 
@@ -36,18 +38,28 @@ context:**
 - **`apps/smelt/`** is the `smelt` Rust CLI. It writes what a codebase decided
   about its intents as guidance for coding agents, in `AGENTS.md` and
   `.intent/guidance.md`. It talks to no server.
+- **`apps/desktop/`** is the `alloy-desktop` window. It shows the catalogue and how
+  its intents stand in a codebase, and records what the codebase decides. It talks
+  to no server.
 - **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
   built from the catalogue and a repository's `.intent/` records, and the read
   model. It also says which projects a codebase has and which intents are for
   it.
-- **`crates/alloy-workbench/`** is what the command lines that work beside the
-  code share: the common options, the catalogue at a commit, the settings file
-  and finding an intent by name. `assay` and `smelt` use it.
+- **`crates/alloy-workbench/`** is what the front ends that work beside the code
+  share: the options that name a catalogue and a codebase, opening both, saving
+  changes to the records, who is deciding, the settings file and finding an intent
+  by name. `assay`, `smelt` and `alloy-desktop` use it.
+
+**The command lines and the desktop app are front ends to the same library
+layer.** No front end holds a rule, opens the catalogue, reads git or records
+something in a way of its own when another needs it too. Stacey Vetzal decided
+this on 2026-12-12.
+
 **`crates/alloy-graph/` is the one place for rules about how an intent
 stands.** Whether an intent is held, has drifted, has changed since it was
 checked, or rests on a check that can no longer be trusted is worked out there
-and nowhere else. `assay` and `smelt` show what it says. Do not work a standing
-out again in a command.
+and nowhere else. `assay`, `smelt` and the desktop app show what it says. Do not
+work a standing out again in a command or on a page.
 
 ## Repo layout
 
@@ -58,23 +70,28 @@ alloy/
 │   │   ├── src/            # checks, commands, output
 │   │   ├── tests/          # the program run against a small catalogue
 │   │   └── AGENTS.md       # rules of the tool
-│   └── smelt/              # Rust CLI (`smelt` command): guidance for coding agents
-│       ├── src/            # the section, the words, the files
-│       ├── tests/          # the program run in temporary repositories
-│       └── AGENTS.md       # rules of the tool
+│   ├── smelt/              # Rust CLI (`smelt` command): guidance for coding agents
+│   │   ├── src/            # the section, the words, the files
+│   │   ├── tests/          # the program run in temporary repositories
+│   │   └── AGENTS.md       # rules of the tool
+│   └── desktop/            # desktop app (`alloy-desktop`), in egui
+│       ├── assets/         # the typeface and its licence
+│       ├── src/            # the app, its pages, the worker that reads and saves
+│       ├── tests/          # the window used as a person uses it, and its screens
+│       └── AGENTS.md       # rules of the app
 ├── crates/
-│   ├── alloy-graph/        # the intent graph library (Rust), used by assay and smelt
+│   ├── alloy-graph/        # the intent graph library (Rust), used by every app
 │   │   ├── ontology/       # knowledge, intent and observation vocabularies
 │   │   ├── shapes/         # SHACL proposal; nothing loads it yet
 │   │   ├── tests/fixtures/ # a small catalogue and a repository with records
 │   │   └── AGENTS.md       # rules of the graph
-│   └── alloy-workbench/    # what command lines that work beside the code share
-│       ├── src/            # options, catalogue, session, settings, names
+│   └── alloy-workbench/    # what the front ends that work beside the code share
+│       ├── src/            # options, catalogue, session, author, settings, names
 │       └── AGENTS.md       # what belongs there
 ├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
 │   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar
 ├── .github/workflows/      # ci.yml (Rust gate + docs check), docs.yml, release.yml
-├── Cargo.toml              # cargo workspace: members, version of the CLIs, lints, profiles
+├── Cargo.toml              # cargo workspace: members, version of the apps, lints, profiles
 ├── Cargo.lock              # one lock file for every Rust crate
 ├── package.json            # Bun-managed VitePress toolchain (docs only)
 └── AGENTS.md               # this file (shared concerns + routing table)
@@ -136,7 +153,7 @@ them (both in one archive for each Unix platform) plus a `SHA256SUMS.txt` to a G
 `s3://alloy-releases/`, and updates `Formula/alloy.rb` in the shared
 `svetzal/homebrew-tap` (needs `HOMEBREW_TAP_TOKEN` and `AWS_ACCESS_KEY_ID` /
 `AWS_SECRET_ACCESS_KEY` secrets; the tap update is skipped for pre-release
-tags).
+tags). It does not ship the desktop app, which people install from a checkout.
 
 ## How we build (engineering philosophy)
 

@@ -5,7 +5,8 @@ preserve as it changes, with the reasons for them. It says which of those intent
 each codebase has adopted, checks whether the code holds them, and guides the
 coding agents that work on it.
 
-It is a set of command-line tools that work beside the code. There is no server.
+It is two command-line tools and a desktop app that work beside the code. There is
+no server.
 
 The authoritative product specification lives in [`docs/`](docs/index.md)
 and is published at <https://vetzal.com/alloy/>. For how to develop in
@@ -14,8 +15,8 @@ this repo — stack, commands, the quality gate, and conventions — see
 
 ## Layout
 
-This is a monorepo with two command-line tools, two Rust libraries behind them
-and a docs site:
+This is a monorepo with two command-line tools, a desktop app, the two Rust
+libraries behind them and a docs site:
 
 - [`apps/assay/`](apps/assay/README.md): the `assay` CLI. It checks whether a
   codebase's code holds its intents, and keeps the records in its `.intent/`
@@ -23,11 +24,14 @@ and a docs site:
 - [`apps/smelt/`](apps/smelt/README.md): the `smelt` CLI. It turns what a
   codebase decided about its intents into guidance for its coding agents
   ([`apps/smelt/AGENTS.md`](apps/smelt/AGENTS.md)).
+- [`apps/desktop/`](apps/desktop/README.md): the desktop app. It shows the
+  catalogue and how its intents stand in a codebase, and records what the codebase
+  decides ([`apps/desktop/AGENTS.md`](apps/desktop/AGENTS.md)).
 - [`crates/alloy-graph/`](crates/alloy-graph/): the intent graph, and the rules
   for how an intent stands in a codebase
   ([`crates/alloy-graph/AGENTS.md`](crates/alloy-graph/AGENTS.md)).
-- [`crates/alloy-workbench/`](crates/alloy-workbench/): what the command lines
-  that work beside the code share, such as reading the catalogue at a commit
+- [`crates/alloy-workbench/`](crates/alloy-workbench/): what the apps share,
+  such as opening the catalogue and the codebase and saving to its records
   ([`crates/alloy-workbench/AGENTS.md`](crates/alloy-workbench/AGENTS.md)).
 - [`docs/`](docs/index.md) — the product spec and the VitePress site.
 
@@ -38,10 +42,12 @@ You need a Rust toolchain, and a git checkout of a catalogue of intents.
 ```bash
 cargo install --locked --path apps/assay
 cargo install --locked --path apps/smelt
+cargo install --locked --path apps/desktop
 export ALLOY_CATALOGUE_DIR=~/guidelines   # the checkout of the catalogue
 
 cd your-project
 assay check        # which intents the code holds; writes nothing
+alloy-desktop      # the same intents in a window, with the reasons for them
 ```
 
 ## Quality gate

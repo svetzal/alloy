@@ -8,7 +8,7 @@ tags: [integration, architecture, boundary]
 
 # Integration Architecture
 
-Alloy is a catalogue of engineering intents, the records each codebase keeps about them, and the command-line tools that work beside the code. It is a living model that people inspect, refine and keep current in git.
+Alloy is a catalogue of engineering intents, the records each codebase keeps about them, and the tools that work beside the code: two command lines and a desktop app. It is a living model that people inspect, refine and keep current in git.
 
 Foundry is different. Foundry is a Rust-based system-level execution engine for engineering automation. It runs as `foundryd`, is controlled by the `foundry` CLI over gRPC, and is built around immutable events, composable task blocks, throttle, gate execution, and traces.
 
