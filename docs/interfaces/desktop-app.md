@@ -1,6 +1,6 @@
 ---
 title: Desktop App
-summary: A window that shows the catalogue of intents and how they stand in a codebase, and records what the codebase decides.
+summary: A window that shows and edits the catalogue of intents, and records what a codebase decides about them.
 layer: leaf
 parent: interfaces
 tags: [desktop, interfaces]
@@ -8,8 +8,8 @@ tags: [desktop, interfaces]
 
 # Desktop App
 
-`alloy-desktop` is a window for reading intents and the reasons for them. It works
-beside the code, like the [[cli|command-line tools]], and reads the same files: a
+`alloy-desktop` is a window for reading and editing intents and the reasons for them.
+It works beside the code, like the [[cli|command-line tools]], and reads the same files: a
 git checkout of the catalogue, and the `.intent/` records of a codebase. There is
 no server behind it.
 
@@ -32,15 +32,26 @@ found when they looked. Changes wait in a bar at the bottom of the window until
 they are saved. Saving writes the codebase's `.intent/` records, in the way that
 `assay` does. The developer commits them.
 
-The catalogue can be read and not changed. Its intents and claims are edited as
-files, in the catalogue's own repository.
+A person can also edit the catalogue: create an intent, change its title, strategy,
+capability, threat, expectation and tradeoff, its evidence, its status and confidence,
+and what it specializes, is related to or replaces. Saving changes the intent's own
+file in the catalogue, and only the lines that the edit is about. It is the same file
+that a person edits by hand, and the change shows in git like any other.
+
+One save can cover both. The window names the files first, and writes none when a part
+cannot be saved. The developer commits the catalogue and the codebase, each in its own
+repository.
+
+What a file of the catalogue has no place for, such as a claim that two intents share,
+is not offered.
 
 ## Working beside other programs
 
 The window shows the files as they were when it read them. **Read again** reads
 them again, after `assay`, git or an editor changed them. It waits while there are
-unsaved changes, so that none are lost. When a record file changed on disk since it
-was read, saving changes to that file is refused and nothing is overwritten.
+unsaved changes, so that none are lost. When a file changed on disk since it was
+read, saving changes to that file is refused and nothing is written. Closing the window
+with unsaved changes asks what to do with them.
 
 It reads the catalogue's files as they are on disk, and says so when they have
 changes that are not committed. The command-line tools read a commit.

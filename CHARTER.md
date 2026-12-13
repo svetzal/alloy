@@ -65,15 +65,15 @@ guards against it.
 Alloy is the one home for engineering intent. It has these parts:
 
 - **The catalogue:** the shared intents, with their reasons and the checks that
-  go with them. The guidelines repository is the master copy of the catalogue
-  until Alloy can replace it. The two are never both edited by hand.
+  go with them. Its files, in the guidelines repository, are the master copy. They
+  are edited by hand or with the desktop app; both are the same files.
 - **The `assay` command line:** works beside the code. It checks whether the
   code holds its intents, and keeps the records in the repository.
 - **The `smelt` command line:** works beside the code too. It turns what a
   codebase decided about its intents into guidance for its coding agents.
 - **The desktop app:** works beside the code too. It shows the catalogue and how
-  its intents stand in a codebase, and records what the codebase decides. It does
-  not change the catalogue yet.
+  its intents stand in a codebase. It edits the catalogue's files, and records what
+  the codebase decides. A person commits what it wrote.
 - **The records in each repository:** the `.intent/` folder holds, in Turtle,
   what the codebase has decided about each intent and what was last found.
   Alloy's tools write it. Developers commit it and do not edit it by hand.

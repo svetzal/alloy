@@ -18,12 +18,15 @@ Foundry remains a separate Rust execution engine. The two integrate through vers
 - **The `.intent/` folder** of each codebase holds what it decided about those intents and what was last found, as Turtle files.
 - **`assay`** checks whether the code holds its intents and keeps those records.
 - **`smelt`** turns the decisions into guidance for coding agents.
+- **The desktop app** shows both, edits the catalogue and records decisions.
+
+The files are the master copies and git is their history. A tool changes a file, and a person commits it.
 
 Foundry executes engineering automation through events, task blocks, gates, throttle and traces. Alloy feeds it artifacts and checks. See [[alloy-and-foundry]] for the relationship in detail.
 
 ## The intent graph is a Rust library
 
-Alloy keeps engineering intent as an RDF graph. The graph, and the rules that work out how an intent stands in a codebase, are one Rust library that `assay` and `smelt` both use.
+Alloy keeps engineering intent as an RDF graph. The graph, and the rules that work out how an intent stands in a codebase, are one Rust library that `assay`, `smelt` and the desktop app use.
 
 The reason is agreement. "Held", "out of date" and "changed since it was checked" must mean the same thing in every tool, so the rules are written once.
 

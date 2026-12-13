@@ -12,8 +12,8 @@ Alloy has three surfaces:
 
 - The **[[cli|command-line tools]]**, `assay` and `smelt`. Each can print JSON,
   and its exit code says what it found, so agents, gates and CI jobs can use it.
-- The **[[desktop-app|desktop app]]**, a window for people who want to read intents
-  and their reasons, and to decide about them in a codebase.
+- The **[[desktop-app|desktop app]]**, a window for people who want to read and edit
+  intents and their reasons, and to decide about them in a codebase.
 - The **files in git**: the catalogue, the `.intent/` records of each codebase,
   and the guidance in its `AGENTS.md`.
 

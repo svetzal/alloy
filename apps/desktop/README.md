@@ -1,8 +1,8 @@
 # `alloy-desktop`
 
 The desktop app of Alloy. It shows a catalogue of engineering intents with the
-reasons for them, and how those intents stand in a codebase. It records what the
-codebase decides about them.
+reasons for them, and how those intents stand in a codebase. It edits the catalogue,
+and records what the codebase decides.
 
 It works beside the code. It needs git and a checkout of the catalogue. It uses no
 server, no login and no network.
@@ -46,6 +46,8 @@ committed.
 
 ## What you can change
 
+Changes wait in a bar at the bottom of the window until you save them.
+
 For the codebase that is open, you can:
 
 - record an intent as adopted, decline it, or put it off for later
@@ -53,11 +55,38 @@ For the codebase that is open, you can:
 - record what you found when you looked
 - change the name and the description of the codebase.
 
-Changes wait in a bar at the bottom of the window. **Review and save** shows them and
-writes them to the codebase's `.intent/` folder. Commit that folder afterwards. A
-decision is recorded with the name that git has for you there.
+These go to the codebase's `.intent/` folder. A decision is recorded with the name that
+git has for you there.
 
-The app does not change the catalogue. Edit its files in its own repository.
+In the catalogue, you can:
+
+- create an intent
+- change its title, what we do, what it gives us, what goes wrong otherwise, what we
+  expect to be true, and what it costs
+- add, change and remove evidence
+- say what it specializes, what it is related to, and what it replaces
+- set its status and its confidence.
+
+An edit changes the intent's own file in the catalogue's `intents/` folder, and only
+the lines it is about. Comments and layout stay. It is the same file that you edit by
+hand.
+
+**Review and save** names each file that will be written, those of the catalogue and
+those of the codebase apart. It writes none of them when one cannot be saved, and says
+why. The app never commits. Commit the catalogue and the codebase yourself, each in its
+own repository. `git diff` shows what the app wrote, and git can take it back.
+
+Some things have no place in a file of the catalogue, so the app does not offer them: a
+second threat or cost, a claim that two intents share, support for a claim, and a case
+of a broader threat. It shows the ones that are recorded. To rename an intent's file,
+use git.
+
+### Evidence that an earlier check answered
+
+A codebase's record of a check can name the piece of evidence that it answered, by its
+place in the list. When you remove a piece of evidence, those after it move up one. An
+earlier record then names the wrong piece, or none. The same happens when you delete the
+lines by hand. The intent shows as changed since it was checked, so check it again.
 
 ## When files change under it
 
@@ -65,11 +94,13 @@ The app shows what it read. **Read again** reads the catalogue and the records a
 Do this after a pull, or after `assay` wrote something. It is off while you have
 unsaved changes, because reading again would lose them. Save or discard them first.
 
-The app never writes over a record file that changed on disk since it was read. It
-writes nothing then, and says which file changed. Discard your changes, read again,
-and make them again.
+The app never writes over a file that changed on disk since it was read, in the
+catalogue or in the codebase. It writes nothing then, and says which file changed.
+Discard your changes, read again, and make them again.
 
-Closing the window drops changes that are not saved.
+When you close the window with changes that are not saved, it asks: keep editing, drop
+them, or save them and close. Command+Q and Control+Q ask too. On macOS, **Quit** in the
+menu of the Dock icon ends the app at once and does not ask.
 
 ## On Linux
 

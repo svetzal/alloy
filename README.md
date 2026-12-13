@@ -25,13 +25,13 @@ libraries behind them and a docs site:
   codebase decided about its intents into guidance for its coding agents
   ([`apps/smelt/AGENTS.md`](apps/smelt/AGENTS.md)).
 - [`apps/desktop/`](apps/desktop/README.md): the desktop app. It shows the
-  catalogue and how its intents stand in a codebase, and records what the codebase
-  decides ([`apps/desktop/AGENTS.md`](apps/desktop/AGENTS.md)).
+  catalogue and how its intents stand in a codebase, edits the catalogue, and
+  records what the codebase decides ([`apps/desktop/AGENTS.md`](apps/desktop/AGENTS.md)).
 - [`crates/alloy-graph/`](crates/alloy-graph/): the intent graph, and the rules
   for how an intent stands in a codebase
   ([`crates/alloy-graph/AGENTS.md`](crates/alloy-graph/AGENTS.md)).
 - [`crates/alloy-workbench/`](crates/alloy-workbench/): what the apps share,
-  such as opening the catalogue and the codebase and saving to its records
+  such as opening the catalogue and the codebase and saving to the files of both
   ([`crates/alloy-workbench/AGENTS.md`](crates/alloy-workbench/AGENTS.md)).
 - [`docs/`](docs/index.md) — the product spec and the VitePress site.
 

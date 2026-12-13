@@ -39,15 +39,15 @@ context:**
   about its intents as guidance for coding agents, in `AGENTS.md` and
   `.intent/guidance.md`. It talks to no server.
 - **`apps/desktop/`** is the `alloy-desktop` window. It shows the catalogue and how
-  its intents stand in a codebase, and records what the codebase decides. It talks
-  to no server.
+  its intents stand in a codebase. It edits the catalogue's files, and records what
+  the codebase decides. It talks to no server.
 - **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
   built from the catalogue and a repository's `.intent/` records, and the read
   model. It also says which projects a codebase has and which intents are for
   it.
 - **`crates/alloy-workbench/`** is what the front ends that work beside the code
   share: the options that name a catalogue and a codebase, opening both, saving
-  changes to the records, who is deciding, the settings file and finding an intent
+  edits to the files of both, who is deciding, the settings file and finding an intent
   by name. `assay`, `smelt` and `alloy-desktop` use it.
 
 **The command lines and the desktop app are front ends to the same library
@@ -60,6 +60,13 @@ stands.** Whether an intent is held, has drifted, has changed since it was
 checked, or rests on a check that can no longer be trusted is worked out there
 and nowhere else. `assay`, `smelt` and the desktop app show what it says. Do not
 work a standing out again in a command or on a page.
+
+**Edits go to files in git, and a person commits them.** An edit to a shared intent
+changes its TOML file in the catalogue. A decision of a codebase goes to its
+`.intent/` records. Those files are the master copies and git is their history: Alloy
+keeps no journal of its own, and no program here runs a git command that writes.
+Stacey Vetzal decided this on 2026-12-12. Edits to both are written in
+`crates/alloy-graph/`, and its `AGENTS.md` has the rules.
 
 ## Repo layout
 

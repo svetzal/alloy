@@ -51,8 +51,10 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   codes, `assay.toml`, and the protocol for running a check, which the
   catalogue's `checks/README.md` describes. Add to them. When one must break,
   raise the version or keep the old form working.
-- **Never write to the catalogue.** Read it with `alloy_graph::git::read`, which
-  takes no locks and ignores what a git hook sets.
+- **No command writes to the catalogue today.** One that does has to save an edit
+  with `Session::save`, as the desktop app does, and hold no rule of its own. Read the
+  catalogue's git with `alloy_graph::git::read`, which takes no locks and ignores what
+  a git hook sets.
 - **Never stop a program through the `kill` command.** Use the process group in
   `src/process.rs`. Some versions of that command read a negative number as an
   option, and one such mistake ended every process of a user.

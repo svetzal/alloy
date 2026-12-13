@@ -12,7 +12,7 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
 | --- | --- |
 | `src/common.rs` | The options that name the codebase and the catalogue (`Places`), and those of the command lines with `--json` (`Common`) |
 | `src/catalogue.rs` | Which catalogue is read, and the copy of its commit in the cache |
-| `src/session.rs` | A catalogue read with a codebase or alone, and edits to the records |
+| `src/session.rs` | A catalogue read with a codebase or alone, and edits to the files of both |
 | `src/author.rs` | Who is deciding |
 | `src/settings.rs` | The check tables of `assay.toml` |
 | `src/answer.rs` | How an answer, its notices and its exit code leave the program |
@@ -30,8 +30,14 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
 - **Decide nothing about intents here.** How an intent stands, which projects
   a codebase has and which intents are for it are rules of
   `crates/alloy-graph/`, so that every tool gives the same answers.
-- **Never write to the catalogue.** Read it with `alloy_graph::git::read`, which
-  takes no locks and ignores what a git hook sets.
+- **Write to the catalogue only by saving an edit, and only to its working files.**
+  `Session::save` is the one way. It hands the edit to `GraphStore::commit`, which
+  writes records below `intents/` and nothing else. A catalogue read at a commit is a
+  copy in the cache, and a save that would change it is refused: whether a catalogue
+  is its working files is `Catalogue::is_working_files`. Never write its
+  `ecosystems.toml` or its checks, and never run a git command that writes there. Read
+  its git with `alloy_graph::git::read`, which takes no locks and ignores what a git
+  hook sets.
 - The options, `assay.toml` and the folder in the cache are relied on by people
   and by `apps/assay/README.md` and `apps/smelt/README.md`, which describe them. Add to them, and do not
   rename them.

@@ -12,7 +12,7 @@ tags: [topology, runner, deployment]
 The catalogue
   A git checkout of shared intents and their checks
 
-        read by
+        read by all, and edited by a person, by hand or in the desktop app
 
 assay and smelt
   Command-line tools, run by a person, an agent, a gate or a CI job

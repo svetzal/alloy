@@ -16,27 +16,61 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 ### The store and its homes
 
 - The store is a derived view. It is built from the ontology files, the
-  projection of the catalogue, the open repository's Turtle records and the
-  journal, in that order. Do not add state that a rebuild cannot reproduce.
-- Edits have two homes. Statements about the codebase, its local intents, its
-  observations with their measures and findings, and its agents are written to
-  the open repository's `.intent/codebase.ttl`, `.intent/intents.ttl` and
-  `.intent/observations.ttl`. Everything else goes to the journal. The library
-  writes nowhere else, never outside `<repo>/.intent/`, and never over a record
-  file it could not read. It does not write over one that changed on disk since it
-  was read either: such an edit writes nothing, and says to read again. With no
-  journal open, an edit that needs one is
-  refused.
+  projection of the catalogue and the open repository's Turtle records, in that
+  order. Do not add state that a rebuild cannot reproduce. After a save the model is
+  what reading the files again gives.
+- Edits have two homes, and both are files in git. Statements about the codebase,
+  its local intents, its observations with their measures and findings, and its
+  agents are written to the open repository's `.intent/codebase.ttl`,
+  `.intent/intents.ttl` and `.intent/observations.ttl`. Statements about a shared
+  intent are written to its record in the catalogue, `intents/<key>.toml`. An edit
+  that neither has a place for is refused. There is no third home. Git is the history
+  of both: do not add a journal, a list of saved edits or an undo of a saved edit.
+- `GraphStore::commit` is the one way to save. It works out every file first, and
+  writes nothing when any part is refused. It never writes over a file that it could
+  not read, or that changed on disk since it was read, and never over a file that
+  came where a new one was to go. The catalogue is written first. When a write fails
+  part way, the error names the files that were written and those that were not.
 - `.intent/` is an internal folder that developers commit and do not edit by
   hand. Its name is one constant, `repository::FOLDER`. There is no fallback to
   another name. Only its `.ttl` files are records. `smelt` keeps `guidance.md`
   there, and this library neither reads it nor writes it.
 - The Turtle writer is deterministic and keeps a file's leading comment lines.
   Writing the same data twice must leave the file byte for byte the same.
-- Replay and live commits go through the same function (`GraphStore::apply`).
-  Keep it that way, or a rebuild stops matching the live state.
-- The journal is append-only.
 - The projection is deterministic: stable IRIs, no blank nodes, no clock.
+
+### Edits to the catalogue's files
+
+- Stacey Vetzal decided on 2026-12-12 that the catalogue's TOML files are the master
+  copy, that an edit in an app writes them, and that a person commits. The rules below
+  serve that.
+- Change the lines of the field that the edit is about and nothing else. People write
+  these files: comments, the order of keys, quotes, inline tables, `[[relations]]` and
+  line endings stay. `record_text.rs` does this on text alone. An entry of a list that
+  is removed takes the comment lines directly above it along.
+- **Never write a text that does not say what was shown.** The new text goes through
+  `projection::project_record`, and has to make exactly the statements that the model
+  has for the record, with evidence named by its new place. If not, the save is
+  refused. This is also what refuses everything a file has no place for, so do not
+  drop the comparison for an edit that seems safe.
+- **Never leave a record with a problem that it did not have.** The rules are those of
+  `catalogue::examine`. Do not write a second set. A problem that was there before does
+  not stop an edit of something else.
+- Only a catalogue that was opened as working files can be changed (`Inputs::editable`).
+  Only `.toml` records below the catalogue's `intents/` are written, and never through
+  a link that leads out of it.
+- A record holds one threat, one expectation and one tradeoff, each its own. So it has
+  no place for a claim that two intents share, a claim that no intent holds, another
+  kind for a claim, a merge, support or a contest, two claims marked as the same idea,
+  or a case of a broader threat. Do not add a field for one of these without asking.
+- **Evidence is named by its place in the file.** When one is removed, those after it
+  get the next lower number, as they do when a person deletes the lines. An
+  observation that is there already keeps the number it was written with, so it can
+  then point at another piece of evidence, or at none. The intent counts as changed
+  since that check, so the check is not relied on. What is recorded in the same save
+  gets the new numbers.
+- The key of a new intent is the name that the projection gives its file, so a decision
+  about it can be in the same save. Renaming a record is not supported.
 
 ### Names
 
@@ -45,8 +79,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 - Every minted identifier is a valid Turtle prefixed name: one namespace per
   kind (`vocab::Kind`), parts joined with dots. Mint with `vocab::mint` (strict,
   for keys that come from outside) or `vocab::instance` (for free text). Never
-  build an identifier with `format!`. `GraphStore::check_export` proves that the
-  whole store still round trips with nothing in angle brackets.
+  build an identifier with `format!`. A test in `tests/repository.rs` writes the whole
+  store out and reads it back, with nothing in angle brackets.
 
 ### Revisions and checks
 
@@ -203,10 +237,17 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 ### Code
 
 - `unsafe_code` is denied.
-- Time, identifiers, git and the author's name come in through
-  `env::Environment`. Tests pass fixed ones.
+- Time and git come in through `env::Environment`, and identifiers through
+  `env::IdSource`. Tests pass fixed ones.
 - Tests never write to `tests/fixtures/`. They copy what they change to a
   temporary folder.
+- After a change to how records are written, try every edit on every record of a real
+  catalogue. The test makes its own copy and changes nothing in the folder you name:
+
+  ```bash
+  ALLOY_EDIT_TRIAL=~/guidelines cargo test --release -p alloy-graph \
+    --test catalogue_edits -- --ignored --nocapture
+  ```
 - This is a public repository. Keep personal paths, host names and e-mail
   addresses out of the fixtures.
 
@@ -217,16 +258,19 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 - `shapes/intent.ttl` is a proposal in SHACL. Nothing loads it. Keep it in step
   with the ontology.
 - `src/` has `vocab` (namespaces and terms), `projection` (TOML to RDF),
-  `journal`, `edit` (the pending change set), `store` (build, apply, query,
-  views), `repository` (reading and writing a repository's Turtle records),
+  `edit` (the edits that are not saved yet), `store` (building and saving, and
+  `query` and `export`, which only tests use), `repository` (a repository's Turtle
+  records), `catalogue_files` (what an edit makes of the catalogue's records),
+  `record_text` (changing a field of a record and nothing else), `disk` (replacing a
+  file whole),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
   that reads them), `env` (injected effects), `ecosystems` (the projects of a
   codebase and what each is written in), `catalogue` (what is wrong in a
   catalogue) and `domain`.
 - `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
   standings, `asked` for what an intent asks and whether a check of it still
-  counts, `cases` for broader threats, `arrange` for sorting threats from a
-  file, `check` for recording what checks found, `resolve` for settling "next
+  counts, `cases` for broader threats, `new_intent` for the name and the fields of a
+  new record, `check` for recording what checks found, `resolve` for settling "next
   after" pointers, `without_record` for the intents that are for a codebase and
   that nothing is recorded about, and `guidance` for what was decided, as guidance
   for whoever changes the code.
