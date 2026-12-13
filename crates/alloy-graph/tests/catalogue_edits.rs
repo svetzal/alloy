@@ -1111,10 +1111,6 @@ fn what_a_file_has_no_place_for_is_refused_in_plain_words() {
             "what supports or contests a claim",
         ),
         (
-            vec![(threat.clone(), vocab::skos("closeMatch"), claim(RUST, "threat").into())],
-            "two claims marked as the same idea",
-        ),
-        (
             vec![(threat.clone(), vocab::dcterms("replaces"), claim(RUST, "threat").into())],
             "a merge of two claims",
         ),

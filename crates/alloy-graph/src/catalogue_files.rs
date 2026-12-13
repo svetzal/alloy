@@ -78,8 +78,6 @@ fn refusal(statement: &Statement, change: &Change, key: &str) -> Option<Error> {
         "a case of a threat that has no file of its own"
     } else if is(&[&T.supported_by, &T.contested_by]) {
         "what supports or contests a claim"
-    } else if is(&[&T.close_match]) {
-        "two claims marked as the same idea"
     } else if is(&[&T.replaces, &T.wording_at_merge, &T.reworded_as]) {
         "a merge of two claims"
     } else if is(&[&T.rests_on, &T.accepts]) {

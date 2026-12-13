@@ -81,7 +81,6 @@ pub(crate) struct Terms {
     pub wording_at_merge: NamedNode,
     pub reworded_as: NamedNode,
     pub related: NamedNode,
-    pub close_match: NamedNode,
     pub pref_label: NamedNode,
     pub label: NamedNode,
     pub derived_from: NamedNode,
@@ -165,7 +164,6 @@ pub(crate) static T: LazyLock<Terms> = LazyLock::new(|| Terms {
     wording_at_merge: vocab::k("wordingAtMerge"),
     reworded_as: vocab::k("rewordedAs"),
     related: vocab::skos("related"),
-    close_match: vocab::skos("closeMatch"),
     pref_label: vocab::skos("prefLabel"),
     label: vocab::rdfs("label"),
     derived_from: vocab::prov("wasDerivedFrom"),
@@ -731,8 +729,6 @@ pub enum Sameness {
     Identical,
     /// The texts differ only in case, spacing or punctuation.
     NearlyIdentical,
-    /// Someone marked them as the same idea.
-    Marked,
 }
 
 /// Everything a claim page shows.
@@ -1559,16 +1555,6 @@ impl DomainModel {
         let own_text = text.as_ref().map(|text| text.value.as_str());
 
         let mut same_idea: Vec<(ClaimRef, Sameness)> = vec![];
-        let marked: Vec<&NamedNode> = self
-            .nodes(iri, &T.close_match)
-            .chain(self.pointing(iri, &T.close_match))
-            .collect();
-        for other in &marked {
-            if self.claim_kind(other).is_some() && !same_idea.iter().any(|(c, _)| c.iri == **other)
-            {
-                same_idea.push((self.claim_ref(other), Sameness::Marked));
-            }
-        }
         let (mut identical, mut near) = (0, 0);
         for other in self.twins_of(iri) {
             let reference = self.claim_ref(other);
@@ -1579,9 +1565,6 @@ impl DomainModel {
                 near += 1;
                 Sameness::NearlyIdentical
             };
-            if marked.contains(&other) {
-                continue;
-            }
             same_idea.push((reference, sameness));
         }
         same_idea.sort_by(|a, b| (&a.0.text, a.0.iri.as_str()).cmp(&(&b.0.text, b.0.iri.as_str())));

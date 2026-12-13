@@ -180,7 +180,6 @@ shape:Claim a sh:NodeShape ;
     sh:property [ sh:path k:contestedBy ] ;
     sh:property [ sh:path k:caseOf ; sh:class k:Threat ;
         sh:message "What a threat is a case of is a threat." ] ;
-    sh:property [ sh:path skos:closeMatch ] ;
     sh:property [ sh:path dcterms:replaces ] .
 
 # An expectation or a tradeoff is not a case of anything.

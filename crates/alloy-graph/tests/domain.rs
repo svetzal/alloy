@@ -803,17 +803,11 @@ fn a_claim_shows_what_supports_and_contests_it() {
     world.say([
         (claim("threat"), vocab::k("supportedBy"), note("Seen in three projects.")),
         (claim("threat"), vocab::k("contestedBy"), claim("expectation").into()),
-        (claim("threat"), vocab::skos("closeMatch"), claim("expectation").into()),
     ]);
     let model = world.model();
     let view = model.claim(&claim("threat")).unwrap();
     assert_eq!(view.supported_by, [Backing::Note("Seen in three projects.".into())]);
     assert_eq!(view.contested_by[0].text(), EXPECTATION);
-    // Both ends show a mark that is recorded at one.
-    for (end, other) in [("threat", EXPECTATION), ("expectation", THREAT)] {
-        let same = model.claim(&claim(end)).unwrap().same_idea;
-        assert_eq!((same[0].0.text.as_str(), same[0].1), (other, Sameness::Marked));
-    }
     assert_eq!(model.claim_rows().len(), 8);
 }
 

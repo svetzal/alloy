@@ -162,7 +162,6 @@ fn same_idea(ui: &mut Ui, view: &ClaimView, p: Palette) -> Option<Act> {
                 let words = match sameness {
                     Sameness::Identical => "Word for word",
                     Sameness::NearlyIdentical => "Almost the same words",
-                    Sameness::Marked => "Marked as the same idea",
                 };
                 atoms::badge(ui, words, Tone::Neutral, p);
             });
