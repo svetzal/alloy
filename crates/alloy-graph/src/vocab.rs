@@ -433,8 +433,20 @@ mod tests {
         let of_an_intent = mint(Kind::Claim, &["comprehensibility/purpose", "threat"]).unwrap();
         assert_eq!(shared_claim_key(&of_an_intent), None);
         assert!(is_kept_for_claims("claims/purpose") && !is_kept_for_claims("claimsmaking/a"));
-        for bad in ["purpose", "", "a/b c", "a/b.toml", "/b", "a/"] {
-            assert!(shared_claim(bad).is_err(), "{bad:?}");
+        let said = |bad: &str| shared_claim(bad).unwrap_err().to_string();
+        for bad in ["purpose", ""] {
+            assert_eq!(
+                said(bad),
+                format!(
+                    "'{bad}' cannot name a claim: say which folder it is in, as in folder/name"
+                )
+            );
+        }
+        for bad in ["a/b c", "a/b.toml", "/b", "a/"] {
+            assert_eq!(
+                said(bad),
+                format!("'{bad}' cannot be an identifier: use letters, digits, '_' and '-' only")
+            );
         }
     }
 
