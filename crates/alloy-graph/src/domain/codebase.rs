@@ -339,17 +339,6 @@ impl ObservationView {
         .collect()
     }
 
-    /// The tool or person that looked, and the tool's version when its name
-    /// carries one.
-    pub fn verifier(&self) -> Option<(&str, Option<&str>)> {
-        let by = self.by.as_deref()?;
-        Some(if self.method == Some(Method::ToolRun) {
-            check::name_and_version(by)
-        } else {
-            (by, None)
-        })
-    }
-
     /// True when the note is what a reader of a list needs first: the check
     /// could not tell, and the note says why, or the intent is not held, and
     /// the note says what is wrong.

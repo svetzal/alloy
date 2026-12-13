@@ -1155,7 +1155,6 @@ fn a_run_of_checks_becomes_one_observation_for_each_intent_it_looked_at() {
         observation.sentence(),
         "Not held. Checked by assay 1.2.0 on 4 Dec 2026 at revision fc16afe."
     );
-    assert_eq!(observation.verifier(), Some(("assay", Some("1.2.0"))));
     assert_eq!(observation.revision, Some(Revision::At(revision.into())));
     assert_eq!(observation.atlas_revision, Some(Revision::At("abc123".into())));
     assert_eq!(observation.doubts(), []);
