@@ -255,6 +255,15 @@ pub(crate) fn focus_ring(ui: &Ui, response: &Response, color: egui::Color32) {
     }
 }
 
+/// How wide a text of the body face is on one line.
+pub(crate) fn text_width(ui: &Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(text.into(), font, egui::Color32::PLACEHOLDER)
+        .size()
+        .x
+}
+
 /// One line with width-aware ellipsis, including unbroken paths and Unicode.
 pub(crate) fn truncated_text(
     ui: &Ui,

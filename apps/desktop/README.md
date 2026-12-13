@@ -35,6 +35,18 @@ save makes them.
 are on disk, and says in the status line when they have changes that are not
 committed.
 
+The line at the bottom of the window names the folders that the app reads:
+
+- **Intents from** is the folder of the catalogue, from `--catalogue` or
+  `ALLOY_CATALOGUE_DIR`. If that path is a link, the line shows the folder that the
+  link leads to.
+- **Codebase** is the root folder of the codebase. If no codebase is open, the line
+  says "No codebase is open".
+
+Your home folder shows as `~`. A path that is too long loses its first folders and
+keeps the last ones. Point to a path to see all of it. If the app cannot read the
+catalogue or the codebase, the line shows the folders that it tried.
+
 ## What it shows
 
 | Page | What is there |
@@ -123,6 +135,10 @@ lines by hand. The intent shows as changed since it was checked, so check it aga
 The app shows what it read. **Read again** reads the catalogue and the records again.
 Do this after a pull, or after `assay` wrote something. It is off while you have
 unsaved changes, because reading again would lose them. Save or discard them first.
+
+If the app cannot read them again, it keeps what it read before on the screen. The
+line at the bottom then names the folders of what is on the screen. If the app tried
+other folders, the message names them.
 
 The app never writes over a file that changed on disk since it was read, in the
 catalogue or in the codebase. It writes nothing then, and says which file changed.

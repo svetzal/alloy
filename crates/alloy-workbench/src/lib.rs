@@ -19,7 +19,7 @@ pub mod settings;
 
 pub use answer::{Answer, finish};
 pub use author::author;
-pub use common::{Common, Places};
+pub use common::{Common, Folder, Folders, Places};
 pub use names::{Names, key};
-pub use session::{Edit, Session};
+pub use session::{Edit, Reading, Session};
 pub use settings::Settings;

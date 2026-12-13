@@ -22,6 +22,47 @@ pub struct Places {
     pub catalogue: Option<PathBuf>,
 }
 
+/// A folder, as a window shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    /// The path in full, with links followed when the folder is there.
+    pub full: PathBuf,
+    /// The path with the person's home folder as `~`.
+    pub short: String,
+}
+
+impl Folder {
+    /// The folder at a path, whether it can be read or not.
+    pub(crate) fn at(path: &Path) -> Self {
+        let full = path
+            .canonicalize()
+            .or_else(|_| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_owned());
+        let home = std::env::home_dir().and_then(|home| home.canonicalize().ok());
+        Self {
+            short: shorten(&full, home.as_deref()),
+            full,
+        }
+    }
+}
+
+fn shorten(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => Path::new("~").join(rest).display().to_string(),
+        None => path.display().to_string(),
+    }
+}
+
+/// Where one reading looked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folders {
+    /// The checkout of the catalogue. `None` when none is named.
+    pub catalogue: Option<Folder>,
+    /// The codebase. `None` when none is open.
+    pub codebase: Option<Folder>,
+}
+
 /// Options that every command of a command line takes.
 #[derive(Debug, Args)]
 pub struct Common {
@@ -70,6 +111,21 @@ impl Places {
         Ok(has_records.then_some(root))
     }
 
+    /// Where a reading that failed had looked.
+    pub(crate) fn tried(&self, no_repo: bool) -> Folders {
+        let codebase = match &self.repo {
+            _ if no_repo => None,
+            Some(named) => Some(named.clone()),
+            None => self
+                .codebase_with_records()
+                .unwrap_or_else(|_| repository_here().ok().flatten()),
+        };
+        Folders {
+            catalogue: self.catalogue.as_deref().map(Folder::at),
+            codebase: codebase.as_deref().map(Folder::at),
+        }
+    }
+
     fn named_codebase(&self) -> Result<Option<PathBuf>> {
         let Some(named) = &self.repo else {
             return Ok(None);
@@ -106,4 +162,23 @@ fn repository_here() -> Result<Option<PathBuf>> {
         .canonicalize()
         .with_context(|| format!("the folder {top} cannot be read"))
         .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_below_the_home_folder_is_shown_from_there() {
+        let home = Path::new("/home/sample");
+        for (path, shown) in [
+            ("/home/sample/code/rates", "~/code/rates"),
+            ("/home/sample", "~"),
+            ("/home/sampler/rates", "/home/sampler/rates"),
+            ("/srv/rates", "/srv/rates"),
+        ] {
+            assert_eq!(Path::new(&shorten(Path::new(path), Some(home))), Path::new(shown));
+        }
+        assert_eq!(shorten(Path::new("/srv/rates"), None), "/srv/rates");
+    }
 }

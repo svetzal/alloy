@@ -1,7 +1,8 @@
 //! A codebase and a catalogue, read together.
 use crate::{
-    Common,
+    Common, Places,
     catalogue::{Catalogue, State, user_cache},
+    common::{Folder, Folders},
 };
 use alloy_graph::{
     DomainModel, Draft, Environment, GraphStore, Inputs, Written,
@@ -26,7 +27,48 @@ pub struct Session {
     pub model: DomainModel,
 }
 
+/// One try at reading a catalogue, with a codebase when there is one.
+pub struct Reading {
+    /// Where it looked, whether it could read what is there or not.
+    pub folders: Folders,
+    /// What it read, or why it could not.
+    pub session: Result<Session>,
+}
+
+impl Reading {
+    /// Read the catalogue's files as they are on disk. `no_repo` leaves the
+    /// codebase out.
+    pub fn of_working_files(places: &Places, no_repo: bool) -> Self {
+        let session = Session::open_working_files(places, no_repo);
+        Self {
+            folders: match &session {
+                Ok(session) => session.folders(),
+                Err(_) => places.tried(no_repo),
+            },
+            session,
+        }
+    }
+}
+
 impl Session {
+    fn open_working_files(places: &Places, no_repo: bool) -> Result<Self> {
+        let root = if no_repo {
+            None
+        } else {
+            places.codebase_with_records()?
+        };
+        let catalogue = Catalogue::open(places.checkout()?, &State::WorkingFiles, user_cache)?;
+        Self::read(root, catalogue)
+    }
+
+    /// The folders that were read.
+    fn folders(&self) -> Folders {
+        Folders {
+            catalogue: Some(Folder::at(self.catalogue.checkout())),
+            codebase: self.root.as_deref().map(Folder::at),
+        }
+    }
+
     /// Read the codebase and the catalogue a command names.
     pub fn open(common: &Common) -> Result<Self> {
         let root = common.places.codebase()?;

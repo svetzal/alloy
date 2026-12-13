@@ -1,12 +1,12 @@
 //! What takes time: reading the catalogue and the codebase, and saving. The
 //! worker owns what was opened. The app sends requests and receives replies.
 use alloy_graph::{DomainModel, Draft, Written};
-use alloy_workbench::{Session, author};
+use alloy_workbench::{Folders, Reading, Session, author};
 use anyhow::{Error, Result, anyhow};
 use std::sync::mpsc::{Receiver, Sender};
 
 /// Reads the catalogue, with a codebase when there is one.
-pub type Opener = Box<dyn FnMut() -> Result<Session> + Send>;
+pub type Opener = Box<dyn FnMut() -> Reading + Send>;
 
 pub(crate) enum Request {
     /// Read the catalogue and the codebase as they are on disk now.
@@ -24,6 +24,8 @@ pub(crate) enum Request {
 /// What the app shows of one reading.
 pub(crate) struct Snapshot {
     pub(crate) model: DomainModel,
+    /// The folders it was read from.
+    pub(crate) folders: Folders,
     /// Who decides about the codebase. `None` when none is open.
     pub(crate) author: Option<String>,
     /// True when the catalogue has changes that are not committed.
@@ -32,12 +34,19 @@ pub(crate) struct Snapshot {
     pub(crate) notices: Vec<String>,
 }
 
+/// A reading that failed.
+pub(crate) struct NotRead {
+    pub(crate) message: String,
+    /// Where it looked.
+    pub(crate) folders: Folders,
+}
+
 /// The files that a save would write, or why it would be refused.
 pub(crate) type Plan = Result<Written, String>;
 
 pub(crate) enum Reply {
     Read(Box<Snapshot>),
-    NotRead(String),
+    NotRead(NotRead),
     Planned {
         number: u64,
         plan: Plan,
@@ -45,7 +54,7 @@ pub(crate) enum Reply {
     /// The changes are in these files, and everything was read again after.
     Saved {
         files: Written,
-        read: Result<Box<Snapshot>, String>,
+        read: Result<Box<Snapshot>, NotRead>,
     },
     NotSaved(String),
 }
@@ -94,7 +103,7 @@ impl Worker {
         match request {
             Request::Read => match self.read() {
                 Ok(snapshot) => Reply::Read(snapshot),
-                Err(error) => Reply::NotRead(sentence(&error)),
+                Err(failure) => Reply::NotRead(failure),
             },
             Request::Plan { number, changes } => Reply::Planned {
                 number,
@@ -103,7 +112,7 @@ impl Worker {
             Request::Save(draft) => match self.save(&draft, true) {
                 Ok(files) => Reply::Saved {
                     files,
-                    read: self.read().map_err(|error| sentence(&error)),
+                    read: self.read(),
                 },
                 Err(error) => Reply::NotSaved(sentence(&error)),
             },
@@ -111,10 +120,20 @@ impl Worker {
     }
 
     /// Read everything again. What was open stays open when that fails.
-    fn read(&mut self) -> Result<Box<Snapshot>> {
-        let session = (self.open)()?;
+    fn read(&mut self) -> Result<Box<Snapshot>, NotRead> {
+        let Reading { folders, session } = (self.open)();
+        session
+            .and_then(|session| self.keep(session, folders.clone()))
+            .map_err(|error| NotRead {
+                message: sentence(&error),
+                folders,
+            })
+    }
+
+    fn keep(&mut self, session: Session, folders: Folders) -> Result<Box<Snapshot>> {
         let snapshot = Snapshot {
             model: session.model.clone(),
+            folders,
             author: match session.model.codebase() {
                 Some(_) => Some(author(session.root()?)?),
                 None => None,

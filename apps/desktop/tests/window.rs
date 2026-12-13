@@ -138,6 +138,150 @@ mod reading {
     }
 }
 
+/// Which folders the window says that it reads.
+mod folders {
+    use super::*;
+    use alloy_desktop::opener;
+    use alloy_workbench::Places;
+    use eframe::egui;
+    use egui_kittest::kittest::Queryable;
+    use std::path::Path;
+
+    const NONE: &str = "No codebase is open";
+
+    /// The folders of the tests are outside the home folder, so they are shown
+    /// in full.
+    fn intents_from(folder: &Path) -> String {
+        format!("Intents from {}", folder.canonicalize().unwrap().display())
+    }
+
+    fn codebase(folder: &Path) -> String {
+        format!("Codebase {}", folder.canonicalize().unwrap().display())
+    }
+
+    #[test]
+    fn the_catalogue_alone_names_its_folder_and_says_that_no_codebase_is_open() {
+        let world = World::new();
+        let mut window = world.window_on_the_catalogue();
+        for page in ["Overview", "Intents", "Knowledge"] {
+            window.go_to(page);
+            window.expect(&intents_from(&world.catalogue()));
+            window.expect(NONE);
+        }
+    }
+
+    #[test]
+    fn with_a_codebase_both_folders_are_named() {
+        let world = World::new();
+        let window = world.window();
+        window.expect(&intents_from(&world.catalogue()));
+        window.expect(&codebase(&world.codebase()));
+        assert!(!window.shows(NONE));
+    }
+
+    #[test]
+    fn the_folders_that_could_not_be_read_are_named() {
+        let world = World::new();
+        std::fs::remove_dir_all(world.catalogue().join("intents")).unwrap();
+        let window = world.window();
+        window.expect("Nothing could be read");
+        window.expect(&intents_from(&world.catalogue()));
+        window.expect(&codebase(&world.codebase()));
+    }
+
+    #[test]
+    fn folders_that_are_not_there_are_named_too() {
+        let world = World::new();
+        let (no_catalogue, no_codebase) = (world.path().join("typo"), world.path().join("gone"));
+        let places = Places {
+            repo: Some(no_codebase.clone()),
+            catalogue: Some(no_catalogue.clone()),
+        };
+        let window = Window::open(opener(places, false));
+        window.expect("Nothing could be read");
+        window.expect(&format!("Intents from {}", no_catalogue.display()));
+        window.expect(&format!("Codebase {}", no_codebase.display()));
+    }
+
+    #[test]
+    fn a_save_after_which_nothing_can_be_read_still_names_the_folders() {
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        window.click("Record as adopted");
+        std::fs::remove_dir_all(world.catalogue().join("intents")).unwrap();
+        window.save("Save 1 change");
+        window.expect("Your changes were saved, and then nothing could be read");
+        window.expect(&intents_from(&world.catalogue()));
+        window.expect(&codebase(&world.codebase()));
+    }
+
+    /// Changes are saved to the folder that was read, so that is the one to name.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_followed_and_one_that_leads_elsewhere_later_is_told_apart() {
+        let world = World::new();
+        let (link, empty) = (world.path().join("current"), world.path().join("empty"));
+        std::os::unix::fs::symlink(world.catalogue(), &link).unwrap();
+        std::fs::create_dir(&empty).unwrap();
+        let places = Places {
+            repo: None,
+            catalogue: Some(link.clone()),
+        };
+        let mut window = Window::open(opener(places, true));
+        window.expect(&intents_from(&world.catalogue()));
+
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&empty, &link).unwrap();
+        window.press("Read again");
+        window.wait();
+        window.expect("Nothing could be read");
+        window.expect(&intents_from(&world.catalogue()));
+        window.expect_part(&format!("This was tried: {}. {NONE}.", intents_from(&empty)));
+    }
+
+    #[test]
+    fn long_paths_leave_room_for_the_rest_in_the_smallest_window() {
+        const SAID: &str =
+            "The catalogue has changes that are not committed. They are shown here too.";
+        let world = World::new();
+        let places = world.move_to_long_paths();
+        let folders = [
+            intents_from(places.catalogue.as_deref().unwrap()),
+            codebase(places.repo.as_deref().unwrap()),
+        ];
+        let size = egui::vec2(900.0, 560.0);
+        let mut window = Window::build(opener(places, false), size, |builder| builder);
+        window.wait();
+        let [catalogue, codebase, counts, note] = [
+            &folders[0],
+            &folders[1],
+            "5 intents, 9 claims, 1 catalogue record could not be read",
+            SAID,
+        ]
+        .map(|label| window.harness.get_by_label(label).rect());
+        for rect in [catalogue, codebase, counts, note] {
+            assert!(
+                egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(rect),
+                "{rect}"
+            );
+        }
+        assert!(catalogue.right() < codebase.left(), "{catalogue} {codebase}");
+        for above in [counts, note] {
+            assert!(above.bottom() <= catalogue.top(), "{above} {catalogue}");
+        }
+        // Each still has room for its last folders.
+        assert!(catalogue.width() > 300.0 && codebase.width() > 300.0, "{catalogue} {codebase}");
+
+        // The whole path is on hover.
+        let whole = folders[0].trim_start_matches("Intents from ");
+        assert!(!window.shows(whole));
+        window.harness.hover_at(catalogue.center());
+        window.harness.run_steps(60);
+        window.expect(whole);
+    }
+}
+
 /// The threats that a broader one gathers are not in the catalogue's files, so
 /// they come from a record file here.
 mod broader_threats {

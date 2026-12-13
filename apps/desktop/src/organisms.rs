@@ -6,6 +6,7 @@ use crate::{
     layouts, molecules,
     templates::{Asked, Page, Shell},
 };
+use alloy_workbench::Folders;
 use eframe::egui::{self, RichText, Ui};
 
 pub(crate) fn app_navigation(ui: &mut Ui, shell: &Shell) -> Option<Page> {
@@ -54,5 +55,45 @@ pub(crate) fn context_bar(ui: &mut Ui, shell: &Shell, asked: &mut Asked, p: Pale
                 atoms::muted(ui, shell.page.context(), p);
             });
         });
+    });
+}
+
+const INTENTS_FROM: &str = "Intents from ";
+const CODEBASE: &str = "Codebase ";
+const NO_CODEBASE: &str = "No codebase is open";
+
+/// The folders in words, in the order that the window shows them.
+pub(crate) fn folder_names(folders: &Folders) -> Vec<String> {
+    let catalogue =
+        folders.catalogue.iter().map(|folder| format!("{INTENTS_FROM}{}", folder.short));
+    let codebase = folders
+        .codebase
+        .as_ref()
+        .map_or_else(|| NO_CODEBASE.into(), |folder| format!("{CODEBASE}{}", folder.short));
+    catalogue.chain([codebase]).collect()
+}
+
+/// The folders on a line of their own, so that they take no room from anything
+/// else. The folder of the catalogue gives way only to what the codebase needs,
+/// up to half of the line.
+pub(crate) fn folders(ui: &mut Ui, folders: &Folders) {
+    // The line is as tall as its text, not as tall as a control.
+    ui.spacing_mut().interact_size.y = 0.0;
+    ui.horizontal(|ui| {
+        ui.add_space(foundations::SPACE);
+        let codebase_width =
+            folder_names(folders).last().map_or(0.0, |name| atoms::text_width(ui, name));
+        if let Some(catalogue) = &folders.catalogue {
+            let line = ui.available_width() - foundations::SECTION;
+            let width = line - codebase_width.min(line / 2.0);
+            molecules::folder(ui, INTENTS_FROM, catalogue, width);
+            ui.separator();
+        }
+        match &folders.codebase {
+            Some(codebase) => molecules::folder(ui, CODEBASE, codebase, ui.available_width()),
+            None => {
+                ui.label(NO_CODEBASE);
+            }
+        }
     });
 }

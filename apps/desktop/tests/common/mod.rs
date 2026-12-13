@@ -194,6 +194,24 @@ claim:craftsperson.rust.isolate-functional-core.threat k:caseOf claim:broad .
         }
     }
 
+    /// Move both to folders whose paths do not fit on a line, and change the
+    /// catalogue after its last commit.
+    pub fn move_to_long_paths(&self) -> Places {
+        repository(&self.catalogue());
+        commit(&self.catalogue());
+        self.teach("craftsperson/rust/sparse", "title = \"A record with one field\"\n# Changed.\n");
+        let parent = self.path().join("departments/engineering/shared-services/guidance");
+        fs::create_dir_all(&parent).unwrap();
+        let (catalogue, codebase) =
+            (parent.join("engineering-intents"), parent.join("shipment-rates"));
+        fs::rename(self.catalogue(), &catalogue).unwrap();
+        fs::rename(self.codebase(), &codebase).unwrap();
+        Places {
+            repo: Some(codebase),
+            catalogue: Some(catalogue),
+        }
+    }
+
     /// The path of a record of the catalogue.
     pub fn intent_file(&self, key: &str) -> PathBuf {
         self.catalogue().join("intents").join(format!("{key}.toml"))

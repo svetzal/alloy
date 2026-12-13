@@ -23,24 +23,13 @@ pub use app::AlloyApp;
 pub use worker::{Opener, Worker};
 
 use alloy_graph::env::{Clock, SystemClock};
-use alloy_workbench::{
-    Places, Session,
-    catalogue::{Catalogue, State, user_cache},
-};
+use alloy_workbench::{Places, Reading};
 use eframe::egui;
 
 /// What opens the catalogue, with a codebase when there is one. It reads the
 /// catalogue's files as they are on disk, each time it is called.
 pub fn opener(places: Places, no_repo: bool) -> Opener {
-    Box::new(move || {
-        let root = if no_repo {
-            None
-        } else {
-            places.codebase_with_records()?
-        };
-        let catalogue = Catalogue::open(places.checkout()?, &State::WorkingFiles, user_cache)?;
-        Session::read(root, catalogue)
-    })
+    Box::new(move || Reading::of_working_files(&places, no_repo))
 }
 
 /// Show the window until it is closed.

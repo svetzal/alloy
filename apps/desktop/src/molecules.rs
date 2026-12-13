@@ -4,7 +4,9 @@ use crate::{
     foundations::{self, Palette},
     layouts,
 };
+use alloy_workbench::Folder;
 use eframe::egui::{self, RichText, Ui};
+use std::path::MAIN_SEPARATOR;
 
 pub(crate) fn heading(ui: &mut Ui, title: &str, description: &str, p: Palette) {
     layouts::stack(ui, |ui| {
@@ -322,5 +324,59 @@ pub(crate) fn theme_switch(ui: &mut Ui, theme: &mut foundations::Theme, p: Palet
             );
         }
         response.on_hover_text(format!("{label} appearance"));
+    }
+}
+
+/// What a folder is for and its path, on one line no wider than `width`. The
+/// whole path is on hover.
+pub(crate) fn folder(ui: &mut Ui, label: &str, folder: &Folder, width: f32) {
+    let path = path_that_fits(&folder.short, |path| {
+        atoms::text_width(ui, &format!("{label}{path}")) <= width
+    });
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        let response = ui.add(egui::Label::new(format!("{label}{path}")).truncate());
+        // Assistive technology gets the path that is not cut.
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label}{}", folder.short))
+        });
+        response.on_hover_text(folder.full.display().to_string());
+    });
+}
+
+/// The path, or an ellipsis and as many of its last folders as fit. The last
+/// folder stays even when it does not fit.
+fn path_that_fits(path: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(path) {
+        return path.into();
+    }
+    let mut rest = path;
+    while let Some((_, after)) = rest.split_once(MAIN_SEPARATOR) {
+        rest = after;
+        let shown = format!("…{MAIN_SEPARATOR}{rest}");
+        if fits(&shown) {
+            return shown;
+        }
+    }
+    rest.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_path_loses_its_first_folders_and_keeps_the_last() {
+        let path = ["~", "work", "teams", "rates"].join(std::path::MAIN_SEPARATOR_STR);
+        for (room, shown) in [
+            (18, "~/work/teams/rates"),
+            (17, "…/teams/rates"),
+            (12, "…/rates"),
+            (7, "…/rates"),
+            (3, "rates"),
+        ] {
+            let found = path_that_fits(&path, |text| text.chars().count() <= room);
+            assert_eq!(found.replace(MAIN_SEPARATOR, "/"), shown, "{room}");
+        }
     }
 }

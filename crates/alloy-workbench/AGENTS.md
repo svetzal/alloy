@@ -10,9 +10,9 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
 
 | Path | What it holds |
 | --- | --- |
-| `src/common.rs` | The options that name the codebase and the catalogue (`Places`), and those of the command lines with `--json` (`Common`) |
+| `src/common.rs` | The options that name the codebase and the catalogue (`Places`), the folders that they lead to (`Folders`), and those of the command lines with `--json` (`Common`) |
 | `src/catalogue.rs` | Which catalogue is read, and the copy of its commit in the cache |
-| `src/session.rs` | A catalogue read with a codebase or alone, and edits to the files of both |
+| `src/session.rs` | A catalogue read with a codebase or alone, where a reading looked (`Reading`), and edits to the files of both |
 | `src/author.rs` | Who is deciding |
 | `src/settings.rs` | The check tables of `assay.toml` |
 | `src/answer.rs` | How an answer, its notices and its exit code leave the program |

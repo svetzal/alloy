@@ -7,10 +7,10 @@
 use crate::{
     atoms::Tone,
     foundations::{self, Palette, Theme},
-    molecules,
+    molecules, organisms,
     pages::{self, Act, ClaimFilter, Dialog, Editor, IntentFilter, count, dialogs},
     templates::{self, Page, Shell},
-    worker::{Opener, Plan, Reply, Request, Snapshot, Worker},
+    worker::{NotRead, Opener, Plan, Reply, Request, Snapshot, Worker},
 };
 use alloy_graph::{
     DomainModel, Written,
@@ -18,7 +18,7 @@ use alloy_graph::{
     env::Clock,
     model::NamedNode,
 };
-use alloy_workbench::Edit;
+use alloy_workbench::{Edit, Folders};
 use eframe::egui;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -122,6 +122,9 @@ pub struct AlloyApp {
     number: u64,
     /// `None` until the first reading worked.
     open: Option<Open>,
+    /// Where what is on screen was read from and is saved to. While nothing is
+    /// on screen, where the last reading looked. `None` until the first answer.
+    folders: Option<Folders>,
     status: String,
     problem: Option<Problem>,
     page: Page,
@@ -151,6 +154,7 @@ impl AlloyApp {
             closing: Closing::No,
             number: 0,
             open: None,
+            folders: None,
             status: String::new(),
             problem: None,
             page: Page::default(),
@@ -260,6 +264,7 @@ impl AlloyApp {
     }
 
     fn show(&mut self, snapshot: Box<Snapshot>) {
+        self.folders = Some(snapshot.folders.clone());
         self.open = Some(Open::new(*snapshot));
         self.editing = None;
         self.problem = None;
@@ -450,11 +455,21 @@ impl AlloyApp {
                     self.status = Self::summary(&snapshot);
                     self.show(snapshot);
                 }
-                Reply::NotRead(message) => {
+                Reply::NotRead(NotRead {
+                    mut message,
+                    folders,
+                }) => {
                     // What was read before can still be looked at.
                     self.status = self.open.as_ref().map_or_else(String::new, |open| {
                         format!("{}, as read earlier", Self::summary(&open.snapshot))
                     });
+                    if self.open.is_none() {
+                        self.folders = Some(folders);
+                    } else if self.folders.as_ref() != Some(&folders) {
+                        // Such as a link to the catalogue that now leads elsewhere.
+                        let tried = organisms::folder_names(&folders).join(". ");
+                        message = format!("{message}. This was tried: {tried}.");
+                    }
                     self.problem = Some(Problem {
                         title: "Nothing could be read",
                         message,
@@ -469,10 +484,11 @@ impl AlloyApp {
                 }
                 Reply::Saved {
                     files,
-                    read: Err(message),
+                    read: Err(NotRead { message, folders }),
                 } => {
                     // What is on screen no longer matches the records.
                     self.open = None;
+                    self.folders = Some(folders);
                     self.status = saved(&files);
                     self.problem = Some(Problem {
                         title: "Your changes were saved, and then nothing could be read",
@@ -499,7 +515,7 @@ impl AlloyApp {
     }
 
     fn status_bar(&self, ui: &mut egui::Ui, p: Palette) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.set_min_height(22.0);
             ui.allocate_ui(egui::vec2(20.0, 20.0), |ui| {
                 if self.busy() {
@@ -516,6 +532,9 @@ impl AlloyApp {
         });
         if let Some(problem) = self.problem.as_ref().filter(|_| self.open.is_some()) {
             molecules::notice(ui, problem.title, &problem.message, Tone::Error, p);
+        }
+        if let Some(folders) = &self.folders {
+            organisms::folders(ui, folders);
         }
     }
 

@@ -29,9 +29,17 @@ fn folder() -> PathBuf {
 
 /// Render what the window shows after some steps, in light and in dark.
 fn shot(name: &str, height: f32, open: impl Fn() -> Opener, steps: impl Fn(&mut Window)) {
+    shot_of_size(name, egui::vec2(1400.0, height), open, steps);
+}
+
+fn shot_of_size(
+    name: &str,
+    size: egui::Vec2,
+    open: impl Fn() -> Opener,
+    steps: impl Fn(&mut Window),
+) {
     for theme in ["Light", "Dark"] {
-        let mut window =
-            Window::build(open(), egui::vec2(1400.0, height), |builder| builder.wgpu());
+        let mut window = Window::build(open(), size, |builder| builder.wgpu());
         window.wait();
         window.click(&format!("Appearance: {theme}"));
         steps(&mut window);
@@ -238,6 +246,11 @@ fn render_screens() {
         uses_a_claim(window);
         window.click("Use our own words");
     });
+
+    let far = World::new();
+    let places = far.move_to_long_paths();
+    let smallest = egui::vec2(900.0, 560.0);
+    shot_of_size("long-paths", smallest, || opener(places.clone(), false), |_| {});
 
     let Some(catalogue) = std::env::var_os("ALLOY_SCREENS_CATALOGUE").map(PathBuf::from) else {
         return;
