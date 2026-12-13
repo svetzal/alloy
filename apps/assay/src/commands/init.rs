@@ -24,7 +24,7 @@ pub fn run(common: &Common, args: &InitArgs) -> Result<Answer> {
             .or_else(|| before.description.clone())
             .unwrap_or_default(),
     })?;
-    let written = save(&mut store, &edit.draft, args.apply.apply)?;
+    let written = save(&mut store, &edit.draft, args.apply.apply)?.codebase;
     let after = codebase(&edit.model)?;
     let json = json::report(
         "init",

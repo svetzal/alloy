@@ -14,6 +14,7 @@ pub mod codebase;
 pub mod commands;
 pub mod describe;
 mod guidance;
+pub mod new_intent;
 pub mod resolve;
 mod without_record;
 
@@ -47,6 +48,7 @@ pub(crate) struct Terms {
     pub capability: NamedNode,
     pub evidence: NamedNode,
     pub title: NamedNode,
+    pub identifier: NamedNode,
     pub description: NamedNode,
     pub strategy: NamedNode,
     pub status: NamedNode,
@@ -130,6 +132,7 @@ pub(crate) static T: LazyLock<Terms> = LazyLock::new(|| Terms {
     capability: vocab::i("Capability"),
     evidence: vocab::i("EvidenceRequirement"),
     title: vocab::dcterms("title"),
+    identifier: vocab::dcterms("identifier"),
     description: vocab::dcterms("description"),
     strategy: vocab::i("strategy"),
     status: vocab::i("status"),
@@ -408,6 +411,8 @@ pub struct EvidenceView {
     pub description: Option<Text>,
     /// The kind of evidence, in words.
     pub kind: Option<String>,
+    /// The kind as the record writes it.
+    pub recorded_kind: Option<String>,
     /// Required or optional. `None` when the record does not say.
     pub required: Option<bool>,
     /// The language the evidence applies to.
@@ -1275,6 +1280,29 @@ impl DomainModel {
             .unwrap_or_else(|| UNTITLED.into())
     }
 
+    /// The model with other names for some of its resources.
+    pub(crate) fn renamed(&self, names: &HashMap<NamedNode, NamedNode>) -> Self {
+        let name = |node: &NamedNode| names.get(node).unwrap_or(node).clone();
+        let facts = self
+            .facts
+            .iter()
+            .map(|(subject, facts)| {
+                let facts = facts
+                    .iter()
+                    .map(|fact| Fact {
+                        object: match &fact.object {
+                            Term::NamedNode(node) => name(node).into(),
+                            other => other.clone(),
+                        },
+                        ..fact.clone()
+                    })
+                    .collect();
+                (name(subject), facts)
+            })
+            .collect();
+        Self::from_facts(facts, self.change_sets.clone(), self.context.clone())
+    }
+
     /// True when the intent belongs to one codebase.
     pub fn is_local(&self, intent: &NamedNode) -> bool {
         self.objects(intent, &T.applies_in).next().is_some()
@@ -1510,6 +1538,7 @@ impl DomainModel {
                 iri: node.clone(),
                 description: self.text(node, &T.evidence_description),
                 kind: self.string(node, &T.evidence_type).map(|kind| humanise(&kind)),
+                recorded_kind: self.string(node, &T.evidence_type),
                 required: self
                     .literal(node, &T.evidence_required)
                     .and_then(|(value, _)| value.parse().ok()),

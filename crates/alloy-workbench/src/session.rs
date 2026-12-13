@@ -4,7 +4,7 @@ use crate::{
     catalogue::{Catalogue, State, user_cache},
 };
 use alloy_graph::{
-    DomainModel, Draft, Environment, GraphStore, Inputs,
+    DomainModel, Draft, Environment, GraphStore, Inputs, Written,
     domain::{
         CodebaseView,
         commands::{self, Command},
@@ -107,8 +107,10 @@ impl Session {
         &self.store
     }
 
-    /// Say which record files a change touches, and write them when asked.
-    pub fn save(&mut self, draft: &Draft, apply: bool) -> Result<Vec<String>> {
+    /// Say which files a change touches, and write them when asked. A change
+    /// to the catalogue goes to the files of its checkout, so it needs a
+    /// catalogue that was opened as its working files.
+    pub fn save(&mut self, draft: &Draft, apply: bool) -> Result<Written> {
         save(&mut self.store, draft, apply)
     }
 }
@@ -123,6 +125,7 @@ fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
     let store = GraphStore::build(
         &Inputs {
             atlas: catalogue.folder.clone(),
+            editable: catalogue.is_working_files(),
             journal: None,
             repository: root.map(Path::to_owned),
         },
@@ -160,13 +163,13 @@ pub fn codebase(model: &DomainModel) -> Result<&CodebaseView> {
     model.codebase().ok_or_else(|| anyhow!(NO_CODEBASE))
 }
 
-/// Say which record files a change touches, and write them when asked.
-pub fn save(store: &mut GraphStore, draft: &Draft, apply: bool) -> Result<Vec<String>> {
+/// Say which files a change touches, and write them when asked.
+pub fn save(store: &mut GraphStore, draft: &Draft, apply: bool) -> Result<Written> {
     if draft.is_empty() {
-        return Ok(vec![]);
+        return Ok(Written::default());
     }
     Ok(if apply {
-        store.commit(draft)?.written
+        store.commit(draft)?
     } else {
         store.would_write(draft)?
     })

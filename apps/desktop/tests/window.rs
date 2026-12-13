@@ -12,6 +12,18 @@ const DOCUMENTED: &str = "Document public items";
 const THREAT: &str = "Logic tangled with effects is slow and fragile to test.";
 const WAITING: &str = "1 unsaved change. Nothing is written until you save.";
 
+/// Change the title on the page of an intent.
+fn retitle(window: &mut Window, title: &str) {
+    use egui_kittest::kittest::Queryable;
+    window.harness.get_all_by_label("Edit").next().unwrap().scroll_to_me();
+    window.harness.run();
+    window.harness.get_all_by_label("Edit").next().unwrap().click();
+    window.harness.run();
+    window.fill(Role::MultilineTextInput, "Title", title);
+    window.click("Done");
+    window.wait();
+}
+
 mod reading {
     use super::*;
 
@@ -101,10 +113,7 @@ mod reading {
     #[test]
     fn before_anything_is_read_the_window_says_that_it_is_reading() {
         let world = World::new();
-        let mut window = Window::before_reading(
-            alloy_desktop::opener(world.places(), false),
-            alloy_desktop::CATALOGUE_EDITS,
-        );
+        let mut window = Window::before_reading(alloy_desktop::opener(world.places(), false));
         window.expect("Reading the catalogue");
         assert!(!window.is_enabled("Read again"));
         window.wait();
@@ -256,7 +265,9 @@ mod deciding {
 
         window.save("Save 1 change");
         assert!(!window.shows(WAITING));
-        window.expect_part("Saved in .intent/codebase.ttl, .intent/intents.ttl.");
+        window.expect_part(
+            "Saved. In this codebase: .intent/codebase.ttl, .intent/intents.ttl. 5 intents",
+        );
         window.expect(&format!(
             "Read from a check that found it held, and confirmed by {AUTHOR} on 1 Dec 2026."
         ));
@@ -622,317 +633,591 @@ mod reading_again {
     }
 }
 
-/// The changes to the catalogue, which the app does not offer yet.
+/// Changes to the files of the catalogue.
 mod catalogue_edits {
     use super::*;
-    use alloy_desktop::CatalogueEdits;
 
-    /// What offers to change an intent, on the page of one.
-    const OF_AN_INTENT: [&str; 12] = [
-        "New intent",
-        "Edit",
-        "Change",
-        "Stop accepting",
-        "Remove",
-        "Choose what it specializes",
-        "Add a reason",
-        "Use an existing reason",
-        "Record a cost",
-        "Accept an existing cost",
-        "Add evidence",
-        "Mark as related",
-    ];
-    /// What offers to change a claim, on the page of a threat with a twin.
-    const OF_A_CLAIM: [&str; 10] = [
-        "New claim",
-        "Edit",
-        "Any kind",
-        "Mark as the same",
-        "Merge into this one",
-        "Merge into...",
-        "Add a broader threat",
-        "Add a case",
-        "Add support",
-        "This is contested",
-    ];
+    const GENERAL_FILE: &str = "craftsperson/isolate-functional-core";
+    const DOCUMENTED_FILE: &str = "craftsperson/document-public-items";
+    const CORE_FILE: &str = "In the catalogue: intents/craftsperson/isolate-functional-core.toml.";
 
-    fn twins() -> World {
+    #[test]
+    fn a_title_is_edited_in_place_and_saved_in_its_own_file() {
         let world = World::new();
-        world.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
-        world
-    }
-
-    fn missing(window: &Window, labels: &[&str]) -> Vec<String> {
-        labels
-            .iter()
-            .filter(|label| !window.shows(label))
-            .map(|label| (*label).to_owned())
-            .collect()
-    }
-
-    #[test]
-    fn the_app_as_shipped_offers_none_of_them() {
-        // The same pages with the edits offered show every one, so the names
-        // here are the names on screen.
-        let world = twins();
-        let mut offering = world.window_offering_edits();
-        let mut shipped = Window::open(
-            alloy_desktop::opener(world.places(), true),
-            alloy_desktop::CATALOGUE_EDITS,
-        );
-        for window in [&mut offering, &mut shipped] {
-            window.open_intent(GENERAL);
-        }
-        assert_eq!(missing(&offering, &OF_AN_INTENT), Vec::<String>::new());
-        assert_eq!(missing(&shipped, &OF_AN_INTENT), OF_AN_INTENT);
-        offering.expect("Replace this intent");
-        assert!(!shipped.shows("Replace this intent"));
-        for window in [&mut offering, &mut shipped] {
-            window.open_intent(SPARSE);
-        }
-        for label in ["Add one", "Set the status"] {
-            offering.expect(label);
-            assert!(!shipped.shows(label), "{label}");
-        }
-
-        for window in [&mut offering, &mut shipped] {
-            window.open_claim(THREAT);
-        }
-        assert_eq!(missing(&offering, &OF_A_CLAIM[..2]), Vec::<String>::new());
-        assert_eq!(missing(&offering, &OF_A_CLAIM[3..]), Vec::<String>::new());
-        for label in OF_A_CLAIM.iter().filter(|label| **label != "Any kind") {
-            assert!(!shipped.shows(label), "{label}");
-        }
-    }
-
-    #[test]
-    fn the_page_of_a_claim_as_shipped_offers_no_change_to_it() {
-        let world = World::new();
-        world.gather_threats();
-        let open = || alloy_desktop::opener(world.places(), false);
-        let mut offering = Window::open(open(), CatalogueEdits::Offered);
-        let mut shipped = Window::open(open(), alloy_desktop::CATALOGUE_EDITS);
-        // A broad threat, one of its cases, and a claim that is no threat.
-        shipped.open_claim(common::BROAD_THREAT);
-        shipped.expect("Supported by");
-        shipped.expect("Two teams said so.");
-        for (claim, offers) in [
-            (common::BROAD_THREAT, vec!["Remove", "Add a case", "Add support", "Threat"]),
-            (
-                THREAT,
-                vec![
-                    "Remove",
-                    "Add a broader threat",
-                    "This is contested",
-                    "Threat",
-                ],
-            ),
-            (
-                "Trait boundaries add indirection.",
-                vec!["Merge into...", "Add support", "Cost"],
-            ),
-        ] {
-            offering.open_claim(claim);
-            shipped.open_claim(claim);
-            for offer in offers {
-                assert!(offering.texts().iter().any(|text| text == offer), "{claim}: {offer}");
-                assert!(!shipped.texts().iter().any(|text| text == offer), "{claim}: {offer}");
-            }
-            // With nothing recorded there is no section to show.
-            offering.expect("Contested by");
-            assert!(!shipped.shows("Contested by"), "{claim}");
-            assert!(!shipped.texts().iter().any(|text| text.contains("To change it")));
-        }
-    }
-
-    #[test]
-    fn a_reason_is_added_by_linking_a_claim_that_already_exists() {
-        let mut window = World::new().window_offering_edits();
-        window.open_intent(SPARSE);
-        window.click("Use an existing reason");
-        window.fill(Role::TextInput, "Search what claims say", "tangled");
-        window.choose(THREAT);
-        // The page shows the reason at once, and the bar says what is waiting.
-        window.expect(THREAT);
-        window.expect("Shared with 1 other intent");
+        let before = world.intent(GENERAL_FILE);
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(GENERAL);
+        retitle(&mut window, "Keep the core pure");
+        window.expect("Keep the core pure");
+        window.expect("Not saved yet");
         window.expect(WAITING);
-        window.expect(&format!("Linked '{SPARSE}' to the reason '{THREAT}'"));
-        window.click("Remove");
+        // The bar says where it goes, and nothing is written yet.
+        window.expect(CORE_FILE);
+        assert_eq!(world.intent(GENERAL_FILE), before);
+
+        window.click("Review and save");
+        window.wait();
+        window.expect("In the catalogue");
+        window.expect("intents/craftsperson/isolate-functional-core.toml");
+        assert!(!window.shows("In this codebase"));
+        window.expect_part("Commit them in git, in the repository of the catalogue.");
+        window.click("Save 1 change");
+        window.wait();
+        window.expect_part(&format!("Saved. {CORE_FILE} 5 intents"));
         assert!(!window.shows(WAITING));
+        assert!(!window.shows("Not saved yet"));
+        assert_eq!(world.intent(GENERAL_FILE), before.replace(GENERAL, "Keep the core pure"));
     }
 
     #[test]
-    fn a_new_reason_that_is_recorded_already_is_offered_instead() {
-        let mut window = World::new().window_offering_edits();
-        window.open_intent(SPARSE);
-        window.click("Add a reason");
-        window.click("Add the reason");
-        window.expect("That cannot be done");
-        window.expect("The text of a claim cannot be empty.");
-        window.fill(Role::MultilineTextInput, "The reason", "tangled logic");
-        window.expect("Already recorded. Use one of these instead?");
-        window.press(THREAT);
-        window.expect(&format!("Linked '{SPARSE}' to the reason '{THREAT}'"));
+    fn one_save_writes_to_the_catalogue_and_to_the_codebase() {
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        window.click("Record as adopted");
+        retitle(&mut window, "Keep the core pure");
+        window.expect(CORE_FILE);
+        window.expect("In this codebase: .intent/codebase.ttl, .intent/intents.ttl.");
+        window.click("Review and save");
+        window.wait();
+        for label in [
+            "In the catalogue",
+            "intents/craftsperson/isolate-functional-core.toml",
+            "In this codebase",
+            ".intent/intents.ttl",
+        ] {
+            window.expect(label);
+        }
+        window.expect_part("Commit the files in git in both of them.");
+        window.click("Save 2 changes");
+        window.wait();
+        window.expect("Adopted and held here.");
+        assert!(world.intent(GENERAL_FILE).contains("title = \"Keep the core pure\""));
+        assert!(world.record("intents.ttl").contains("agent:test-author"));
     }
 
     #[test]
-    fn a_cost_is_recorded_and_another_is_accepted() {
-        let mut window = World::new().window_offering_edits();
-        window.open_intent(SPARSE);
-        window.click("Record a cost");
-        window.fill(Role::MultilineTextInput, "The cost", "Every gateway needs a fake.");
-        window.click("Record the cost");
-        window.expect("Every gateway needs a fake.");
-        window.click("Accept an existing cost");
-        window.choose("Data must be passed in and out of the core explicitly., ");
-        assert_eq!(window.count("Stop accepting"), 2);
+    fn a_change_of_what_an_intent_asks_shows_at_once_that_it_has_to_be_checked_again() {
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        window.click("Record what you found");
+        window.click("Record it");
+        window.save("Save 1 change");
+        assert!(!window.shows("Intent changed"));
+        window.open_claim(THREAT);
+        window.click("Edit");
+        window.fill(Role::MultilineTextInput, "Wording", "Tangled logic is slow to test.");
+        window.click("Done");
+        window.open_intent(GENERAL);
+        window.expect("Intent changed");
+        window.save("Save 1 change");
+        window.expect("Intent changed");
+        window.expect("Tangled logic is slow to test.");
+        assert!(
+            world
+                .intent(GENERAL_FILE)
+                .contains("\nthreat = \"Tangled logic is slow to test.\"\n")
+        );
     }
 
     #[test]
-    fn evidence_is_added_and_changed() {
-        let mut window = World::new().window_offering_edits();
+    fn the_threat_and_the_cost_are_edited_on_the_page_of_the_intent() {
+        use egui_kittest::kittest::Queryable;
+        let world = World::new();
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(GENERAL);
+        // The title, the strategy, the capability, the threat, the expectation,
+        // the cost and the evidence, from top to bottom.
+        assert_eq!(window.count("Edit"), 7);
+        for (index, name, text) in [
+            (3, "What goes wrong otherwise", "Tangled logic is slow."),
+            (5, "The cost", "More arguments."),
+        ] {
+            window.harness.get_all_by_label("Edit").nth(index).unwrap().scroll_to_me();
+            window.harness.run();
+            window.harness.get_all_by_label("Edit").nth(index).unwrap().click();
+            window.harness.run();
+            window.fill(Role::MultilineTextInput, name, text);
+            window.click("Done");
+            window.expect(text);
+        }
+        window.save("Save 2 changes");
+        let text = world.intent(GENERAL_FILE);
+        assert!(text.contains("\nthreat = \"Tangled logic is slow.\"\n"), "{text}");
+        assert!(text.contains("\ntradeoff = \"More arguments.\"\n"), "{text}");
+    }
+
+    #[test]
+    fn what_an_intent_does_not_say_yet_can_be_said() {
+        let world = World::new();
+        let mut window = world.window_on_the_catalogue();
         window.open_intent(SPARSE);
+        assert_eq!(window.count("Say it"), 3);
+        window.expect("No strategy recorded yet.");
+        for (text, shown) in [
+            ("Every gateway needs a fake.", 2),
+            ("There will be more gateways.", 1),
+            ("A gateway goes untested.", 0),
+        ] {
+            window.click("Say it");
+            window.click("Add it");
+            window.expect("The text of a claim cannot be empty.");
+            window.fill(Role::MultilineTextInput, "What it says", text);
+            window.click("Add it");
+            window.expect(text);
+            assert_eq!(window.count("Say it"), shown);
+        }
+        window.save("Save 3 changes");
+        let text = world.intent("craftsperson/rust/sparse");
+        assert!(text.contains("threat = \"A gateway goes untested.\"\n"), "{text}");
+        assert!(text.contains("expectation = \"There will be more gateways.\"\n"), "{text}");
+        assert!(text.contains("tradeoff = \"Every gateway needs a fake.\"\n"), "{text}");
+    }
+
+    #[test]
+    fn evidence_is_added_changed_and_removed() {
+        let world = World::new();
+        let before = world.intent(DOCUMENTED_FILE);
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(DOCUMENTED);
+        window.click("Add evidence");
+        assert_eq!(
+            window.value(
+                Role::TextInput,
+                "Kind of evidence, such as review, test, gate or static-check"
+            ),
+            "review"
+        );
+        window.fill(Role::MultilineTextInput, "What must be shown", "A reader says so.");
+        window.click("Optional");
+        window.click("Add the evidence");
+        window.expect("A reader says so.");
+        window.click("Edit");
+        window.fill(Role::MultilineTextInput, "What must be shown", "Two readers say so.");
+        window.click("Change the evidence");
+        window.expect("Two readers say so.");
+        window.save("Save 1 change");
+        let added = world.intent(DOCUMENTED_FILE);
+        assert!(
+            added.contains(
+                "{ type = \"review\", description = \"Two readers say so.\", required = false }"
+            ),
+            "{added}"
+        );
+        window.click("Remove");
+        window.save("Save 1 change");
+        assert_eq!(world.intent(DOCUMENTED_FILE), before);
+    }
+
+    #[test]
+    fn what_cannot_be_saved_is_said_before_anyone_tries() {
+        let world = World::new();
+        let before = world.intent(GENERAL_FILE);
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(GENERAL);
+        window.click("Remove");
+        window.wait();
+        window.expect("This cannot be saved as it is.");
+        window.expect_part("would have no evidence, and a record needs that.");
+        assert!(!window.is_enabled("Review and save"));
+        // Another piece of evidence puts it right.
         window.click("Add evidence");
         window.fill(Role::MultilineTextInput, "What must be shown", "A test fails.");
         window.click("Add the evidence");
+        window.wait();
+        assert!(window.is_enabled("Review and save"));
+        assert!(!window.shows("This cannot be saved as it is."));
+        window.save("Save 2 changes");
+        assert_ne!(world.intent(GENERAL_FILE), before);
         window.expect("A test fails.");
-        window.expect("Required");
-        window.click("Edit");
-        window.click("Required. Without it the intent is not held.");
-        window.click("Change the evidence");
-        window.expect("Optional");
     }
 
     #[test]
-    fn two_identical_claims_are_merged_from_the_page_of_one() {
-        let mut window = twins().window_offering_edits();
-        window.open_claim(THREAT);
-        window.click("Merge into this one");
-        window.expect(&format!("Merged an identical claim into '{THREAT}'"));
-        window.expect("No other claim says the same thing.");
-        window.expect("8 of 8");
-        window.expect("Again");
-        window.expect(GENERAL);
-    }
-
-    #[test]
-    fn merging_says_what_it_means_for_checks_made_before_it() {
-        for (field, meaning) in [
-            (
-                "threat",
-                "A codebase that checked an intent under the old wording stays checked.",
-            ),
-            ("expectation", "codebases that checked them have to check again."),
-        ] {
-            let world = World::new();
-            world.teach(
-                "craftsperson/again",
-                &format!("title = \"Again\"\n{field} = \"{THREAT}\"\n"),
-            );
-            let mut window = world.window_offering_edits();
-            window.go_to("Knowledge");
-            window.choose(&format!("{THREAT}, Threat"));
-            use egui_kittest::kittest::Queryable;
-            window.harness.get_by_label("Merge into this one").scroll_to_me();
-            window.harness.run();
-            window.harness.get_by_label("Merge into this one").hover();
-            // The hint comes after a short rest of the pointer.
-            window.harness.run_steps(120);
-            window.expect_part(meaning);
-        }
-    }
-
-    #[test]
-    fn a_threat_is_marked_as_a_case_of_a_broader_one_and_unmarked() {
-        const BROAD: &str = "Async and I/O types leak into domain functions.";
-        let mut window = World::new().window_offering_edits();
-        window.open_claim(THREAT);
-        window.expect("Not marked as a case of a broader threat.");
-        window.click("Add a broader threat");
-        window.expect("Pick the threat that this one is a way to bring about.");
-        window.choose(&format!("{BROAD}, Threat"));
-        window.expect(&format!("Marked '{THREAT}' as a case of '{BROAD}'"));
-        window.press(BROAD);
-        window.expect("2 intents guard against this, itself or through its cases.");
-        window.expect("1 intent guards against it");
-        window.click("Remove");
-        window.expect("No other threat is marked as a case of this one.");
-        assert!(!window.shows(WAITING));
-    }
-
-    #[test]
-    fn a_claim_is_contested_with_a_note_and_its_intents_say_so() {
-        let mut window = World::new().window_offering_edits();
-        window.open_claim(THREAT);
-        window.click("This is contested");
-        window.fill(Role::MultilineTextInput, "A note about the source", "Fast fakes are cheap.");
-        window.click("Record the contest");
-        window.expect("Fast fakes are cheap.");
+    fn the_relations_are_set_and_taken_away_on_the_page() {
+        let world = World::new();
+        let (general, documented) = (world.intent(GENERAL_FILE), world.intent(DOCUMENTED_FILE));
+        let mut window = world.window_on_the_catalogue();
         window.open_intent(GENERAL);
-        window.expect("Rests on a contested reason");
+        window.click("Choose what it specializes");
+        window.choose(&format!("{DOCUMENTED}, general"));
+        window.expect("Specializes");
+        window.click("Mark as related");
+        window.choose(&format!("{SPARSE}, rust"));
+        window.expect("Related to");
+        window.click("Replace this intent");
+        window.choose(&format!("{DOCUMENTED}, general"));
+        window.expect("Replaced by");
+        window.expect("This intent has been replaced");
+        window.save("Save 3 changes");
+        let text = world.intent(GENERAL_FILE);
+        for relation in [
+            "{ type = \"specializes\", target = \"craftsperson/document-public-items\" }",
+            "{ type = \"related-to\", target = \"craftsperson/rust/sparse\" }",
+        ] {
+            assert!(text.contains(relation), "{text}");
+        }
+        // The new one says which it replaces.
+        assert!(world.intent(DOCUMENTED_FILE).contains(
+            "{ type = \"supersedes\", target = \"craftsperson/isolate-functional-core\" }"
+        ));
+
+        // The last Remove is of the replacement, then of the related one.
+        window.click("Remove");
+        window.click("Remove");
+        window.click("Clear");
+        window.save("Save 3 changes");
+        assert_eq!(world.intent(GENERAL_FILE), general);
+        assert_eq!(world.intent(DOCUMENTED_FILE), documented);
     }
 
     #[test]
-    fn text_is_edited_in_place_and_marked_until_it_is_saved() {
-        let mut window = World::new().window_offering_edits();
-        window.open_intent(SPARSE);
-        window.expect("No strategy recorded yet.");
-        use egui_kittest::kittest::Queryable;
-        window.harness.get_all_by_label("Add one").next().unwrap().click();
-        window.harness.run();
-        // What is being typed would be lost too.
-        assert!(!window.is_enabled("Read again"));
-        window.fill(Role::MultilineTextInput, "What we do", "Write one field at a time.");
-        window.click("Done");
-        window.expect("Write one field at a time.");
-        window.expect("Not saved yet");
-        window.expect(&format!("Set the strategy of '{SPARSE}'."));
+    fn the_status_changes_and_the_confidence_stays_exactly_as_it_is() {
+        let world = World::new();
+        let exact =
+            world.intent(GENERAL_FILE).replace("confidence = 0.9\n", "confidence = 0.875\n");
+        world.teach(GENERAL_FILE, &exact);
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(GENERAL);
+        window.click("Change");
+        // A record that has a status keeps one.
+        window.click("Status");
+        assert!(!window.shows("Not said"));
+        window.click("Accepted");
+        window.click("Save");
+        window.save("Save 1 change");
+        assert_eq!(
+            world.intent(GENERAL_FILE),
+            exact.replace("status = \"hypothesized\"", "status = \"accepted\"")
+        );
     }
 
     #[test]
-    fn a_new_intent_opens_its_page_and_goes_when_it_is_discarded() {
-        let mut window = World::new().window_offering_edits();
+    fn a_new_intent_gets_a_file_of_its_own_and_can_be_adopted_in_the_same_save() {
+        let world = World::new();
+        let mut window = world.window();
         window.go_to("Intents");
         window.click("New intent");
-        window.fill(Role::TextInput, "Title", "Keep modules small");
         window.click("Create the intent");
-        window.expect("Nothing says what this gives us yet.");
-        window.expect("No status or confidence recorded yet.");
+        window.expect("That cannot be done");
+        window.fill(Role::TextInput, "Title", "Keep modules small");
+        // The name of the file follows the title until it is changed.
+        assert_eq!(window.value(Role::TextInput, "Name of the file"), "keep-modules-small");
+        window.expect(
+            "The file is intents/craftsperson/keep-modules-small.toml, and the id is fixture.intent.keep-modules-small.",
+        );
+        window.fill(Role::TextInput, "Name of the file", "small-modules");
+        window.fill(Role::TextInput, "Title", "Keep modules small and clear");
+        assert_eq!(window.value(Role::TextInput, "Name of the file"), "small-modules");
+        window.click("Ecosystem");
+        window.click("rust");
+        window.expect_part("The file is intents/craftsperson/rust/small-modules.toml");
+        window.click("Category");
+        window.click("architecture");
+        for (name, text) in [
+            ("What we do", "Split a module that has two reasons to change."),
+            ("What it gives us", "Anyone can find their way around."),
+            ("What goes wrong otherwise", "A large module hides its mistakes."),
+            ("What we expect to be true", "Modules are read more than written."),
+            ("What it costs", "There are more files."),
+        ] {
+            window.click("Create the intent");
+            window.expect_part(" cannot be empty.");
+            window.fill(Role::MultilineTextInput, name, text);
+        }
+        window.fill(Role::MultilineTextInput, "What must be shown", "A reviewer agrees.");
+        window.click("Create the intent");
+        window.expect("Created the intent 'Keep modules small and clear'.");
         window.expect("Added in this window. Not saved yet.");
-        window.expect("Created the intent 'Keep modules small'.");
+        window.click("Adopt here");
+        window.wait();
+        window.expect("In the catalogue: intents/craftsperson/rust/small-modules.toml.");
+        window.save("Save 2 changes");
+
+        window.expect("Adopted here. Nobody has checked it yet.");
+        window.expect("From the catalogue record craftsperson/rust/small-modules.");
+        assert_eq!(
+            world.intent("craftsperson/rust/small-modules"),
+            "id = \"fixture.intent.small-modules\"
+title = \"Keep modules small and clear\"
+category = \"architecture\"
+status = \"proposed\"
+capability = \"Anyone can find their way around.\"
+threat = \"A large module hides its mistakes.\"
+expectation = \"Modules are read more than written.\"
+strategy = \"Split a module that has two reasons to change.\"
+evidence = [{ type = \"review\", description = \"A reviewer agrees.\", required = true }]
+tradeoff = \"There are more files.\"
+"
+        );
+    }
+
+    #[test]
+    fn a_new_intent_is_dropped_with_the_changes_and_its_name_must_be_free() {
+        let world = World::new();
+        // The fixtures have no second collection. With one, it is asked for.
+        world.teach("another/first", "title = \"First\"\n");
+        let mut window = world.window_on_the_catalogue();
+        window.go_to("Intents");
+        window.click("New intent");
+        window.fill(Role::TextInput, "Title", "Document public items");
+        window.click("Category");
+        window.click("Another one");
+        window.fill(Role::TextInput, "Name of the category", "writing");
+        for name in [
+            "What we do",
+            "What it gives us",
+            "What goes wrong otherwise",
+            "What we expect to be true",
+            "What it costs",
+            "What must be shown",
+        ] {
+            window.fill(Role::MultilineTextInput, name, "Something.");
+        }
+        window.click("Create the intent");
+        window.expect_part("say which collection it is in");
+        window.fill(Role::TextInput, "Collection", "craftsperson");
+        window.click("Create the intent");
+        window.expect(
+            "The catalogue has intents/craftsperson/document-public-items.toml already. Choose another name for the file.",
+        );
+        window.fill(Role::TextInput, "Name of the file", "document-everything");
+        window.click("Create the intent");
+        window.expect("Created the intent 'Document public items'.");
+        window.expect("writing");
         window.click("Discard");
         window.expect("Choose an intent");
+        assert!(!world.intent_file("craftsperson/document-everything").exists());
     }
 
     #[test]
-    fn a_new_claim_opens_its_page() {
-        let mut window = World::new().window_offering_edits();
-        window.go_to("Knowledge");
-        window.click("New claim");
-        window.fill(Role::MultilineTextInput, "What it says", "Small modules are easy to review.");
-        window.click("Create the claim");
-        window.expect("9 of 9");
-        window.expect("No intent rests on this.");
+    fn a_catalogue_file_that_changed_on_disk_is_not_overwritten() {
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        retitle(&mut window, "Keep the core pure");
+        window.click("Record as adopted");
+        window.wait();
+        let theirs = format!("# From another program.\n{}", world.intent(GENERAL_FILE));
+        world.teach(GENERAL_FILE, &theirs);
+        let before = world.records();
+
+        const SAID: &str = "intents/craftsperson/isolate-functional-core.toml changed on disk since it was read, so nothing was written. Read it again, then make the change again.";
+        window.click("Review and save");
+        window.click("Save 2 changes");
+        window.wait();
+        window.expect("Your changes were not saved");
+        window.expect(SAID);
+        assert_eq!(world.intent(GENERAL_FILE), theirs);
+        assert_eq!(world.records(), before);
+        window.expect("2 unsaved changes. Nothing is written until you save.");
+
+        window.click("Discard");
+        window.press("Read again");
+        window.wait();
+        retitle(&mut window, "Keep the core pure");
+        window.save("Save 1 change");
+        assert!(!window.shows("Your changes were not saved"));
+        assert_eq!(world.intent(GENERAL_FILE), theirs.replace(GENERAL, "Keep the core pure"));
     }
 
     #[test]
-    fn the_status_and_the_relations_of_an_intent_are_set_from_its_page() {
-        let mut window = World::new().window_offering_edits();
-        window.open_intent(SPARSE);
-        window.click("Set the status");
-        window.click("Record a confidence");
-        window.click("Save");
-        window.expect("Confidence: 50%");
-        for (action, relation) in [
-            ("Choose what it specializes", "Specializes"),
-            ("Mark as related", "Related to"),
-            ("Replace this intent", "Replaced by"),
-        ] {
-            window.click(action);
-            window.choose(&format!("{DOCUMENTED}, general"));
-            window.expect(relation);
+    fn the_save_dialog_looks_at_the_files_again() {
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        retitle(&mut window, "Keep the core pure");
+        std::fs::remove_file(world.intent_file(GENERAL_FILE)).unwrap();
+        window.click("Review and save");
+        window.wait();
+        window.expect("This cannot be saved as it is");
+        window.expect_part("changed on disk since it was read");
+        assert!(!window.shows("Save 1 change"));
+    }
+
+    /// The edits that a file of the catalogue has no place for, and that this
+    /// page once had.
+    #[test]
+    fn nothing_is_offered_that_a_file_has_no_place_for() {
+        let world = World::new();
+        world.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
+        world.gather_threats();
+        let mut window = world.window();
+        let mut seen = vec![];
+        for title in [GENERAL, RUST, SPARSE] {
+            window.open_intent(title);
+            seen.extend(window.texts());
         }
-        window.expect("This intent has been replaced");
+        for claim in [
+            common::BROAD_THREAT,
+            THREAT,
+            "Trait boundaries add indirection.",
+        ] {
+            window.open_claim(claim);
+            seen.extend(window.texts());
+            // What is there is shown, and a claim has its words to change.
+            assert_eq!(window.count("Edit"), 1, "{claim}");
+            assert!(!window.shows("Remove"), "{claim}");
+            assert!(!window.shows("Contested by"), "{claim}");
+        }
+        for label in ["Supported by", "Part of a broader threat", "Word for word"] {
+            assert!(seen.iter().any(|text| text == label), "{label}");
+        }
+        for label in [
+            "New claim",
+            "Use an existing reason",
+            "Accept an existing cost",
+            "Stop accepting",
+            "Merge into...",
+            "Merge into this one",
+            "Mark as the same",
+            "Add a broader threat",
+            "Add a case",
+            "Add support",
+            "This is contested",
+        ] {
+            assert!(!seen.iter().any(|text| text == label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_claim_of_the_codebase_is_edited_in_the_codebase() {
+        const OWN: &str = "This service has one record type, so the rule has nothing to act on.";
+        let world = World::new();
+        let mut window = world.window();
+        window.open_claim(OWN);
+        window.click("Edit");
+        window.fill(Role::MultilineTextInput, "Wording", "There is one record type.");
+        window.click("Done");
+        window.save("Save 1 change");
+        window.expect_part("Saved. In this codebase: .intent/intents.ttl. 5 intents");
+        let records = world.record("intents.ttl");
+        assert!(records.contains("k:statement \"There is one record type.\""), "{records}");
+        assert!(!records.contains(OWN));
+    }
+}
+
+mod closing {
+    use super::*;
+    use eframe::egui::ViewportCommand::Close;
+
+    const ASKED: &str = "Close Alloy?";
+    const FILE: &str = "craftsperson/isolate-functional-core";
+
+    fn edited(world: &World) -> Window {
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        window.click("Record as adopted");
+        window.wait();
+        window
+    }
+
+    #[test]
+    fn a_window_with_nothing_to_lose_closes_at_once() {
+        let mut window = World::new().window();
+        assert!(window.close());
+        assert!(!window.shows(ASKED));
+        // Reading can be left at any time.
+        window.press("Read again");
+        assert!(window.close());
+    }
+
+    #[test]
+    fn unsaved_changes_are_asked_about_and_can_be_kept() {
+        let world = World::new();
+        let before = world.records();
+        let mut window = edited(&world);
+        assert!(!window.close());
+        window.expect(ASKED);
+        window.expect("You have 1 change that is not saved.");
+        window.click("Keep editing");
+        assert!(!window.shows(ASKED));
+        window.expect(WAITING);
+        assert!(!window.told_to(&Close));
+        // It asks every time.
+        assert!(!window.close());
+        window.expect(ASKED);
+
+        window.click("Close without saving");
+        assert!(window.told_to(&Close));
+        assert!(window.close());
+        assert_eq!(world.records(), before);
+    }
+
+    #[test]
+    fn saving_comes_before_closing() {
+        let world = World::new();
+        let before = world.records();
+        let mut window = edited(&world);
+        window.close();
+        window.click("Save and close");
+        // The worker has not saved yet, so the window waits for it.
+        assert!(!window.told_to(&Close));
+        assert!(!window.close());
+        assert_eq!(world.records(), before);
+        window.wait();
+        assert!(window.told_to(&Close));
+        assert!(window.close());
+        assert_ne!(world.records(), before);
+    }
+
+    #[test]
+    fn a_window_stays_open_when_the_changes_cannot_be_saved() {
+        let world = World::new();
+        let mut window = edited(&world);
+        window.close();
+        std::fs::write(world.record_file("intents.ttl"), "# Theirs.\n").unwrap();
+        window.click("Save and close");
+        window.wait();
+        assert!(!window.told_to(&Close));
+        window.expect("Your changes were not saved");
+        window.expect(WAITING);
+        // Now it is known before it is tried.
+        window.close();
+        window.wait();
+        window.expect("This cannot be saved as it is");
+        assert!(!window.shows("Save and close"));
+    }
+
+    #[test]
+    fn closing_while_changes_are_saved_waits_for_the_save() {
+        let world = World::new();
+        let mut window = edited(&world);
+        window.click("Review and save");
+        window.click("Save 1 change");
+        assert!(!window.close());
+        assert!(!window.shows(ASKED));
+        window.wait();
+        assert!(window.told_to(&Close));
+    }
+
+    #[test]
+    fn what_is_being_typed_is_asked_about_too() {
+        const TYPING: &str =
+            "What you are typing is not part of a change yet, and is lost when you close.";
+        let world = World::new();
+        let before = world.intent(FILE);
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        window.click("Add evidence");
+        assert!(!window.close());
+        window.expect(TYPING);
+        assert!(!window.shows("Save and close"));
+        window.click("Keep editing");
+        // The dialog is still there with what was typed.
+        window.expect("Add the evidence");
+        window.click("Cancel");
+        assert!(window.close());
+        assert_eq!(world.intent(FILE), before);
+    }
+
+    #[test]
+    fn the_keys_for_quit_ask_to_close() {
+        use eframe::egui::{Key, Modifiers};
+        let mut window = World::new().window();
+        window.harness.key_press_modifiers(Modifiers::COMMAND, Key::Q);
+        window.harness.step();
+        assert!(window.told_to(&Close));
     }
 }
 
@@ -1025,8 +1310,13 @@ mod words {
                 seen.extend(window.texts());
             }
         }
+        let general = [GENERAL, "Keep the core pure"];
+        let general = general.into_iter().find(|title| {
+            window.go_to("Intents");
+            window.texts().iter().any(|text| text.starts_with(&format!("{title}, ")))
+        });
         for title in [
-            GENERAL,
+            general.unwrap(),
             RUST,
             SPARSE,
             DOCUMENTED,
@@ -1103,33 +1393,28 @@ mod words {
     }
 
     #[test]
-    fn neither_do_the_pages_that_offer_to_change_the_catalogue() {
-        let mut window = World::new().window_offering_edits();
-        window.open_intent(SPARSE);
-        window.click("Record a cost");
-        window.fill(Role::MultilineTextInput, "The cost", "Every gateway needs a fake.");
-        window.click("Record the cost");
-        let seen = everything(
+    fn neither_do_the_dialogs_that_change_the_catalogue() {
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        retitle(&mut window, "Keep the core pure");
+        window.click("Remove");
+        window.wait();
+        let mut seen = everything(
             &mut window,
             &[
                 "New intent",
-                "New claim",
                 "Set the status",
                 "Choose what it specializes",
-                "Add a reason",
-                "Use an existing reason",
-                "Record a cost",
-                "Accept an existing cost",
+                "Say it",
                 "Add evidence",
                 "Mark as related",
                 "Replace this intent",
-                "Merge into...",
-                "Add a broader threat",
-                "Add a case",
-                "Add support",
-                "This is contested",
             ],
         );
+        assert!(seen.iter().any(|text| text.contains("a record needs that")));
+        window.close();
+        seen.extend(window.texts());
         assert!(seen.len() > 1000, "the pages should expose their text, not {}", seen.len());
         assert_plain(&seen);
     }

@@ -1,7 +1,7 @@
 //! A catalogue and a codebase on disk, and the app's window on them. The worker
 //! answers in the test's own thread, so every step is the same in every run.
 #![allow(dead_code)]
-use alloy_desktop::{AlloyApp, CatalogueEdits, Opener, Worker, opener};
+use alloy_desktop::{AlloyApp, Opener, Worker, opener};
 use alloy_graph::env::Clock;
 use alloy_workbench::Places;
 use chrono::{DateTime, TimeZone, Utc};
@@ -104,7 +104,7 @@ impl World {
 
     /// Put an intent in the catalogue, as a person does with an editor.
     pub fn teach(&self, key: &str, text: &str) {
-        let file = self.catalogue().join("intents").join(format!("{key}.toml"));
+        let file = self.intent_file(key);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, text).unwrap();
     }
@@ -151,19 +151,24 @@ claim:craftsperson.rust.isolate-functional-core.threat k:caseOf claim:broad .
         }
     }
 
-    /// The window on the catalogue and the codebase, as it is shipped.
+    /// The path of a record of the catalogue.
+    pub fn intent_file(&self, key: &str) -> PathBuf {
+        self.catalogue().join("intents").join(format!("{key}.toml"))
+    }
+
+    /// The text of a record of the catalogue.
+    pub fn intent(&self, key: &str) -> String {
+        fs::read_to_string(self.intent_file(key)).unwrap()
+    }
+
+    /// The window on the catalogue and the codebase.
     pub fn window(&self) -> Window {
-        Window::open(opener(self.places(), false), CatalogueEdits::NotOffered)
+        Window::open(opener(self.places(), false))
     }
 
-    /// The window on the catalogue alone, as it is shipped.
+    /// The window on the catalogue alone.
     pub fn window_on_the_catalogue(&self) -> Window {
-        Window::open(opener(self.places(), true), CatalogueEdits::NotOffered)
-    }
-
-    /// The window on the catalogue alone, with every change to it offered.
-    pub fn window_offering_edits(&self) -> Window {
-        Window::open(opener(self.places(), true), CatalogueEdits::Offered)
+        Window::open(opener(self.places(), true))
     }
 }
 
@@ -171,6 +176,16 @@ claim:craftsperson.rust.isolate-functional-core.threat k:caseOf claim:broad .
 pub struct Bench {
     app: AlloyApp,
     worker: Worker,
+    /// What the app told its window to do.
+    told: Vec<egui::ViewportCommand>,
+}
+
+impl Bench {
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        self.app.draw(ui);
+        let told = ui.ctx().viewport(|window| window.commands.clone());
+        self.told.extend(told);
+    }
 }
 
 /// A window, used as a person uses it: by what is written in it.
@@ -179,27 +194,32 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn open(open: Opener, edits: CatalogueEdits) -> Self {
-        let mut window = Self::before_reading(open, edits);
+    pub fn open(open: Opener) -> Self {
+        let mut window = Self::before_reading(open);
         window.wait();
         window
     }
 
     /// The window while the worker has not answered yet.
-    pub fn before_reading(open: Opener, edits: CatalogueEdits) -> Self {
-        Self::build(open, edits, egui::vec2(1400.0, 900.0), |builder| builder)
+    pub fn before_reading(open: Opener) -> Self {
+        Self::build(open, egui::vec2(1400.0, 900.0), |builder| builder)
     }
 
     pub fn build(
         open: Opener,
-        edits: CatalogueEdits,
         size: egui::Vec2,
         configure: impl FnOnce(HarnessBuilder<Bench>) -> HarnessBuilder<Bench>,
     ) -> Self {
-        let (app, worker) = AlloyApp::new(open, Box::new(FixedClock), edits);
+        let (app, worker) = AlloyApp::new(open, Box::new(FixedClock));
         let builder = Harness::builder().with_size(size).with_context_setup(AlloyApp::dress);
-        let mut harness = configure(builder)
-            .build_ui_state(|ui, bench: &mut Bench| bench.app.draw(ui), Bench { app, worker });
+        let mut harness = configure(builder).build_ui_state(
+            |ui, bench: &mut Bench| bench.draw(ui),
+            Bench {
+                app,
+                worker,
+                told: vec![],
+            },
+        );
         harness.run_steps(2);
         Self { harness }
     }
@@ -210,6 +230,28 @@ impl Window {
         self.harness.run_steps(2);
         self.harness.state_mut().worker.catch_up();
         self.harness.run();
+    }
+
+    /// Ask the window to close, as its close button does. Returns true when it
+    /// closes and false when it stays open.
+    pub fn close(&mut self) -> bool {
+        let root = |harness: &mut Harness<'static, Bench>, events: Vec<egui::ViewportEvent>| {
+            harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events =
+                events;
+        };
+        self.harness.state_mut().told.clear();
+        root(&mut self.harness, vec![egui::ViewportEvent::Close]);
+        self.harness.step();
+        root(&mut self.harness, vec![]);
+        let stays = self.told_to(&egui::ViewportCommand::CancelClose);
+        self.harness.run_steps(6);
+        !stays
+    }
+
+    /// True when the app told its window to do this since it was last asked to
+    /// close.
+    pub fn told_to(&self, command: &egui::ViewportCommand) -> bool {
+        self.harness.state().told.contains(command)
     }
 
     /// True when something on screen has exactly this text.

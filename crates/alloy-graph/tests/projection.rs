@@ -258,6 +258,7 @@ fn a_missing_atlas_is_an_error() {
         &alloy_graph::Inputs {
             atlas: dir.path().join("nowhere"),
             journal: Some(dir.path().join("journal.jsonl")),
+            editable: false,
             repository: None,
         },
         common::environment(1),

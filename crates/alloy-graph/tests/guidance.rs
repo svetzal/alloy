@@ -43,6 +43,7 @@ impl World {
         let inputs = Inputs {
             atlas: self.folder.path().join("atlas"),
             journal: None,
+            editable: false,
             repository: Some(self.folder.path().join("sample")),
         };
         GraphStore::build(&inputs, environment(1)).unwrap()

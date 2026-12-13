@@ -58,7 +58,7 @@ pub fn run(common: &Common, request: &Request<'_>) -> Result<Answer> {
             changed.push((before, after));
         }
     }
-    let files = session.save(&edit.draft, request.apply)?;
+    let files = session.save(&edit.draft, request.apply)?.codebase;
     let json = json::report(
         json::decision(request.decision),
         json!({

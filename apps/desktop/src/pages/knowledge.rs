@@ -1,10 +1,10 @@
 //! The Knowledge list and the page of one claim.
 use super::{
-    Act, ClaimFilter, ClaimPurpose, Dialog, EditTarget, Editor, TextStyle, count, editable,
-    intent_links, outside_the_catalogue,
+    Act, ClaimFilter, EditTarget, Editor, Field, TextStyle, count, editable, intent_links,
+    outside_the_catalogue,
 };
 use crate::{
-    atoms::{self, ActionStyle, Tone},
+    atoms::{self, Tone},
     foundations::{self, Palette},
     layouts, molecules,
 };
@@ -13,7 +13,6 @@ use alloy_graph::{
     domain::{
         Backing, CaseView, ClaimIssue, ClaimKind, ClaimRef, ClaimRow, ClaimView, Sameness,
         StandingCounts, ThreatView,
-        commands::{Command, Stance},
     },
     model::NamedNode,
 };
@@ -57,23 +56,11 @@ pub(crate) fn list(
     shown: &[usize],
     filter: &mut ClaimFilter,
     selected: Option<&NamedNode>,
-    offered: bool,
     p: Palette,
 ) -> Option<Act> {
     let mut act = None;
     let rows = model.claim_rows();
-    layouts::cluster(ui, |ui| {
-        ui.label(atoms::section_title("Knowledge"));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if offered && atoms::action(ui, "New claim", ActionStyle::Secondary, true, p).clicked()
-            {
-                act = Some(Act::Ask(Dialog::NewClaim {
-                    text: String::new(),
-                    kind: ClaimKind::Threat,
-                }));
-            }
-        });
-    });
+    ui.label(atoms::section_title("Knowledge"));
     let search = ui.label(RichText::new("Search").size(foundations::SMALL_TEXT));
     atoms::input(ui, &mut filter.text, "Search what claims say").labelled_by(search.id);
     layouts::cluster(ui, |ui| {
@@ -163,136 +150,37 @@ fn backings(ui: &mut Ui, backings: &[Backing], p: Palette) -> Option<Act> {
     act
 }
 
-/// What merging two claims says about them, and what it does to checks that
-/// were made before it.
-fn merging_means(same_kind: bool) -> &'static str {
-    if same_kind {
-        "Merging says that both texts, as they are now, say the same thing. A codebase that checked an intent under the old wording stays checked."
-    } else {
-        "The two are different kinds of claim, so this changes the intents that move, and codebases that checked them have to check again."
-    }
-}
-
-fn same_idea(
-    ui: &mut Ui,
-    view: &ClaimView,
-    model: &DomainModel,
-    offered: bool,
-    p: Palette,
-) -> Option<Act> {
+/// The claims that say the same thing as this one.
+fn same_idea(ui: &mut Ui, view: &ClaimView, p: Palette) -> Option<Act> {
     let mut act = None;
-    if view.same_idea.is_empty() {
-        atoms::muted(ui, "No other claim says the same thing.", p);
-    }
     for (index, (other, sameness)) in view.same_idea.iter().enumerate() {
         ui.push_id(index, |ui| {
             molecules::card(ui, p, |ui| {
                 if atoms::link(ui, &other.text, p).clicked() {
                     act = Some(Act::OpenClaim(other.iri.clone()));
                 }
-                layouts::compact_cluster(ui, |ui| {
-                    let words = match sameness {
-                        Sameness::Identical => "Word for word",
-                        Sameness::NearlyIdentical => "Almost the same words",
-                        Sameness::Marked => "Marked as the same idea",
-                    };
-                    atoms::badge(ui, words, Tone::Neutral, p);
-                    if !offered {
-                        return;
-                    }
-                    if *sameness != Sameness::Marked
-                        && atoms::small_action(
-                            ui,
-                            "Mark as the same",
-                            "Keep both claims and record that they are one idea",
-                            true,
-                            p,
-                        )
-                        .clicked()
-                    {
-                        act = Some(Act::Run(Command::MarkSameIdea {
-                            claim: view.iri.clone(),
-                            other: other.iri.clone(),
-                        }));
-                    }
-                    if atoms::small_action(
-                        ui,
-                        "Merge into this one",
-                        &format!(
-                            "Every intent that uses that claim will use this one, and that claim goes away. {}",
-                            merging_means(model.claim_kind(&other.iri) == Some(view.kind))
-                        ),
-                        true,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        act = Some(Act::Run(Command::MergeClaims {
-                            from: other.iri.clone(),
-                            into: view.iri.clone(),
-                        }));
-                    }
-                });
+                let words = match sameness {
+                    Sameness::Identical => "Word for word",
+                    Sameness::NearlyIdentical => "Almost the same words",
+                    Sameness::Marked => "Marked as the same idea",
+                };
+                atoms::badge(ui, words, Tone::Neutral, p);
             });
             ui.add_space(foundations::GAP - foundations::SPACE);
         });
     }
-    if offered
-        && atoms::action(ui, "Merge into...", ActionStyle::Secondary, true, p)
-            .on_hover_text("Pick the claim that should stay. This one goes away.")
-            .clicked()
-    {
-        act = Some(Act::Ask(Dialog::PickClaim {
-            purpose: ClaimPurpose::MergeInto(view.iri.clone()),
-            search: String::new(),
-        }));
-    }
     act
 }
 
-fn unmark(threat: &NamedNode, broader: &NamedNode) -> Act {
-    Act::Run(Command::UnmarkCaseOf {
-        threat: threat.clone(),
-        broader: broader.clone(),
-    })
-}
-
-fn pick(purpose: ClaimPurpose) -> Act {
-    Act::Ask(Dialog::PickClaim {
-        purpose,
-        search: String::new(),
-    })
-}
-
 /// The broader threats this one is a case of.
-fn broader(
-    ui: &mut Ui,
-    threat: &NamedNode,
-    broader: &[ClaimRef],
-    offered: bool,
-    p: Palette,
-) -> Option<Act> {
+fn broader(ui: &mut Ui, broader: &[ClaimRef], p: Palette) -> Option<Act> {
     let mut act = None;
-    if broader.is_empty() {
-        atoms::muted(ui, "Not marked as a case of a broader threat.", p);
-    }
     for (index, whole) in broader.iter().enumerate() {
         ui.push_id(index, |ui| {
-            layouts::cluster(ui, |ui| {
-                if atoms::link(ui, &whole.text, p).clicked() {
-                    act = Some(Act::OpenClaim(whole.iri.clone()));
-                }
-                let hint = "Stop marking this threat as a case of that one";
-                if offered && atoms::small_action(ui, "Remove", hint, true, p).clicked() {
-                    act = Some(unmark(threat, &whole.iri));
-                }
-            });
+            if atoms::link(ui, &whole.text, p).clicked() {
+                act = Some(Act::OpenClaim(whole.iri.clone()));
+            }
         });
-    }
-    if offered
-        && atoms::action(ui, "Add a broader threat", ActionStyle::Secondary, true, p).clicked()
-    {
-        act = Some(pick(ClaimPurpose::Broader(threat.clone())));
     }
     act
 }
@@ -308,13 +196,7 @@ fn standing_line(ui: &mut Ui, here: &StandingCounts, p: Palette) {
 /// One way a threat comes about, with how many intents guard against it. A
 /// case with cases of its own also says how those intents stand in the
 /// codebase, when anything is recorded there about any of them.
-fn case_row(
-    ui: &mut Ui,
-    broader: &NamedNode,
-    case: &CaseView,
-    offered: bool,
-    p: Palette,
-) -> Option<Act> {
+fn case_row(ui: &mut Ui, case: &CaseView, p: Palette) -> Option<Act> {
     let mut act = None;
     ui.scope(|ui| {
         // The words under a link belong to it, so they sit close.
@@ -322,21 +204,15 @@ fn case_row(
         if atoms::link(ui, &case.claim.text, p).clicked() {
             act = Some(Act::OpenClaim(case.claim.iri.clone()));
         }
-        layouts::compact_cluster(ui, |ui| {
-            let mut words = match case.intents {
-                0 => "No intent guards against it".to_owned(),
-                1 => "1 intent guards against it".to_owned(),
-                n => format!("{n} intents guard against it"),
-            };
-            if case.cases > 0 {
-                words.push_str(&format!(" · {} of its own", count(case.cases, "case", "cases")));
-            }
-            atoms::muted(ui, &words, p);
-            let hint = "Stop marking that threat as a case of this one";
-            if offered && atoms::small_action(ui, "Remove", hint, true, p).clicked() {
-                act = Some(unmark(&case.claim.iri, broader));
-            }
-        });
+        let mut words = match case.intents {
+            0 => "No intent guards against it".to_owned(),
+            1 => "1 intent guards against it".to_owned(),
+            n => format!("{n} intents guard against it"),
+        };
+        if case.cases > 0 {
+            words.push_str(&format!(" · {} of its own", count(case.cases, "case", "cases")));
+        }
+        atoms::muted(ui, &words, p);
         let recorded = |here: &&StandingCounts| case.cases > 0 && !here.groups.is_empty();
         if let Some(here) = case.here.as_ref().filter(recorded) {
             standing_line(ui, here, p);
@@ -349,142 +225,77 @@ fn case_row(
 /// The ways a threat comes about. A broad threat can have over a hundred
 /// intents behind its cases, so they are counted by case and the list of
 /// them all is closed until it is asked for.
-fn cases(
-    ui: &mut Ui,
-    threat: &NamedNode,
-    view: &ThreatView,
-    offered: bool,
-    p: Palette,
-) -> Option<Act> {
+fn cases(ui: &mut Ui, view: &ThreatView, p: Palette) -> Option<Act> {
     let mut act = None;
-    if view.cases.is_empty() {
-        atoms::muted(ui, "No other threat is marked as a case of this one.", p);
-    } else {
-        atoms::body(
-            ui,
-            &match view.guarded_by.len() {
-                0 => "No intent guards against this or any of its cases.".to_owned(),
-                1 => "1 intent guards against this, itself or through a case.".to_owned(),
-                n => format!("{n} intents guard against this, itself or through its cases."),
-            },
-        );
-        if let Some(here) = &view.here {
-            standing_line(ui, here, p);
-        }
-        if !view.guarded_by.is_empty() {
-            let title = format!("Show {}", count(view.guarded_by.len(), "intent", "intents"));
-            egui::CollapsingHeader::new(
-                RichText::new(title).size(foundations::SMALL_TEXT).color(p.muted),
-            )
-            .id_salt("guarding-intents")
-            .show(ui, |ui| {
-                act = intent_links(ui, &view.guarded_by, p);
-            });
-        }
-        ui.add_space(foundations::SPACE);
+    atoms::body(
+        ui,
+        &match view.guarded_by.len() {
+            0 => "No intent guards against this or any of its cases.".to_owned(),
+            1 => "1 intent guards against this, itself or through a case.".to_owned(),
+            n => format!("{n} intents guard against this, itself or through its cases."),
+        },
+    );
+    if let Some(here) = &view.here {
+        standing_line(ui, here, p);
     }
-    for (index, case) in view.cases.iter().enumerate() {
-        ui.push_id(index, |ui| {
-            act = act.take().or(case_row(ui, threat, case, offered, p));
+    if !view.guarded_by.is_empty() {
+        let title = format!("Show {}", count(view.guarded_by.len(), "intent", "intents"));
+        egui::CollapsingHeader::new(
+            RichText::new(title).size(foundations::SMALL_TEXT).color(p.muted),
+        )
+        .id_salt("guarding-intents")
+        .show(ui, |ui| {
+            act = intent_links(ui, &view.guarded_by, p);
         });
     }
-    if offered && atoms::action(ui, "Add a case", ActionStyle::Secondary, true, p).clicked() {
-        act = Some(pick(ClaimPurpose::Case(threat.clone())));
+    ui.add_space(foundations::SPACE);
+    for (index, case) in view.cases.iter().enumerate() {
+        ui.push_id(index, |ui| {
+            act = act.take().or(case_row(ui, case, p));
+        });
     }
     act
 }
 
-/// The page of one claim.
-pub(crate) fn page(
-    ui: &mut Ui,
-    view: &ClaimView,
-    editor: &mut Editor,
-    model: &DomainModel,
-    p: Palette,
-) -> Option<Act> {
-    let mut act = None;
-    let claim = &view.iri;
-    let offered = editor.offered;
-    layouts::cluster(ui, |ui| {
-        ui.label(RichText::new(view.kind.heading()).color(p.muted));
-        if !offered {
-            return;
-        }
-        let label = ui.label(RichText::new("Kind").size(foundations::SMALL_TEXT).color(p.muted));
-        let mut kind = view.kind;
-        egui::ComboBox::from_id_salt("claim-page-kind")
-            .selected_text(kind.name())
-            .show_ui(ui, |ui| {
-                for choice in ClaimKind::ALL {
-                    ui.selectable_value(&mut kind, choice, choice.name());
-                }
-            })
-            .response
-            .labelled_by(label.id);
-        if kind != view.kind {
-            act = Some(Act::Run(Command::SetClaimKind {
-                claim: claim.clone(),
-                kind,
-            }));
-        }
-    });
-    let target = EditTarget::Claim(claim.clone());
-    act = act.or(editable(ui, "Wording", &view.text, TextStyle::Title, &target, editor, p));
+/// The page of one claim. Its words can be changed. A file has no place for
+/// anything else that is said about a claim.
+pub(crate) fn page(ui: &mut Ui, view: &ClaimView, editor: &mut Editor, p: Palette) -> Option<Act> {
+    ui.label(RichText::new(view.kind.heading()).color(p.muted));
+    let wording = Field {
+        name: "Wording",
+        target: EditTarget::Claim(view.iri.clone()),
+        style: TextStyle::Title,
+    };
+    let mut act = editable(ui, &wording, &view.text, editor, |_| None, p);
     ui.add_space(foundations::SPACE);
     for issue in &view.issues {
         issue_notice(ui, issue, p);
     }
 
     if let Some(threat) = &view.threat {
-        if offered || !threat.broader.is_empty() {
+        if !threat.broader.is_empty() {
             molecules::section(ui, "Part of a broader threat", |ui| {
-                act = act.take().or(broader(ui, claim, &threat.broader, offered, p));
+                act = act.take().or(broader(ui, &threat.broader, p));
             });
         }
-        if offered || !threat.cases.is_empty() {
+        if !threat.cases.is_empty() {
             molecules::section(ui, "Ways this comes about", |ui| {
-                act = act.take().or(cases(ui, claim, threat, offered, p));
+                act = act.take().or(cases(ui, threat, p));
             });
         }
     }
 
-    for (title, empty, action, stance, list) in [
-        (
-            "Supported by",
-            "No support recorded yet.",
-            "Add support",
-            Stance::Supports,
-            &view.supported_by,
-        ),
-        (
-            "Contested by",
-            "Nothing contests this.",
-            "This is contested",
-            Stance::Contests,
-            &view.contested_by,
-        ),
+    for (title, list) in [
+        ("Supported by", &view.supported_by),
+        ("Contested by", &view.contested_by),
     ] {
-        // With nothing recorded there is nothing to say, only something to add.
-        if !offered && list.is_empty() {
-            continue;
+        if !list.is_empty() {
+            molecules::section(ui, title, |ui| act = act.take().or(backings(ui, list, p)));
         }
-        molecules::section(ui, title, |ui| {
-            if list.is_empty() {
-                atoms::muted(ui, empty, p);
-            }
-            act = act.take().or(backings(ui, list, p));
-            if offered && atoms::action(ui, action, ActionStyle::Secondary, true, p).clicked() {
-                act = Some(Act::Ask(Dialog::Backing {
-                    claim: claim.clone(),
-                    stance,
-                    note: String::new(),
-                }));
-            }
-        });
     }
 
     // Knowledge never points at intent, so these two lists are worked out
-    // from what the intents say. They are shown and never edited here.
+    // from what the intents say.
     if view.kind != ClaimKind::Cost || !view.depended_on_by.is_empty() {
         molecules::section(ui, "Intents that depend on this", |ui| {
             if view.depended_on_by.is_empty() {
@@ -502,13 +313,6 @@ pub(crate) fn page(
             } else {
                 act = act.take().or(intent_links(ui, &view.depended_on_by, p));
             }
-            if offered {
-                atoms::muted(
-                    ui,
-                    "Worked out from the intents. To change it, add or remove the reason on the intent.",
-                    p,
-                );
-            }
         });
     }
     if view.kind == ClaimKind::Cost || !view.accepted_by.is_empty() {
@@ -518,19 +322,14 @@ pub(crate) fn page(
             } else {
                 act = act.take().or(intent_links(ui, &view.accepted_by, p));
             }
-            if offered {
-                atoms::muted(
-                    ui,
-                    "Worked out from the intents. To change it, record or stop accepting the cost on the intent.",
-                    p,
-                );
-            }
         });
     }
 
-    molecules::section(ui, "Possibly the same idea", |ui| {
-        act = act.take().or(same_idea(ui, view, model, offered, p));
-    });
+    if !view.same_idea.is_empty() {
+        molecules::section(ui, "Possibly the same idea", |ui| {
+            act = act.take().or(same_idea(ui, view, p));
+        });
+    }
 
     molecules::section(ui, "Where this came from", |ui| {
         let origin = if view.imported {

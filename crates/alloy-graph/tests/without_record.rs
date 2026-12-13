@@ -34,6 +34,7 @@ fn model(catalogue: &Path, repository: &Path) -> DomainModel {
     let inputs = Inputs {
         atlas: catalogue.into(),
         journal: None,
+        editable: false,
         repository: Some(repository.into()),
     };
     GraphStore::build(&inputs, environment(1)).unwrap().domain().unwrap()

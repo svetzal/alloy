@@ -9,19 +9,19 @@ use std::path::Path;
 use uuid::Uuid;
 
 /// A source of the current time.
-pub trait Clock: Send {
+pub trait Clock: Send + Sync {
     /// The current time.
     fn now(&self) -> DateTime<Utc>;
 }
 
 /// A source of new change set and resource identifiers.
-pub trait IdSource: Send {
+pub trait IdSource: Send + Sync {
     /// A new identifier.
     fn next_id(&self) -> Uuid;
 }
 
 /// Reads where a checkout stands in its history.
-pub trait RevisionGateway: Send {
+pub trait RevisionGateway: Send + Sync {
     /// The commit the checkout at `tree` is on, and whether the files in
     /// `scope` are as that commit left them. `None` when it has no history.
     fn revision(&self, tree: &Path, scope: Scope<'_>) -> Option<Revision>;

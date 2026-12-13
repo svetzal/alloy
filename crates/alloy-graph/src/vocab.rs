@@ -236,6 +236,11 @@ pub fn local(kind: Kind, codebase: &NamedNode, parts: &[&str]) -> NamedNode {
     instance(kind, &all)
 }
 
+/// True for the identifier of something that belongs to one codebase.
+pub fn is_local(iri: &NamedNode) -> bool {
+    split(iri).is_some_and(|(_, name)| name.starts_with(LOCAL_PART))
+}
+
 fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '-'
 }

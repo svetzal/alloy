@@ -43,7 +43,7 @@ pub fn run(common: &Common, args: &SpecializeArgs) -> Result<Answer> {
         .with_context(|| name.clone())?;
     }
     let after = standing(&edit)?;
-    let files = session.save(&edit.draft, args.apply.apply)?;
+    let files = session.save(&edit.draft, args.apply.apply)?.codebase;
     let json = json::report(
         "specialize",
         json!({

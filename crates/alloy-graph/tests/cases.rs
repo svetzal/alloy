@@ -3,16 +3,16 @@
 mod common;
 
 use alloy_graph::{
-    Draft, GraphStore,
+    Draft,
     domain::{
-        ClaimKind, DomainModel, StandingGroup, ThreatView,
+        ClaimKind, StandingGroup, ThreatView,
         arrange::{self, Arrangement, Summary},
         commands::{Command, stage},
     },
-    model::NamedNode,
+    model::{NamedNode, Term},
     vocab::{self, Kind},
 };
-use common::CountingIds;
+use common::{Desk, new_intent};
 use std::path::{Path, PathBuf};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
@@ -26,11 +26,25 @@ const EXPECTATION: &str = "Rules will change more often than the systems around 
 const BROAD: &str = "People cannot change the system safely.";
 const MIDDLE: &str = "A reader cannot tell what the code does.";
 
+/// The fixture atlas, which is only read, with edits laid over it.
 struct World {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     repository: Option<PathBuf>,
-    store: GraphStore,
-    ids: CountingIds,
+    desk: Desk,
+}
+
+impl std::ops::Deref for World {
+    type Target = Desk;
+
+    fn deref(&self) -> &Desk {
+        &self.desk
+    }
+}
+
+impl std::ops::DerefMut for World {
+    fn deref_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
 }
 
 fn intent(key: &str) -> NamedNode {
@@ -82,57 +96,27 @@ impl World {
 
     fn build(repository: Option<fn(&Path) -> PathBuf>) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let journal = dir.path().join("journal.jsonl");
         let repository = repository.map(|copy| copy(dir.path()));
         let store = match &repository {
-            Some(root) => common::build_with_repo(&journal, root, 7),
-            None => common::build(&journal, 7),
+            Some(root) => common::build_with_repo(root, 7),
+            None => common::build_fixture(7),
         };
         Self {
-            dir,
+            _dir: dir,
             repository,
-            store,
-            ids: common::ids(9),
+            desk: Desk::new(store),
         }
     }
 
-    fn journal(&self) -> String {
-        std::fs::read_to_string(self.dir.path().join("journal.jsonl")).unwrap_or_default()
-    }
-
-    fn model(&self) -> DomainModel {
-        self.store.domain().unwrap()
-    }
-
-    fn apply(&mut self, command: Command) -> Option<NamedNode> {
-        let mut draft = Draft::default();
-        let created = stage(&command, &self.model(), &self.ids, &mut draft).unwrap();
-        self.store.commit(&draft).unwrap();
-        created
-    }
-
-    fn refusal(&self, command: Command) -> String {
-        let mut draft = Draft::default();
-        let error = stage(&command, &self.model(), &self.ids, &mut draft).unwrap_err();
-        assert!(draft.is_empty(), "a refused command staged something");
-        error.to_string()
-    }
-
-    /// The sentences of the latest saved edit.
-    fn told(&self) -> Vec<String> {
-        self.model().activity()[0]
-            .sentences
-            .iter()
-            .map(|sentence| sentence.text.clone())
-            .collect()
+    /// The links between threats that are stated anywhere.
+    fn links(&self) -> usize {
+        let model = self.model();
+        let threats = model.claim_rows().iter().filter_map(|row| model.claim(&row.iri)?.threat);
+        threats.map(|threat| threat.broader.len()).sum()
     }
 
     fn new_threat(&mut self, text: &str) -> NamedNode {
-        self.apply(Command::CreateClaim {
-            text: text.into(),
-            kind: ClaimKind::Threat,
-        })
-        .unwrap()
+        self.new_claim(text, ClaimKind::Threat)
     }
 
     fn view(&self, threat: &NamedNode) -> ThreatView {
@@ -284,7 +268,7 @@ fn merging_a_case_into_its_broader_threat_leaves_no_link_to_itself() {
     for (world, kept) in [(&world, &broad), (&other_way, &threat(GENERAL))] {
         let view = world.view(kept);
         assert!(view.broader.is_empty() && view.cases.is_empty());
-        assert!(!common::ask(&world.store, "ASK { ?threat k:caseOf ?broader }"));
+        assert_eq!(world.links(), 0);
         assert_eq!(world.told().len(), 1);
     }
 }
@@ -341,10 +325,7 @@ fn the_intents_that_guard_against_a_broad_threat_are_counted_once_at_any_depth()
     // them and on the broad one itself.
     world.apply(case(&threat(GENERAL), &broad));
     for claim in [&threat(GENERAL), &broad] {
-        world.apply(Command::LinkReason {
-            intent: intent(RUST),
-            claim: claim.clone(),
-        });
+        world.rest(&intent(RUST), claim);
     }
     let view = world.view(&broad);
     assert_eq!(world.guards(&broad).len(), 2);
@@ -384,21 +365,15 @@ fn the_guarding_intents_are_counted_by_how_they_stand_in_the_open_codebase() {
         world.apply(case(&threat(key), &middle));
     }
     // Declined in the fixture repository.
-    world.apply(Command::LinkReason {
-        intent: intent(SPARSE),
-        claim: broad.clone(),
-    });
+    world.rest(&intent(SPARSE), &broad);
     // Nothing is recorded about a new one.
     let fresh = world
-        .apply(Command::CreateIntent {
-            title: "Say what the code does".into(),
-            ecosystem: None,
-        })
+        .apply(Command::CreateIntent(Box::new(new_intent(
+            "craftsperson/say-what-the-code-does",
+            "Say what the code does",
+        ))))
         .unwrap();
-    world.apply(Command::LinkReason {
-        intent: fresh,
-        claim: middle.clone(),
-    });
+    world.rest(&fresh, &middle);
     let view = world.view(&broad);
     let here = view.here.unwrap();
     assert_eq!(
@@ -439,7 +414,6 @@ fn a_codebases_own_threat_counts_for_the_intent_it_shares() {
         std::fs::read_to_string(world.repository.as_ref().unwrap().join(".intent/intents.ttl"))
             .unwrap();
     assert_eq!(records.matches("k:caseOf").count(), 1);
-    assert_eq!(world.journal().matches("caseOf").count(), 1);
 }
 
 #[test]
@@ -460,7 +434,7 @@ claim:craftsperson.rust.isolate-functional-core.threat
 "#,
         )],
     );
-    let store = common::build_with_repo(&dir.path().join("journal.jsonl"), &root, 7);
+    let store = common::build_with_repo(&root, 7);
     assert!(common::ask(&store, "ASK { ?a k:caseOf ?b . ?b k:caseOf ?a FILTER (?a != ?b) }"));
     let model = store.domain().unwrap();
     for (key, other) in [(GENERAL, LEAKS), (RUST, TANGLED)] {
@@ -499,11 +473,13 @@ fn knowledge_still_never_points_at_intent() {
     let mut world = World::new();
     let broad = world.new_threat(BROAD);
     world.apply(case(&threat(GENERAL), &broad));
-    assert!(common::ask(&world.store, "ASK { ?threat k:caseOf ?broader }"));
-    assert!(!common::ask(
-        &world.store,
-        "ASK { ?claim a/rdfs:subClassOf* k:Claim ; ?says ?intent . ?intent a i:Intent }"
-    ));
+    assert_eq!(world.links(), 1);
+    let model = world.model();
+    for statement in world.edits.adds() {
+        let names_an_intent =
+            matches!(&statement.object, Term::NamedNode(node) if model.is_intent(node));
+        assert!(!names_an_intent, "{statement}");
+    }
 }
 
 // Arranging from a file.
@@ -549,8 +525,7 @@ fn an_arrangement_is_one_edit_and_a_second_time_there_is_nothing_to_do() {
             ..Summary::default()
         }
     );
-    world.store.commit(&draft).unwrap();
-    assert_eq!(world.journal().lines().count(), 1);
+    world.keep(draft);
     assert_eq!(
         world.told(),
         [
@@ -582,11 +557,10 @@ fn an_arrangement_is_one_edit_and_a_second_time_there_is_nothing_to_do() {
 fn undoing_an_arrangement_is_told_in_the_same_words_turned_round() {
     let mut world = World::new();
     let (draft, _) = world.arrange(FILE).unwrap();
-    world.store.commit(&draft).unwrap();
-    let id = world.store.change_sets()[0].id;
-    let undo = world.store.revert_draft(&id).unwrap();
-    world.store.commit(&undo).unwrap();
-    assert!(!common::ask(&world.store, "ASK { ?threat k:caseOf ?broader }"));
+    world.keep(draft);
+    let undo = world.undone();
+    world.keep(undo);
+    assert_eq!(world.links(), 0);
     let told = world.told();
     assert!(
         told.contains(&format!("2 threats are no longer cases of '{MIDDLE}'")),
@@ -597,11 +571,8 @@ fn undoing_an_arrangement_is_told_in_the_same_words_turned_round() {
 #[test]
 fn an_arrangement_names_everything_wrong_with_it_and_stages_nothing() {
     let mut world = World::new();
-    world.apply(Command::AddReason {
-        intent: intent(DOCUMENTED),
-        text: "A second threat.".into(),
-        kind: ClaimKind::Threat,
-    });
+    let second = world.new_threat("A second threat.");
+    world.rest(&intent(DOCUMENTED), &second);
     let file = r#"
 [[threat]]
 name = "one"

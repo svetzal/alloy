@@ -157,6 +157,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "tempfile",
+ "winit",
 ]
 
 [[package]]
@@ -173,6 +174,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "toml",
+ "toml_edit",
  "uuid",
 ]
 
@@ -3751,6 +3753,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

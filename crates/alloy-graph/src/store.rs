@@ -4,8 +4,10 @@
 //! Nothing here is the source of truth. Dropping the store and building it
 //! again from the same inputs gives the same quads.
 use crate::{
+    catalogue_files::{self, Change, Changes, Texts},
+    disk,
     domain::{
-        self, DomainModel,
+        self, DomainModel, T,
         resolve::{self, Candidate, Resolution, Tree},
     },
     edit::Draft,
@@ -43,6 +45,10 @@ const OBSERVATION_TTL: &str = include_str!("../ontology/observation.ttl");
 pub struct Inputs {
     /// Root of the atlas checkout. Records are under `intents/`.
     pub atlas: PathBuf,
+    /// True when `atlas` holds the files that people edit, so that an edit to
+    /// the catalogue is written to them. A copy of what a commit holds is only
+    /// read.
+    pub editable: bool,
     /// The journal file. It need not exist yet. `None` when there is none to
     /// replay and edits that need one are refused.
     pub journal: Option<PathBuf>,
@@ -272,7 +278,17 @@ impl ExportCheck {
     }
 }
 
-/// The result of a commit.
+/// The files of a save, by the repository they are in. Each is relative to the
+/// root of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Written {
+    /// The records of the catalogue.
+    pub catalogue: Vec<String>,
+    /// The records of the open codebase.
+    pub codebase: Vec<String>,
+}
+
+/// The result of a commit to the journal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitOutcome {
     /// The change set that was written to the journal. `None` when every
@@ -293,7 +309,29 @@ struct OpenRepository {
     files: Vec<RecordFile>,
 }
 
+/// The edits of a draft, by what holds what they are about.
+#[derive(Default)]
+struct Homes {
+    catalogue: Changes,
+    codebase_adds: Vec<Statement>,
+    codebase_removes: Vec<Statement>,
+}
+
+/// A file to write, and how it is named to a person.
+struct FileToWrite {
+    shown: String,
+    path: PathBuf,
+    text: String,
+}
+
+/// Everything that a save does, worked out before anything is written.
+struct SavePlan {
+    catalogue: Vec<FileToWrite>,
+    codebase: Option<RecordPlan>,
+}
+
 /// What edits do to the open repository's record files.
+#[derive(Default)]
 struct RecordPlan {
     /// Statements taken out of a record graph.
     lost: Vec<Quad>,
@@ -308,23 +346,43 @@ struct RecordPlan {
 /// A record file that an edit touches.
 struct PlannedFile {
     stem: String,
-    text: String,
+    file: FileToWrite,
     /// False when the file on disk holds this text already.
     changes: bool,
 }
 
-fn relative_path(stem: &str) -> String {
-    format!("{}/{stem}.ttl", repository::FOLDER)
+fn changed_on_disk(file: &str) -> String {
+    format!(
+        "{file} changed on disk since it was read, so nothing was written. Read it again, then make the change again."
+    )
+}
+
+impl SavePlan {
+    /// The files that change.
+    fn files(&self) -> Written {
+        Written {
+            catalogue: self.catalogue.iter().map(|file| file.shown.clone()).collect(),
+            codebase: self.codebase.iter().flat_map(RecordPlan::changed).collect(),
+        }
+    }
+}
+
+impl RecordPlan {
+    fn changed(&self) -> Vec<String> {
+        let changed = self.files.iter().filter(|planned| planned.changes);
+        changed.map(|planned| planned.file.shown.clone()).collect()
+    }
 }
 
 /// The derived store with the journal it replays.
 pub struct GraphStore {
     store: Store,
-    env: Environment,
+    inputs: Inputs,
+    env: Arc<Environment>,
+    texts: Texts,
     journal_path: Option<PathBuf>,
     change_sets: Vec<ChangeSet>,
     report: BuildReport,
-    atlas: PathBuf,
     atlas_revision: Option<Revision>,
     atlas_fingerprint: Option<String>,
     atlas_checks: Option<String>,
@@ -391,6 +449,10 @@ impl GraphStore {
     /// Build the store: ontology, then the atlas projection, then the open
     /// repository's records, then the journal.
     pub fn build(inputs: &Inputs, env: Environment) -> Result<Self, Error> {
+        Self::read(inputs, Arc::new(env))
+    }
+
+    fn read(inputs: &Inputs, env: Arc<Environment>) -> Result<Self, Error> {
         let store = Store::new().map_err(Error::store)?;
         for (name, body) in [
             ("knowledge", KNOWLEDGE_TTL),
@@ -486,7 +548,9 @@ impl GraphStore {
             .filter(|_| atlas_revision.as_ref().is_some_and(|stands| !stands.is_clean()));
         let mut built = Self {
             store,
+            inputs: inputs.clone(),
             env,
+            texts: projection.texts,
             journal_path: inputs.journal.clone(),
             change_sets: vec![],
             report: BuildReport {
@@ -497,7 +561,6 @@ impl GraphStore {
                 repository: repository.as_ref().map(|open| open.name.clone()),
                 repository_failures,
             },
-            atlas: inputs.atlas.clone(),
             atlas_revision,
             atlas_fingerprint,
             atlas_checks,
@@ -586,6 +649,272 @@ impl GraphStore {
         Ok(stale)
     }
 
+    /// Save a draft. An edit to what the shared catalogue says is written to
+    /// its TOML files, and an edit to what the open repository says to its
+    /// record files. Git is the history of both.
+    ///
+    /// Everything is worked out and checked first, so an edit that is refused
+    /// writes nothing. When a file cannot be written, the error says which
+    /// were.
+    pub fn commit(&mut self, draft: &Draft) -> Result<Written, Error> {
+        if draft.is_empty() {
+            return Err(Error::EmptyChangeSet);
+        }
+        let plan = self.plan(draft)?;
+        let written = plan.files();
+        self.write(&plan)?;
+        if plan.catalogue.is_empty() {
+            if let Some(records) = plan.codebase {
+                self.take_in(records)?;
+            }
+            self.settle()?;
+        } else {
+            *self = Self::read(&self.inputs, self.env.clone())?;
+        }
+        Ok(written)
+    }
+
+    /// The files that committing a draft would change. Nothing is written. It
+    /// fails where the commit would, such as on a file that could not be read.
+    pub fn would_write(&self, draft: &Draft) -> Result<Written, Error> {
+        Ok(self.plan(draft)?.files())
+    }
+
+    /// Write the files of a plan, the catalogue first: a decision about a new
+    /// intent is not worth much without the intent.
+    fn write(&self, plan: &SavePlan) -> Result<(), Error> {
+        let mut files: Vec<(String, &FileToWrite)> = plan
+            .catalogue
+            .iter()
+            .map(|file| (format!("{} in the catalogue", file.shown), file))
+            .collect();
+        for file in plan.codebase.iter().flat_map(|records| &records.files) {
+            if file.changes {
+                files.push((format!("{} in the codebase", file.file.shown), &file.file));
+            }
+        }
+        let names = |files: &[(String, &FileToWrite)]| {
+            files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")
+        };
+        for (index, (name, file)) in files.iter().enumerate() {
+            if let Err(error) = disk::replace(&file.path, &file.text) {
+                let why = match error {
+                    Error::Io { source, .. } => source.to_string(),
+                    other => other.to_string(),
+                };
+                return Err(Error::Command(if index == 0 {
+                    format!("{name} could not be written, so nothing was saved: {why}.")
+                } else {
+                    format!(
+                        "{name} could not be written: {why}. Written: {}. Not written: {}. Read both again before you change anything else.",
+                        names(&files[..index]),
+                        names(&files[index..])
+                    )
+                }));
+            }
+        }
+        Ok(())
+    }
+
+    /// The key of the record that each graph of the catalogue comes from.
+    fn records_by_graph(&self) -> HashMap<NamedNode, String> {
+        self.texts.keys().map(|key| (vocab::import_graph(key), key.clone())).collect()
+    }
+
+    /// Sort the edits of a draft by what holds the thing each is about.
+    fn homes(&self, draft: &Draft) -> Result<Homes, Error> {
+        let records = self.records_by_graph();
+        let ours: HashSet<NamedNode> = self.repository_graphs().into_iter().cloned().collect();
+        let mut homes = Homes::default();
+        // A statement is taken out of every place that makes it.
+        for statement in draft.removes() {
+            let held = self.store.quads_for_pattern(
+                Some((&statement.subject).into()),
+                Some((&statement.predicate).into()),
+                Some((&statement.object).into()),
+                None,
+            );
+            let mut in_codebase = false;
+            for quad in held {
+                let GraphName::NamedNode(graph) = quad.map_err(Error::store)?.graph_name else {
+                    continue;
+                };
+                if let Some(key) = records.get(&graph) {
+                    let change = homes.catalogue.records.entry(key.clone()).or_default();
+                    change.removes.push(statement.clone());
+                } else if ours.contains(&graph) {
+                    in_codebase = true;
+                } else {
+                    return Err(catalogue_files::homeless(statement));
+                }
+            }
+            if in_codebase {
+                homes.codebase_removes.push(statement.clone());
+            }
+        }
+
+        let of_codebase = self.of_codebase(draft);
+        let new_keys = catalogue_files::new_keys(draft);
+        let parts = catalogue_files::new_parts(draft);
+        let in_record = |subject: &NamedNode| -> Option<String> {
+            self.store
+                .quads_for_pattern(Some(subject.into()), None, None, None)
+                .filter_map(Result::ok)
+                .find_map(|quad| match &quad.graph_name {
+                    GraphName::NamedNode(graph) => records.get(graph).cloned(),
+                    _ => None,
+                })
+                .or_else(|| new_keys.get(subject).cloned())
+        };
+        let mut add = |key: String, statement: &Statement| {
+            let change: &mut Change = homes.catalogue.records.entry(key).or_default();
+            change.adds.push(statement.clone());
+        };
+        for statement in draft.adds() {
+            let subject = &statement.subject;
+            if of_codebase.contains(subject) {
+                homes.codebase_adds.push(statement.clone());
+            } else if let Some(key) = in_record(subject) {
+                add(key, statement);
+            } else if let Some(key) = parts.get(subject).into_iter().flatten().find_map(&in_record)
+            {
+                add(key, statement);
+            } else if self.record_graph_of(subject).is_some() {
+                homes.codebase_adds.push(statement.clone());
+            } else if matches!(vocab::split(subject), Some((Kind::Concept, _))) {
+                homes.catalogue.concepts.push(statement.clone());
+            } else {
+                return Err(catalogue_files::homeless(statement));
+            }
+        }
+        Ok(homes)
+    }
+
+    /// The subjects in a draft that can only be the open codebase's: every
+    /// codebase, observation, measure and finding, everything minted as local
+    /// to a codebase, and an agent that one of those names.
+    fn of_codebase(&self, draft: &Draft) -> HashSet<NamedNode> {
+        let mut ours: HashSet<NamedNode> = draft
+            .adds()
+            .iter()
+            .map(|statement| &statement.subject)
+            .filter(|subject| {
+                vocab::is_local(subject)
+                    || vocab::split(subject).is_some_and(|(kind, _)| {
+                        matches!(
+                            kind,
+                            Kind::Codebase | Kind::Observation | Kind::Measure | Kind::Finding
+                        )
+                    })
+            })
+            .cloned()
+            .collect();
+        let agents: Vec<NamedNode> = draft
+            .adds()
+            .iter()
+            .filter(|statement| ours.contains(&statement.subject))
+            .filter_map(|statement| match &statement.object {
+                Term::NamedNode(node) => Some(node.clone()),
+                _ => None,
+            })
+            .filter(|node| matches!(vocab::split(node), Some((Kind::Agent, _))))
+            .collect();
+        ours.extend(agents);
+        ours
+    }
+
+    /// Work out everything that a save does. Nothing is written.
+    fn plan(&self, draft: &Draft) -> Result<SavePlan, Error> {
+        let homes = self.homes(draft)?;
+        let Changes { records, concepts } = &homes.catalogue;
+        let (planned, renamed) = if records.is_empty() && concepts.is_empty() {
+            (vec![], HashMap::new())
+        } else {
+            if !self.inputs.editable {
+                return Err(Error::Command(
+                    "The catalogue was read from a commit, which cannot be changed. Open its working files to edit it.".into(),
+                ));
+            }
+            let plan = catalogue_files::plan(&self.inputs.atlas, &self.texts, &homes.catalogue)?;
+            (plan.records, plan.renamed)
+        };
+
+        let mut catalogue = vec![];
+        for record in planned {
+            let shown = projection::record_path(&record.key);
+            let path = catalogue_files::path_of(&self.inputs.atlas, &record.key)?;
+            let on_disk = disk::text(&path)?;
+            let read = self.texts.get(&record.key).and_then(|text| text.as_ref().ok());
+            if on_disk.as_ref() != read {
+                return Err(Error::Command(if read.is_none() {
+                    format!(
+                        "{shown} is there already, so nothing was written. Read the catalogue again, or choose another name for the file."
+                    )
+                } else {
+                    changed_on_disk(&shown)
+                }));
+            }
+            catalogue.push(FileToWrite {
+                shown,
+                path,
+                text: record.text,
+            });
+        }
+
+        let (mut adds, removes) = (homes.codebase_adds, homes.codebase_removes);
+        if !renamed.is_empty() {
+            adds = self.with_final_names(draft, adds, &renamed)?;
+        }
+        let codebase = if adds.is_empty() && removes.is_empty() {
+            None
+        } else {
+            Some(self.plan_records(adds, &removes)?)
+        };
+        Ok(SavePlan {
+            catalogue,
+            codebase,
+        })
+    }
+
+    /// Edits to the codebase's records with the names that evidence has once
+    /// the catalogue's files are written. What an observation keeps about what
+    /// its intent asks covers those names too.
+    fn with_final_names(
+        &self,
+        draft: &Draft,
+        adds: Vec<Statement>,
+        names: &HashMap<NamedNode, NamedNode>,
+    ) -> Result<Vec<Statement>, Error> {
+        let shown = self.domain()?.with_draft(draft);
+        let after = shown.renamed(names);
+        let asked = |statement: &Statement| {
+            if statement.predicate != T.intent_fingerprint {
+                return None;
+            }
+            let intent = adds.iter().find_map(|s| match &s.object {
+                Term::NamedNode(of) if s.subject == statement.subject && s.predicate == T.of => {
+                    Some(of)
+                }
+                _ => None,
+            })?;
+            let now = shown.intent_fingerprint(intent)?;
+            if statement.object != Term::from(text(&now)) {
+                return None;
+            }
+            after.intent_fingerprint(intent)
+        };
+        Ok(adds
+            .iter()
+            .map(|statement| {
+                let mut renamed = catalogue_files::renamed(statement.clone(), names);
+                if let Some(asked) = asked(statement) {
+                    renamed.object = text(&asked).into();
+                }
+                renamed
+            })
+            .collect())
+    }
+
     /// Commit a draft. Each edit goes to its home.
     ///
     /// An edit to the open repository's own data (the codebase, its local
@@ -595,7 +924,7 @@ impl GraphStore {
     /// appended to the journal. The repository files are written first. Each
     /// write is checked before anything is replaced, so a refused edit
     /// changes nothing.
-    pub fn commit(&mut self, draft: &Draft) -> Result<CommitOutcome, Error> {
+    pub fn commit_to_journal(&mut self, draft: &Draft) -> Result<CommitOutcome, Error> {
         let outcome = self.commit_edits(draft)?;
         self.settle()?;
         Ok(outcome)
@@ -647,27 +976,6 @@ impl GraphStore {
             stale,
             written,
         })
-    }
-
-    /// The record files of the open repository that committing a draft would
-    /// change, relative to its root. Nothing is written. It fails where the
-    /// commit would, such as on a record file that could not be read.
-    pub fn would_write(&self, draft: &Draft) -> Result<Vec<String>, Error> {
-        let local = self.local_subjects(draft);
-        let ours = |statements: &[Statement]| -> Vec<Statement> {
-            statements.iter().filter(|s| local.contains(&s.subject)).cloned().collect()
-        };
-        let (adds, removes) = (ours(draft.adds()), ours(draft.removes()));
-        if adds.is_empty() && removes.is_empty() {
-            return Ok(vec![]);
-        }
-        let plan = self.plan_records(adds, &removes)?;
-        Ok(plan
-            .files
-            .iter()
-            .filter(|file| file.changes)
-            .map(|file| relative_path(&file.stem))
-            .collect())
     }
 
     fn repository_graphs(&self) -> Vec<&NamedNode> {
@@ -879,14 +1187,15 @@ impl GraphStore {
             let on_disk = repository::text_on_disk(&open.root, &file.stem)?;
             let changes = on_disk.as_deref() != Some(text.as_str());
             if changes && on_disk != file.text {
-                return Err(Error::Command(format!(
-                    "{} changed on disk since it was read, so nothing was written. Read it again, then make the change again.",
-                    file.relative_path()
-                )));
+                return Err(Error::Command(changed_on_disk(&file.relative_path())));
             }
             files.push(PlannedFile {
                 stem: file.stem.clone(),
-                text,
+                file: FileToWrite {
+                    shown: file.relative_path(),
+                    path: repository::path_of(&open.root, &file.stem)?,
+                    text,
+                },
                 changes,
             });
         }
@@ -905,30 +1214,32 @@ impl GraphStore {
         adds: Vec<Statement>,
         removes: &[Statement],
     ) -> Result<Vec<String>, Error> {
+        let plan = SavePlan {
+            catalogue: vec![],
+            codebase: Some(self.plan_records(adds, removes)?),
+        };
+        self.write(&plan)?;
+        let written = plan.files().codebase;
+        self.take_in(plan.codebase.unwrap_or_default())?;
+        Ok(written)
+    }
+
+    /// Bring the store in line with record files that were written.
+    fn take_in(&mut self, plan: RecordPlan) -> Result<(), Error> {
         let RecordPlan {
             lost,
             gained,
             new_files,
             files,
-        } = self.plan_records(adds, removes)?;
+        } = plan;
         let Some(open) = &mut self.repository else {
-            return Ok(vec![]);
+            return Ok(());
         };
-        let mut written = vec![];
         open.files.extend(new_files.iter().cloned());
         open.files.sort_by(|a, b| a.stem.cmp(&b.stem));
-        for PlannedFile {
-            stem,
-            text,
-            changes,
-        } in files
-        {
-            if changes {
-                repository::write(&open.root, &stem, &text)?;
-                written.push(relative_path(&stem));
-            }
-            if let Some(file) = open.files.iter_mut().find(|file| file.stem == stem) {
-                file.text = Some(text);
+        for planned in files {
+            if let Some(file) = open.files.iter_mut().find(|file| file.stem == planned.stem) {
+                file.text = Some(planned.file.text);
             }
         }
 
@@ -944,8 +1255,7 @@ impl GraphStore {
                 self.env.revisions.revision(&open.root, Scope::Only(&[&file.relative_path()]));
             transaction.extend(&file_provenance(file, stands.as_ref()));
         }
-        transaction.commit().map_err(Error::store)?;
-        Ok(written)
+        transaction.commit().map_err(Error::store)
     }
 
     /// Read from the histories what the read model cannot work out from the
@@ -960,7 +1270,7 @@ impl GraphStore {
             .filter_map(|commit| {
                 let known = self.checks_at.remove(&commit);
                 let checks = known.or_else(|| {
-                    let entries = self.env.revisions.committed_tree(&self.atlas, &commit)?;
+                    let entries = self.env.revisions.committed_tree(&self.inputs.atlas, &commit)?;
                     Some(revision::fingerprint(&entries, CHECKED))
                 })?;
                 Some((commit, checks))
@@ -1000,7 +1310,7 @@ impl GraphStore {
     /// of its files. `None` when the tree is not open.
     fn followers(&self, tree: Tree, commit: &str) -> Option<Vec<Candidate>> {
         let (root, scope) = match tree {
-            Tree::Atlas => (&self.atlas, CHECKED),
+            Tree::Atlas => (&self.inputs.atlas, CHECKED),
             Tree::Codebase => (&self.repository.as_ref()?.root, CODE),
         };
         let gateway = &self.env.revisions;

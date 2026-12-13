@@ -1,6 +1,6 @@
 //! What takes time: reading the catalogue and the codebase, and saving. The
 //! worker owns what was opened. The app sends requests and receives replies.
-use alloy_graph::{DomainModel, Draft};
+use alloy_graph::{DomainModel, Draft, Written};
 use alloy_workbench::{Session, author};
 use anyhow::{Error, Result, anyhow};
 use std::sync::mpsc::{Receiver, Sender};
@@ -11,7 +11,13 @@ pub type Opener = Box<dyn FnMut() -> Result<Session> + Send>;
 pub(crate) enum Request {
     /// Read the catalogue and the codebase as they are on disk now.
     Read,
-    /// Write changes to the codebase's records.
+    /// Say which files a save of these changes would write, and write nothing.
+    Plan {
+        /// The number of the changes, which the answer has too.
+        number: u64,
+        changes: Draft,
+    },
+    /// Write changes to the files of the catalogue and the codebase.
     Save(Draft),
 }
 
@@ -26,12 +32,19 @@ pub(crate) struct Snapshot {
     pub(crate) notices: Vec<String>,
 }
 
+/// The files that a save would write, or why it would be refused.
+pub(crate) type Plan = Result<Written, String>;
+
 pub(crate) enum Reply {
     Read(Box<Snapshot>),
     NotRead(String),
+    Planned {
+        number: u64,
+        plan: Plan,
+    },
     /// The changes are in these files, and everything was read again after.
     Saved {
-        files: Vec<String>,
+        files: Written,
         read: Result<Box<Snapshot>, String>,
     },
     NotSaved(String),
@@ -83,7 +96,11 @@ impl Worker {
                 Ok(snapshot) => Reply::Read(snapshot),
                 Err(error) => Reply::NotRead(sentence(&error)),
             },
-            Request::Save(draft) => match self.save(&draft) {
+            Request::Plan { number, changes } => Reply::Planned {
+                number,
+                plan: self.save(&changes, false).map_err(|error| sentence(&error)),
+            },
+            Request::Save(draft) => match self.save(&draft, true) {
                 Ok(files) => Reply::Saved {
                     files,
                     read: self.read().map_err(|error| sentence(&error)),
@@ -109,20 +126,28 @@ impl Worker {
         Ok(Box::new(snapshot))
     }
 
-    fn save(&mut self, draft: &Draft) -> Result<Vec<String>> {
+    fn save(&mut self, draft: &Draft, apply: bool) -> Result<Written> {
         self.session
             .as_mut()
             .ok_or_else(|| anyhow!("nothing is open, so there is nowhere to save this"))?
-            .save(draft, true)
+            .save(draft, apply)
     }
 }
 
 /// An error as a sentence of its own. The libraries start theirs with a small
-/// letter, for the command lines to put after "error:".
+/// letter, for the command lines to put after "error:". The name of a file stays
+/// as it is.
 fn sentence(error: &Error) -> String {
     let text = format!("{error:#}");
+    let starts_with_a_word = text
+        .split(' ')
+        .next()
+        .is_some_and(|first| first.chars().all(char::is_alphabetic));
     let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
+    match letters.next() {
+        Some(first) if starts_with_a_word => {
+            first.to_uppercase().collect::<String>() + letters.as_str()
+        }
+        _ => text,
+    }
 }

@@ -41,6 +41,7 @@ fn projects(declared: &str, root: &Path) -> Result<Vec<ecosystems::Project>, Err
     let inputs = Inputs {
         atlas: atlas.path().into(),
         journal: None,
+        editable: false,
         repository: Some(root.into()),
     };
     let model = GraphStore::build(&inputs, environment(1)).unwrap().domain().unwrap();

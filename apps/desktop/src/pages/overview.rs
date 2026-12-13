@@ -63,16 +63,8 @@ impl Check<'_> {
     }
 }
 
-pub(crate) fn page(ui: &mut Ui, model: &DomainModel, offered: bool, p: Palette) -> Option<Act> {
+pub(crate) fn page(ui: &mut Ui, model: &DomainModel, p: Palette) -> Option<Act> {
     let mut act = None;
-    // What to do about a finding is said only where the app offers to do it.
-    let advice = |finding: &str, advice: &str| {
-        if offered {
-            format!("{finding} {advice}")
-        } else {
-            finding.to_owned()
-        }
-    };
     let overview = model.overview();
     let limit = foundations::OVERVIEW_ROWS;
     ui.label(atoms::page_title("Overview"));
@@ -140,10 +132,7 @@ pub(crate) fn page(ui: &mut Ui, model: &DomainModel, offered: bool, p: Palette) 
                     "{} no recorded reasons",
                     count(total, "intent has", "intents have")
                 ),
-                explanation: advice(
-                    "Nothing says why these exist.",
-                    "Add a reason to each, or use one that is already recorded.",
-                ),
+                explanation: "Nothing says why these exist. Say on the page of each what goes wrong otherwise, and what we expect.".into(),
                 tone: Tone::Warning,
                 rows,
                 total,
@@ -220,10 +209,9 @@ pub(crate) fn page(ui: &mut Ui, model: &DomainModel, offered: bool, p: Palette) 
                     "{} still specialized",
                     count(total, "replaced intent is", "replaced intents are")
                 ),
-                explanation: advice(
-                    "What specializes them was not moved to the replacement.",
-                    "Consider moving it.",
-                ),
+                explanation:
+                    "What specializes them was not moved to the replacement. Consider moving it."
+                        .into(),
                 tone: Tone::Warning,
                 rows,
                 total,
@@ -258,10 +246,7 @@ pub(crate) fn page(ui: &mut Ui, model: &DomainModel, offered: bool, p: Palette) 
                     "{} not used by any intent",
                     count(total, "claim is", "claims are")
                 ),
-                explanation: advice(
-                    "No intent rests on them or accepts them.",
-                    "Use them as a reason somewhere, or merge them into a claim that is used.",
-                ),
+                explanation: "No intent rests on them or accepts them.".into(),
                 tone: Tone::Neutral,
                 rows,
                 total,
@@ -304,10 +289,7 @@ pub(crate) fn page(ui: &mut Ui, model: &DomainModel, offered: bool, p: Palette) 
                     "{} the same thing more than once",
                     count(total, "group of claims says", "groups of claims say")
                 ),
-                explanation: advice(
-                    "Each may be one idea recorded several times.",
-                    "Open one to merge them or mark them as the same.",
-                ),
+                explanation: "Each may be one idea recorded several times.".into(),
                 tone: Tone::Neutral,
                 rows,
                 total,

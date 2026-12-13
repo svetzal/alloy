@@ -181,16 +181,58 @@ pub fn examine(root: &Path) -> Result<Examined, Error> {
             root.display()
         )));
     }
-    let ecosystems = match fs::read_to_string(root.join(ecosystems::FILE)) {
+    Ok(look_at(&records, declaration(&root), &|run| check_fault(&root, run)))
+}
+
+/// The declaration of ecosystems as it is on disk, when there is one.
+fn declaration(root: &Path) -> Option<Text> {
+    match fs::read_to_string(root.join(ecosystems::FILE)) {
         Ok(text) => Some(Ok(text)),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => Some(Err(error.to_string())),
+    }
+}
+
+/// The problems that a catalogue has with the records of `after` and not with
+/// those of `before`. One that only moved to another entry of its list is not
+/// new.
+pub(crate) fn new_problems(
+    root: &Path,
+    before: &BTreeMap<String, Text>,
+    after: &BTreeMap<String, Text>,
+) -> Result<Vec<Problem>, Error> {
+    let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
+    let declared = declaration(&root);
+    let problems = |records: &BTreeMap<String, Text>| {
+        let records: Vec<(String, Text)> =
+            records.iter().map(|(key, text)| (key.clone(), text.clone())).collect();
+        look_at(&records, declared.clone(), &|run| check_fault(&root, run)).problems
     };
-    Ok(look_at(&records, ecosystems, &|run| check_fault(&root, run)))
+    let same = |one: &Problem, other: &Problem| {
+        let unnumbered = |problem: &Problem| {
+            problem
+                .field
+                .as_ref()
+                .map(|field| field.replace(|c: char| c.is_ascii_digit(), ""))
+        };
+        one.file == other.file
+            && one.problem == other.problem
+            && unnumbered(one) == unnumbered(other)
+    };
+    let mut had = problems(before);
+    let mut new = problems(after);
+    new.retain(|problem| match had.iter().position(|old| same(old, problem)) {
+        Some(index) => {
+            had.remove(index);
+            false
+        }
+        None => true,
+    });
+    Ok(new)
 }
 
 /// A text, or why it cannot be read.
-type Text = Result<String, String>;
+pub(crate) type Text = Result<String, String>;
 
 fn unreadable(why: &str) -> Fault {
     Fault::of_file(
@@ -370,8 +412,11 @@ fn is_blank(text: Option<&String>) -> bool {
     text.is_none_or(|text| text.trim().is_empty())
 }
 
+/// The problem of a field that a record needs and does not have.
+pub(crate) const MISSING: &str = "It is missing or empty.";
+
 fn missing(field: impl Into<String>, fix: impl Into<String>) -> Fault {
-    Fault::in_field(field, "It is missing or empty.", fix)
+    Fault::in_field(field, MISSING, fix)
 }
 
 fn status_fault(record: &Record) -> Option<Fault> {

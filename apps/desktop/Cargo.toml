@@ -17,6 +17,10 @@ clap = { version = "4", features = ["derive"] }
 # testing need no system packages.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
 
+# The same winit that eframe has, for what eframe leaves to it: the menu bar.
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30", default-features = false }
+
 [dev-dependencies]
 # wgpu and snapshot are for rendering the screens to PNG files. The other tests
 # do not draw, and need no GPU.

@@ -2,7 +2,7 @@
 //! it says when it cannot start.
 mod common;
 
-use alloy_desktop::{CATALOGUE_EDITS, opener};
+use alloy_desktop::opener;
 use alloy_workbench::Places;
 use common::{Window, World, repository};
 use std::process::{Command, Output};
@@ -26,7 +26,7 @@ fn without_a_named_codebase_the_one_of_the_current_folder_is_opened_if_it_has_re
             repo: None,
             catalogue: Some(world.catalogue()),
         };
-        let window = Window::open(opener(places, false), CATALOGUE_EDITS);
+        let window = Window::open(opener(places, false));
         window.expect("What the catalogue holds, and what needs a look.");
         assert_eq!(window.shows(PAGE), opened, "{}", folder.display());
         assert_eq!(window.shows("Sample service"), opened, "{}", folder.display());

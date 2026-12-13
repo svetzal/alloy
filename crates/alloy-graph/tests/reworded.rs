@@ -5,16 +5,16 @@
 mod common;
 
 use alloy_graph::{
-    Draft, GraphStore,
+    Draft, GraphStore, Statement,
     domain::{
         ClaimKind, DomainModel, Outcome, StandingKind,
-        commands::{Command, IntentField, stage},
+        commands::{Command, IntentField},
     },
     model::NamedNode,
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
-use common::{CountingIds, FixedRevision, build_from, copy_atlas, repo_with};
+use common::{Desk, FixedRevision, build_from, copy_atlas, repo_with, sentences};
 use std::path::{Path, PathBuf};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
@@ -26,11 +26,24 @@ const CHANGED: StandingKind = StandingKind::IntentChanged {
 };
 
 struct World {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     atlas: PathBuf,
     root: PathBuf,
-    store: GraphStore,
-    ids: CountingIds,
+    desk: Desk,
+}
+
+impl std::ops::Deref for World {
+    type Target = Desk;
+
+    fn deref(&self) -> &Desk {
+        &self.desk
+    }
+}
+
+impl std::ops::DerefMut for World {
+    fn deref_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
 }
 
 fn intent(key: &str) -> NamedNode {
@@ -71,8 +84,8 @@ fn looked(outcome: Outcome) -> Command {
     }
 }
 
-fn store(dir: &Path, atlas: &Path, root: &Path, seed: u32) -> GraphStore {
-    build_from(atlas, &dir.join("journal.jsonl"), root, seed, FixedRevision::at(Some("abc123")))
+fn store(atlas: &Path, root: &Path, seed: u32) -> GraphStore {
+    build_from(atlas, root, seed, FixedRevision::at(Some("abc123")))
 }
 
 impl World {
@@ -81,13 +94,12 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let atlas = copy_atlas(dir.path());
         let root = repo_with(dir.path(), &[]);
-        let store = store(dir.path(), &atlas, &root, 7);
+        let store = store(&atlas, &root, 7);
         Self {
-            dir,
+            _dir: dir,
             atlas,
             root,
-            store,
-            ids: common::ids(9),
+            desk: Desk::new(store),
         }
     }
 
@@ -98,28 +110,19 @@ impl World {
         world
     }
 
-    /// Build again from what is on disk, as a later start of the program.
+    /// Build again from what is on disk, as a later start of the program. What
+    /// is laid over it stays.
     fn reopen(&mut self) {
-        self.store = store(self.dir.path(), &self.atlas, &self.root, 8);
+        self.desk.store = store(&self.atlas, &self.root, 8);
     }
 
-    fn model(&self) -> DomainModel {
-        self.store.domain().unwrap()
-    }
-
-    fn apply(&mut self, command: Command) -> Option<NamedNode> {
+    /// Give a claim another kind.
+    fn turn(&mut self, claim: &NamedNode, from: &str, to: &str) {
+        let kind =
+            |kind: &str| Statement::new(claim.clone(), vocab::rdf("type"), vocab::k(kind)).unwrap();
         let mut draft = Draft::default();
-        let created = stage(&command, &self.model(), &self.ids, &mut draft).unwrap();
-        self.store.commit(&draft).unwrap();
-        created
-    }
-
-    fn new_claim(&mut self, text: &str, kind: ClaimKind) -> NamedNode {
-        self.apply(Command::CreateClaim {
-            text: text.into(),
-            kind,
-        })
-        .unwrap()
+        draft.stage_change(kind(from), kind(to));
+        self.keep(draft);
     }
 
     /// Change one text of an atlas record on disk.
@@ -131,7 +134,7 @@ impl World {
     }
 
     /// How the Rust intent stands. It is the same after a rebuild from the
-    /// files, so nothing it rests on is held in memory only.
+    /// files.
     #[track_caller]
     fn stands(&mut self) -> StandingKind {
         let kind = |world: &Self| world.model().standing(&intent(RUST)).unwrap().kind;
@@ -184,7 +187,7 @@ fn an_unsaved_merge_reads_as_it_will_when_it_is_saved() {
     let world = World::checked();
     let mut draft = Draft::default();
     let command = merge(&threat(RUST), &threat(GENERAL));
-    stage(&command, &world.model(), &world.ids, &mut draft).unwrap();
+    world.stage(&mut draft, &command);
     let kind = |model: DomainModel| model.standing(&intent(RUST)).unwrap().kind;
     assert_eq!(kind(world.model().with_draft(&draft)), StandingKind::HeldUnrecorded);
 }
@@ -262,10 +265,10 @@ fn any_other_change_to_the_intent_is_a_change_with_or_without_a_merge() {
                 field: IntentField::Strategy,
                 text: "No core crate may name an I/O crate.".into(),
             },
-            Command::AddReason {
+            Command::SetIntentText {
                 intent: intent(RUST),
-                text: "Tests need a network.".into(),
-                kind: ClaimKind::Threat,
+                field: IntentField::Capability,
+                text: "The core builds alone.".into(),
             },
             reword(&claim(RUST, "expectation"), "Integrations will double."),
         ] {
@@ -285,10 +288,7 @@ fn a_merge_into_a_claim_of_another_kind_is_a_change() {
     world.apply(merge(&threat(RUST), &claim(GENERAL, "expectation")));
     assert_eq!(world.stands(), CHANGED);
     // And so it stays when the claim then takes the first kind.
-    world.apply(Command::SetClaimKind {
-        claim: claim(GENERAL, "expectation"),
-        kind: ClaimKind::Threat,
-    });
+    world.turn(&claim(GENERAL, "expectation"), "Expectation", "Threat");
     assert_eq!(world.stands(), CHANGED);
 }
 
@@ -296,10 +296,7 @@ fn a_merge_into_a_claim_of_another_kind_is_a_change() {
 fn a_claim_that_takes_another_kind_after_the_merge_is_a_change() {
     let mut world = World::checked();
     world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    world.apply(Command::SetClaimKind {
-        claim: threat(GENERAL),
-        kind: ClaimKind::Expectation,
-    });
+    world.turn(&threat(GENERAL), "Threat", "Expectation");
     assert_eq!(world.stands(), CHANGED);
 }
 
@@ -373,10 +370,7 @@ fn several_claims_of_one_intent_each_merged_elsewhere_count_together() {
 #[test]
 fn an_intent_that_rested_on_both_claims_is_not_changed_by_their_merge() {
     let mut world = World::new();
-    world.apply(Command::LinkReason {
-        intent: intent(RUST),
-        claim: threat(GENERAL),
-    });
+    world.rest(&intent(RUST), &threat(GENERAL));
     world.apply(looked(Outcome::BorneOut));
     world.apply(merge(&threat(RUST), &threat(GENERAL)));
     assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
@@ -416,18 +410,12 @@ fn what_the_codebase_states_for_an_intent_can_be_reworded_by_a_merge() {
 fn undoing_a_merge_leaves_the_check_as_good_as_it_was() {
     let mut world = World::checked();
     world.apply(merge(&threat(RUST), &threat(GENERAL)));
-    let undo = Draft::inverse_of(world.store.change_sets().last().unwrap());
-    world.store.commit(&undo).unwrap();
+    let undo = world.undone();
+    world.keep(undo);
     assert_eq!(world.stands(), StandingKind::HeldUnrecorded);
     assert!(world.model().claim(&threat(RUST)).is_some());
-    let model = world.model();
-    let told: Vec<&str> = model.activity()[0]
-        .sentences
-        .iter()
-        .map(|sentence| sentence.text.as_str())
-        .collect();
     assert_eq!(
-        told,
+        world.told(),
         [
             format!("Undid the merge of '{LEAKS}' into '{TANGLED}'"),
             format!("Added the reason '{LEAKS}' to 'Isolate the functional core in Rust'"),
@@ -438,9 +426,9 @@ fn undoing_a_merge_leaves_the_check_as_good_as_it_was() {
     // person has since said that the merge does not hold.
     let mut world = World::new();
     world.apply(merge(&threat(RUST), &threat(GENERAL)));
+    let undo = world.undone();
     world.apply(looked(Outcome::BorneOut));
-    let merged = world.store.change_sets().last().unwrap();
-    world.store.commit(&Draft::inverse_of(merged)).unwrap();
+    world.keep(undo);
     assert_eq!(world.stands(), CHANGED);
 }
 
@@ -477,28 +465,14 @@ fn the_kept_text_of_a_merged_claim_is_not_a_claim_again() {
         assert!(model.claim(&threat(GENERAL)).unwrap().same_idea.is_empty());
         world.reopen();
     }
-    let told: Vec<String> =
-        world.model().activity()[0].sentences.iter().map(|s| s.text.clone()).collect();
-    assert_eq!(told, [format!("Merged an identical claim into '{TANGLED}'")]);
+    assert_eq!(world.told(), [format!("Merged an identical claim into '{TANGLED}'")]);
 }
 
 #[test]
 fn a_claim_made_and_merged_away_in_one_edit_is_told_as_one_merge() {
-    let world = World::new();
-    let mut draft = Draft::default();
-    let base = world.model();
-    let create = Command::CreateClaim {
-        text: "Tests are slow.".into(),
-        kind: ClaimKind::Threat,
-    };
-    let made = stage(&create, &base, &world.ids, &mut draft).unwrap().unwrap();
-    let command = merge(&made, &threat(GENERAL));
-    stage(&command, &base.with_draft(&draft), &world.ids, &mut draft).unwrap();
-    let told: Vec<String> = base
-        .with_draft(&draft)
-        .describe_draft(&draft)
-        .into_iter()
-        .map(|sentence| sentence.text)
-        .collect();
+    let mut world = World::new();
+    let made = world.new_claim("Tests are slow.", ClaimKind::Threat);
+    world.apply(merge(&made, &threat(GENERAL)));
+    let told = sentences(&world.model(), &world.edits);
     assert_eq!(told, [format!("Merged 'Tests are slow.' into '{TANGLED}'")]);
 }

@@ -6,6 +6,7 @@
 //! cannot be part of an identifier is refused, never renamed.
 use crate::{
     catalogue::Fault,
+    domain::ClaimKind,
     error::Error,
     vocab::{self, Kind},
 };
@@ -131,6 +132,8 @@ pub struct AtlasProjection {
     pub failures: Vec<ParseFailure>,
     /// Skipped parts of records that did parse.
     pub warnings: Vec<String>,
+    /// The text of each record as it was read, by key, or why it was not.
+    pub texts: BTreeMap<String, Result<String, String>>,
 }
 
 /// The relation types that are read, as records write them.
@@ -147,6 +150,22 @@ pub(crate) const TARGET: &str =
 /// cannot be an identifier.
 pub fn intent_iri(key: &str) -> Result<NamedNode, Error> {
     vocab::mint(Kind::Intent, &[key])
+}
+
+/// The field of a record that states a claim of each kind. A record states one
+/// of each, and the claim is named after the field.
+pub(crate) fn slot(kind: ClaimKind) -> &'static str {
+    match kind {
+        ClaimKind::Threat => "threat",
+        ClaimKind::Expectation => "expectation",
+        ClaimKind::Cost => "tradeoff",
+    }
+}
+
+/// The number of a piece of evidence of a record, from its name.
+pub(crate) fn evidence_number(key: &str, evidence: &NamedNode) -> Option<usize> {
+    let number = vocab::key(evidence, Kind::Evidence)?;
+    number.strip_prefix(key)?.strip_prefix('/')?.parse().ok()
 }
 
 struct Emitter {
@@ -277,14 +296,14 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
         out.text(&node, vocab::dcterms("description"), Some(capability));
         out.add(&intent, vocab::i("pursues"), node);
     }
-    for (slot, class, link, text) in [
-        ("threat", "Threat", "restsOn", &record.threat),
-        ("expectation", "Expectation", "restsOn", &record.expectation),
-        ("tradeoff", "Tradeoff", "accepts", &record.tradeoff),
+    for (kind, link, text) in [
+        (ClaimKind::Threat, "restsOn", &record.threat),
+        (ClaimKind::Expectation, "restsOn", &record.expectation),
+        (ClaimKind::Cost, "accepts", &record.tradeoff),
     ] {
         if let Some(text) = text {
-            let claim = mint(Kind::Claim, &[key, slot]);
-            out.add(&claim, rdf_type(), vocab::k(class));
+            let claim = mint(Kind::Claim, &[key, slot(kind)]);
+            out.add(&claim, rdf_type(), kind.class());
             out.text(&claim, vocab::k("statement"), Some(text));
             out.add(&intent, vocab::i(link), claim);
         }
@@ -422,9 +441,10 @@ pub(crate) fn record_files(atlas_root: &Path) -> Result<Vec<(String, PathBuf)>, 
 pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
     let mut projection = AtlasProjection::default();
     for (key, path) in record_files(atlas_root)? {
-        let outcome = fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| project_record(&key, &text));
+        let text = fs::read_to_string(&path).map_err(|e| e.to_string());
+        let outcome =
+            text.as_ref().map_err(Clone::clone).and_then(|text| project_record(&key, text));
+        projection.texts.insert(key.clone(), text);
         match outcome {
             Ok(record) => {
                 projection.records += 1;

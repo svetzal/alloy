@@ -5,14 +5,14 @@
 mod common;
 
 use alloy_graph::{
-    Draft, GraphStore, Revision, TreeEntry,
+    Draft, GraphStore, Revision, Statement, TreeEntry,
     domain::{
         ClaimKind, Decision, DomainModel, Outcome, Standing, StandingGroup, StandingKind, Status,
         check,
-        commands::{BackingInput, Command, IntentField, Stance, stage},
+        commands::{Command, IntentField, stage},
         resolve::Verdict,
     },
-    model::NamedNode,
+    model::{Literal, NamedNode},
     store::ExportFormat,
     vocab::{self, Kind},
 };
@@ -35,7 +35,7 @@ fn noon(day: u32) -> DateTime<Utc> {
 /// An atlas of its own, which the test may change, and a repository with no
 /// records yet.
 struct World {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     atlas: PathBuf,
     root: PathBuf,
     store: GraphStore,
@@ -62,9 +62,9 @@ impl World {
             &[("records.ttl", turtle)]
         };
         let root = repo_with(dir.path(), files);
-        let store = build_from(&atlas, &dir.path().join("journal.jsonl"), &root, 7, revisions);
+        let store = build_from(&atlas, &root, 7, revisions);
         Self {
-            dir,
+            _dir: dir,
             atlas,
             root,
             store,
@@ -78,13 +78,7 @@ impl World {
     }
 
     fn reopen_as(&mut self, revisions: FixedRevision) {
-        self.store = build_from(
-            &self.atlas,
-            &self.dir.path().join("journal.jsonl"),
-            &self.root,
-            8,
-            revisions,
-        );
+        self.store = build_from(&self.atlas, &self.root, 8, revisions);
     }
 
     fn model(&self) -> DomainModel {
@@ -590,7 +584,7 @@ fn an_edit_saved_in_the_app_changes_the_standing_of_the_intent_it_edits_only() {
         // The Rust intent specializes the edited one. Its own record did not
         // change, so its check still stands.
         assert_eq!(world.standing(RUST).kind, StandingKind::NotHeld { drifted: false });
-        // The edit is in the journal, so a rebuild reads the same.
+        // The edit is in the file of the intent, so a rebuild reads the same.
         world.reopen();
     }
 }
@@ -600,12 +594,12 @@ fn what_supports_or_contests_a_claim_is_not_a_change_to_the_intents_that_rest_on
     let mut world = World::new();
     world.apply(looked(GENERAL, Outcome::BorneOut, 2));
     let threat = vocab::instance(Kind::Claim, &[GENERAL, "threat"]);
-    world.apply(Command::Back {
-        claim: threat.clone(),
-        stance: Stance::Contests,
-        by: BackingInput::Note("Fast fakes make tangled logic cheap to test.".into()),
-    });
-    assert_eq!(world.standing(GENERAL).kind, StandingKind::HeldUnrecorded);
+    let mut contest = Draft::default();
+    let note = Literal::new_simple_literal("Fast fakes make tangled logic cheap to test.");
+    contest.stage_add(Statement::new(threat.clone(), vocab::k("contestedBy"), note).unwrap());
+    let contested = world.model().with_draft(&contest);
+    assert_eq!(contested.claim(&threat).unwrap().contested_by.len(), 1);
+    assert_eq!(contested.standing(&intent(GENERAL)).unwrap().kind, StandingKind::HeldUnrecorded);
     // Rewording the claim is a change to what the intent rests on.
     world.apply(Command::SetClaimText {
         claim: threat,

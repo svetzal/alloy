@@ -3,15 +3,16 @@
 mod common;
 
 use alloy_graph::{
-    Draft, GraphStore, Statement,
+    Draft, Statement,
     domain::{
-        Backing, ClaimIssue, ClaimKind, DomainModel, IntentIssue, Origin, Sameness, Status,
-        commands::{BackingInput, Command, IntentField, Stance, stage},
+        Backing, ClaimIssue, ClaimKind, IntentIssue, Origin, Sameness, Status,
+        commands::{BackingInput, Command, IntentField, Stance},
+        new_intent::NewIntent,
     },
     model::NamedNode,
     vocab,
 };
-use common::CountingIds;
+use common::{Desk, evidence as asks, new_intent, sentences};
 
 const GENERAL_TITLE: &str = "Isolate the functional core";
 const RUST_TITLE: &str = "Isolate the functional core in Rust";
@@ -19,12 +20,6 @@ const SPARSE_TITLE: &str = "A record with one field";
 const THREAT: &str = "Logic tangled with effects is slow and fragile to test.";
 const EXPECTATION: &str = "Rules will change more often than the systems around them.";
 const COST: &str = "Data must be passed in and out of the core explicitly.";
-
-struct World {
-    _dir: tempfile::TempDir,
-    store: GraphStore,
-    ids: CountingIds,
-}
 
 fn general() -> NamedNode {
     vocab::instance(vocab::Kind::Intent, &["craftsperson/isolate-functional-core"])
@@ -42,33 +37,26 @@ fn claim(slot: &str) -> NamedNode {
     vocab::instance(vocab::Kind::Claim, &["craftsperson/isolate-functional-core", slot])
 }
 
+/// The fixture atlas, which is only read, with edits laid over it.
+struct World(Desk);
+
+impl std::ops::Deref for World {
+    type Target = Desk;
+
+    fn deref(&self) -> &Desk {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for World {
+    fn deref_mut(&mut self) -> &mut Desk {
+        &mut self.0
+    }
+}
+
 impl World {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let store = common::build(&dir.path().join("journal.jsonl"), 7);
-        Self {
-            _dir: dir,
-            store,
-            ids: common::ids(9),
-        }
-    }
-
-    fn model(&self) -> DomainModel {
-        self.store.domain().unwrap()
-    }
-
-    /// Stage a command on top of what the draft already holds.
-    fn stage(&self, draft: &mut Draft, command: &Command) -> Option<NamedNode> {
-        let effective = self.model().with_draft(draft);
-        stage(command, &effective, &self.ids, draft).unwrap()
-    }
-
-    /// Stage one command and save it.
-    fn apply(&mut self, command: Command) -> Option<NamedNode> {
-        let mut draft = Draft::default();
-        let created = self.stage(&mut draft, &command);
-        self.store.commit(&draft).unwrap();
-        created
+        Self(Desk::new(common::build_fixture(7)))
     }
 
     /// The sentences a command gives when staged alone.
@@ -78,26 +66,12 @@ impl World {
         sentences(&self.model().with_draft(&draft), &draft)
     }
 
-    /// The message of a command that must be refused. The draft stays empty.
-    fn refusal(&self, command: Command) -> String {
-        let mut draft = Draft::default();
-        let error = stage(&command, &self.model(), &self.ids, &mut draft).unwrap_err();
-        assert!(draft.is_empty(), "a refused command staged something");
-        error.to_string()
-    }
-
+    /// Rest an intent on one more threat.
     fn reason(&mut self, intent: &NamedNode, text: &str) -> NamedNode {
-        self.apply(Command::AddReason {
-            intent: intent.clone(),
-            text: text.into(),
-            kind: ClaimKind::Threat,
-        })
-        .unwrap()
+        let claim = self.new_claim(text, ClaimKind::Threat);
+        self.rest(intent, &claim);
+        claim
     }
-}
-
-fn sentences(model: &DomainModel, draft: &Draft) -> Vec<String> {
-    model.describe_draft(draft).into_iter().map(|sentence| sentence.text).collect()
 }
 
 fn titles(refs: &[alloy_graph::domain::IntentRef]) -> Vec<&str> {
@@ -172,12 +146,7 @@ fn an_intent_with_only_a_title_has_empty_sections_and_one_issue() {
 #[test]
 fn a_claim_with_only_text_has_empty_sections_and_is_unused() {
     let mut world = World::new();
-    let created = world
-        .apply(Command::CreateClaim {
-            text: "Small modules are easier to review.".into(),
-            kind: ClaimKind::Expectation,
-        })
-        .unwrap();
+    let created = world.new_claim("Small modules are easier to review.", ClaimKind::Expectation);
     let view = world.model().claim(&created).unwrap();
     assert_eq!(view.text.value, "Small modules are easier to review.");
     assert_eq!(view.kind, ClaimKind::Expectation);
@@ -214,25 +183,8 @@ fn list_rows_carry_the_counts_and_markers_the_lists_need() {
 }
 
 #[test]
-fn an_edited_field_says_who_changed_it_and_when_and_a_staged_one_is_pending() {
-    let mut world = World::new();
-    world.apply(Command::SetIntentText {
-        intent: general(),
-        field: IntentField::Strategy,
-        text: "Keep the core pure.".into(),
-    });
-    let model = world.model();
-    let view = model.intent(&general()).unwrap();
-    let Origin::Edited { by, at } = view.strategy.unwrap().origin else {
-        panic!("the strategy should be marked as edited");
-    };
-    assert_eq!(by, "Test Author");
-    assert_eq!(at.to_rfc3339(), "2026-12-01T09:30:00+00:00");
-    assert_eq!(view.title.origin, Origin::Imported);
-    assert!(model.intent_rows().iter().find(|row| row.iri == general()).unwrap().edited);
-    assert_eq!(view.history.len(), 1);
-    assert_eq!(view.history[0].text, format!("Changed the strategy of '{GENERAL_TITLE}'"));
-
+fn a_staged_value_is_pending_and_the_rest_is_as_it_was_read() {
+    let world = World::new();
     let mut draft = Draft::default();
     world.stage(
         &mut draft,
@@ -242,9 +194,12 @@ fn an_edited_field_says_who_changed_it_and_when_and_a_staged_one_is_pending() {
             text: "Keep the core pure".into(),
         },
     );
-    let pending = model.with_draft(&draft).intent(&general()).unwrap();
-    assert_eq!(pending.title.value, "Keep the core pure");
-    assert_eq!(pending.title.origin, Origin::Pending);
+    let model = world.model().with_draft(&draft);
+    let view = model.intent(&general()).unwrap();
+    assert_eq!(view.title.value, "Keep the core pure");
+    assert_eq!(view.title.origin, Origin::Pending);
+    assert_eq!(view.strategy.unwrap().origin, Origin::Imported);
+    assert!(model.intent_rows().iter().find(|row| row.iri == general()).unwrap().edited);
 }
 
 // The implications.
@@ -308,10 +263,10 @@ fn an_intent_resting_on_a_contested_claim_is_flagged_with_the_claim_and_the_cont
 fn a_replaced_intent_and_what_still_specializes_it_are_both_flagged() {
     let mut world = World::new();
     let new = world
-        .apply(Command::CreateIntent {
-            title: "Keep decisions pure".into(),
-            ecosystem: None,
-        })
+        .apply(Command::CreateIntent(Box::new(new_intent(
+            "craftsperson/keep-decisions-pure",
+            "Keep decisions pure",
+        ))))
         .unwrap();
     world.apply(Command::ReplaceIntent {
         old: general(),
@@ -362,10 +317,7 @@ fn a_claim_no_intent_uses_is_unused_unless_it_backs_another_claim() {
 #[test]
 fn a_claim_several_intents_use_is_shared_and_names_them() {
     let mut world = World::new();
-    world.apply(Command::LinkReason {
-        intent: rust(),
-        claim: claim("threat"),
-    });
+    world.rest(&rust(), &claim("threat"));
     let model = world.model();
     let view = model.claim(&claim("threat")).unwrap();
     assert_eq!(titles(&view.depended_on_by), [GENERAL_TITLE, RUST_TITLE]);
@@ -448,7 +400,7 @@ fn knowledge_never_points_at_intent() {
         assert!(!(about_a_claim && points_at_an_intent), "{statement}");
     }
     // The dependents of a claim are derived from what the intents say.
-    world.store.commit(&draft).unwrap();
+    world.keep(draft);
     let view = world.model().claim(&claim("tradeoff")).unwrap();
     assert_eq!(titles(&view.accepted_by), [GENERAL_TITLE, RUST_TITLE]);
 }
@@ -456,34 +408,89 @@ fn knowledge_never_points_at_intent() {
 // The commands.
 
 #[test]
-fn creating_an_intent_gives_it_a_title_and_an_ecosystem() {
+fn a_new_intent_has_everything_that_was_given_for_it() {
     let mut world = World::new();
+    let key = "craftsperson/rust/keep-modules-small";
     let created = world
-        .apply(Command::CreateIntent {
-            title: "  Keep modules small ".into(),
-            ecosystem: Some("Rust".into()),
-        })
+        .apply(Command::CreateIntent(Box::new(new_intent(key, "  Keep modules small "))))
         .unwrap();
     let view = world.model().intent(&created).unwrap();
     assert_eq!(
         (view.title.value.as_str(), view.ecosystem.as_str()),
         ("Keep modules small", "rust")
     );
-    assert!(view.imported_from.is_none());
-    let general = world
-        .apply(Command::CreateIntent {
-            title: "No ecosystem".into(),
-            ecosystem: Some("general".into()),
-        })
-        .unwrap();
-    assert_eq!(world.model().intent(&general).unwrap().ecosystem, "general");
+    assert_eq!(view.category.as_deref(), Some("architecture"));
+    assert_eq!(view.status.unwrap().value, "proposed");
+    let reasons: Vec<_> = view.reasons.iter().map(|card| card.text.value.as_str()).collect();
     assert_eq!(
-        world.refusal(Command::CreateIntent {
-            title: "  ".into(),
-            ecosystem: None
-        }),
-        "A title cannot be empty."
+        reasons,
+        [
+            "A large module hides its mistakes.",
+            "Modules are read more than written."
+        ]
     );
+    assert_eq!(view.costs[0].text.value, "There are more files.");
+    assert_eq!(view.evidence[0].recorded_kind.as_deref(), Some("review"));
+    assert!(view.issues.is_empty());
+}
+
+#[test]
+fn a_new_intent_with_something_missing_or_a_key_that_is_taken_is_refused() {
+    let world = World::new();
+    let refusal = |change: &dyn Fn(&mut NewIntent)| {
+        let mut new = new_intent("craftsperson/keep-modules-small", "Keep modules small");
+        change(&mut new);
+        world.refusal(Command::CreateIntent(Box::new(new)))
+    };
+    let empty = [
+        (refusal(&|new| new.title = "  ".into()), "A title"),
+        (refusal(&|new| new.id.clear()), "The id"),
+        (refusal(&|new| new.category.clear()), "The category"),
+        (refusal(&|new| new.strategy.clear()), "What we do"),
+        (refusal(&|new| new.capability.clear()), "What it gives us"),
+        (refusal(&|new| new.threat.clear()), "What goes wrong otherwise"),
+        (refusal(&|new| new.expectation.clear()), "What we expect to be true"),
+        (refusal(&|new| new.tradeoff.clear()), "What it costs"),
+        (refusal(&|new| new.evidence.kind.clear()), "The kind of the evidence"),
+        (
+            refusal(&|new| new.evidence.description.clear()),
+            "The description of the evidence",
+        ),
+    ];
+    for (refusal, what) in empty {
+        assert_eq!(refusal, format!("{what} cannot be empty."));
+    }
+    assert_eq!(
+        refusal(&|new| new.key = "craftsperson/rust/sparse".into()),
+        "The catalogue has intents/craftsperson/rust/sparse.toml already. Choose another name for the file."
+    );
+    for key in [
+        "craftsperson/a.b",
+        "craftsperson/",
+        "alone",
+        "craftsperson/../x",
+    ] {
+        assert!(refusal(&|new| new.key = key.into()).contains("cannot be the name of a file"));
+    }
+    assert!(refusal(&|new| new.category = "a b".into()).contains("cannot be a category"));
+    assert_eq!(
+        refusal(&|new| new.confidence = Some(1.5)),
+        "Confidence is a number from 0 to 1."
+    );
+}
+
+#[test]
+fn what_is_proposed_for_a_new_intent_follows_its_neighbours() {
+    let model = World::new().model();
+    assert_eq!(model.collections(), ["craftsperson"]);
+    for (ecosystem, key) in [
+        ("general", "craftsperson/x"),
+        ("rust", "craftsperson/rust/x"),
+        ("elixir", "craftsperson/elixir/x"),
+    ] {
+        assert_eq!(model.key_for("craftsperson", ecosystem, "x"), key);
+        assert_eq!(model.proposed_id(key), "fixture.intent.x");
+    }
 }
 
 #[test]
@@ -649,8 +656,7 @@ fn evidence_can_be_added_changed_and_removed() {
     let evidence = world
         .apply(Command::AddEvidence {
             intent: sparse(),
-            description: "A test fails when the rule is broken.".into(),
-            required: false,
+            input: asks("review", "A test fails when the rule is broken.", false),
         })
         .unwrap();
     let view = world.model().intent(&sparse()).unwrap();
@@ -658,8 +664,7 @@ fn evidence_can_be_added_changed_and_removed() {
 
     world.apply(Command::EditEvidence {
         evidence: evidence.clone(),
-        description: "A test fails when the rule breaks.".into(),
-        required: true,
+        input: asks("review", "A test fails when the rule breaks.", true),
     });
     let view = world.model().intent(&sparse()).unwrap();
     assert_eq!(
@@ -677,16 +682,14 @@ fn evidence_can_be_added_changed_and_removed() {
     assert_eq!(
         world.refusal(Command::AddEvidence {
             intent: sparse(),
-            description: " ".into(),
-            required: true
+            input: asks("review", " ", true),
         }),
         "The description of the evidence cannot be empty."
     );
     assert_eq!(
         world.refusal(Command::EditEvidence {
             evidence: general(),
-            description: "x".into(),
-            required: true
+            input: asks("review", "x", true),
         }),
         "That is not a piece of evidence."
     );
@@ -743,7 +746,7 @@ fn an_intent_specializes_one_parent_and_never_in_a_circle() {
 }
 
 #[test]
-fn two_intents_can_be_marked_related_once() {
+fn two_intents_can_be_marked_related_once_and_unmarked_from_either_side() {
     let mut world = World::new();
     world.apply(Command::MarkRelated {
         intent: general(),
@@ -764,6 +767,18 @@ fn two_intents_can_be_marked_related_once() {
             other: sparse()
         }),
         "An intent cannot be related to itself."
+    );
+    world.apply(Command::UnmarkRelated {
+        intent: sparse(),
+        other: general(),
+    });
+    assert!(world.model().intent(&general()).unwrap().related.is_empty());
+    assert_eq!(
+        world.refusal(Command::UnmarkRelated {
+            intent: sparse(),
+            other: general()
+        }),
+        "Those two are not marked as related."
     );
 }
 
@@ -804,6 +819,22 @@ fn an_intent_cannot_replace_itself_or_what_already_replaced_it() {
         }),
         "That is not an intent."
     );
+    let undo = Command::UndoReplacement {
+        old: general(),
+        new: sparse(),
+    };
+    world.apply(undo.clone());
+    assert_eq!(
+        world.told(),
+        [format!(
+            "'{SPARSE_TITLE}' no longer replaces '{GENERAL_TITLE}'"
+        )]
+    );
+    assert!(world.model().intent(&general()).unwrap().superseded_by.is_empty());
+    assert_eq!(
+        world.refusal(undo),
+        format!("'{SPARSE_TITLE}' does not replace '{GENERAL_TITLE}'.")
+    );
 }
 
 #[test]
@@ -822,7 +853,7 @@ fn a_claim_can_be_created_reworded_and_given_another_kind() {
         (view.text.value.as_str(), view.kind),
         ("Tangled logic is slow to test.", ClaimKind::Expectation)
     );
-    assert!(matches!(view.text.origin, Origin::Edited { .. }));
+    assert_eq!(view.text.origin, Origin::Pending);
 
     assert_eq!(
         world.refusal(Command::SetClaimKind {
@@ -868,8 +899,7 @@ fn a_resource_that_is_only_a_claim_is_no_claim_and_no_reason() {
     // The Graph page can state anything. A claim that is no threat, no
     // expectation and no cost has no place on the other pages.
     let bare = vocab::instance(vocab::Kind::Claim, &["bare"]);
-    let mut draft = Draft::default();
-    for (subject, predicate, object) in [
+    world.say([
         (bare.clone(), vocab::rdf("type"), vocab::k("Claim").into()),
         (
             bare.clone(),
@@ -877,11 +907,7 @@ fn a_resource_that_is_only_a_claim_is_no_claim_and_no_reason() {
             Literal::new_simple_literal("Small modules are easier to review.").into(),
         ),
         (sparse(), vocab::i("restsOn"), bare.clone().into()),
-    ] {
-        let object: alloy_graph::model::Term = object;
-        draft.stage_add(Statement::new(subject, predicate, object).unwrap());
-    }
-    world.store.commit(&draft).unwrap();
+    ]);
 
     let model = world.model();
     assert!(model.claim(&bare).is_none());
@@ -976,10 +1002,7 @@ fn two_claims_can_be_marked_as_the_same_idea_and_both_stay() {
 fn merging_moves_every_user_and_everything_said_to_the_claim_that_stays() {
     let mut world = World::new();
     let twin = world.reason(&sparse(), THREAT);
-    world.apply(Command::LinkReason {
-        intent: rust(),
-        claim: twin.clone(),
-    });
+    world.rest(&rust(), &twin);
     world.apply(Command::Back {
         claim: twin.clone(),
         stance: Stance::Supports,
@@ -994,14 +1017,10 @@ fn merging_moves_every_user_and_everything_said_to_the_claim_that_stays() {
         claim: twin.clone(),
         other: claim("threat"),
     });
-    let before = world.store.change_sets().len();
-
     world.apply(Command::MergeClaims {
         from: twin.clone(),
         into: claim("threat"),
     });
-    // One change set holds the whole merge.
-    assert_eq!(world.store.change_sets().len(), before + 1);
     let model = world.model();
     assert!(model.claim(&twin).is_none());
     let kept = model.claim(&claim("threat")).unwrap();
@@ -1076,22 +1095,9 @@ fn an_intent_takes_a_status_and_a_confidence_from_zero_to_one() {
 fn commands_staged_one_after_another_see_each_other() {
     let world = World::new();
     let mut draft = Draft::default();
-    let created = world
-        .stage(
-            &mut draft,
-            &Command::CreateIntent {
-                title: "Keep modules small".into(),
-                ecosystem: None,
-            },
-        )
-        .unwrap();
-    world.stage(
-        &mut draft,
-        &Command::LinkReason {
-            intent: created.clone(),
-            claim: claim("threat"),
-        },
-    );
+    let new = new_intent("craftsperson/keep-modules-small", "Keep modules small");
+    let created = world.stage(&mut draft, &Command::CreateIntent(Box::new(new))).unwrap();
+    let statements = draft.adds().len();
     world.stage(
         &mut draft,
         &Command::SetIntentText {
@@ -1101,11 +1107,9 @@ fn commands_staged_one_after_another_see_each_other() {
         },
     );
     let effective = world.model().with_draft(&draft);
-    let view = effective.intent(&created).unwrap();
-    assert_eq!(view.title.value, "Keep modules tiny");
-    assert_eq!(view.reasons.len(), 1);
+    assert_eq!(effective.intent(&created).unwrap().title.value, "Keep modules tiny");
     // The first title was never saved, so the draft holds only the last one.
-    assert_eq!(draft.adds().len(), 3);
+    assert_eq!(draft.adds().len(), statements);
     assert!(draft.removes().is_empty());
 }
 
@@ -1119,16 +1123,15 @@ fn each_command_is_told_as_one_plain_sentence() {
     let evidence = world
         .apply(Command::AddEvidence {
             intent: sparse(),
-            description: "A test fails.".into(),
-            required: true,
+            input: asks("review", "A test fails.", true),
         })
         .unwrap();
     let cases: Vec<(Command, String)> = vec![
         (
-            Command::CreateIntent {
-                title: "Keep modules small".into(),
-                ecosystem: None,
-            },
+            Command::CreateIntent(Box::new(new_intent(
+                "craftsperson/keep-modules-small",
+                "Keep modules small",
+            ))),
             "Created the intent 'Keep modules small'".into(),
         ),
         (
@@ -1189,11 +1192,11 @@ fn each_command_is_told_as_one_plain_sentence() {
         ),
         (
             Command::AddReason {
-                intent: rust(),
+                intent: sparse(),
                 text: "A new reason.".into(),
                 kind: ClaimKind::Threat,
             },
-            format!("Added the reason 'A new reason.' to '{RUST_TITLE}'"),
+            format!("Added the reason 'A new reason.' to '{SPARSE_TITLE}'"),
         ),
         (
             Command::LinkReason {
@@ -1211,10 +1214,10 @@ fn each_command_is_told_as_one_plain_sentence() {
         ),
         (
             Command::RecordCost {
-                intent: rust(),
+                intent: sparse(),
                 text: "A new cost.".into(),
             },
-            format!("Recorded the cost 'A new cost.' for '{RUST_TITLE}'"),
+            format!("Recorded the cost 'A new cost.' for '{SPARSE_TITLE}'"),
         ),
         (
             Command::AcceptCost {
@@ -1233,16 +1236,14 @@ fn each_command_is_told_as_one_plain_sentence() {
         (
             Command::AddEvidence {
                 intent: rust(),
-                description: "A check passes.".into(),
-                required: true,
+                input: asks("review", "A check passes.", true),
             },
             format!("Added the evidence 'A check passes.' to '{RUST_TITLE}'"),
         ),
         (
             Command::EditEvidence {
                 evidence: evidence.clone(),
-                description: "A test fails loudly.".into(),
-                required: false,
+                input: asks("review", "A test fails loudly.", false),
             },
             format!("Changed the evidence 'A test fails loudly.' for '{SPARSE_TITLE}'"),
         ),
@@ -1280,6 +1281,13 @@ fn each_command_is_told_as_one_plain_sentence() {
                 other: sparse(),
             },
             format!("Marked '{GENERAL_TITLE}' and '{SPARSE_TITLE}' as related"),
+        ),
+        (
+            Command::UnmarkRelated {
+                intent: sparse(),
+                other: rust(),
+            },
+            format!("'{RUST_TITLE}' and '{SPARSE_TITLE}' are no longer marked as related"),
         ),
         (
             Command::ReplaceIntent {
@@ -1411,48 +1419,10 @@ fn anything_unrecognised_is_counted_per_resource_and_named_by_its_title() {
 }
 
 #[test]
-fn saved_edits_are_listed_newest_first_and_an_undo_reads_as_its_opposite() {
-    let mut world = World::new();
-    let twin = world.reason(&sparse(), THREAT);
-    world.apply(Command::MergeClaims {
-        from: twin,
-        into: claim("threat"),
-    });
-    let id = world.store.change_sets()[0].id;
-    let undo = world.store.revert_draft(&id).unwrap();
-    assert_eq!(undo.note, "Undo an earlier edit");
-
-    let model = world.model();
-    let activity = model.activity();
-    assert_eq!(activity.len(), 2);
-    assert_eq!(
-        activity[0].sentences[0].text,
-        format!("Merged an identical claim into '{THREAT}'")
-    );
-    // The merged claim no longer exists, but its saved name is still known.
-    assert_eq!(
-        activity[1].sentences[0].text,
-        format!("Added the reason '{THREAT}' to '{SPARSE_TITLE}'")
-    );
-    assert_eq!(activity[0].who, "Test Author");
-    assert!(model.change_set(&activity[0].id).is_some());
-
-    // The history of a resource holds the sentences about it.
-    let history = model.claim(&claim("threat")).unwrap().history;
-    assert_eq!(history.len(), 1);
-    assert!(history[0].text.starts_with("Merged"));
-    assert_eq!(model.intent(&sparse()).unwrap().history.len(), 1);
-}
-
-#[test]
 fn no_sentence_or_refusal_shows_an_address_or_a_prefixed_name() {
     let mut world = World::new();
     let nameless = vocab::instance(vocab::Kind::Intent, &["authored", "nameless"]);
-    let mut draft = Draft::default();
-    draft.stage_add(
-        Statement::new(nameless.clone(), vocab::rdf("type"), vocab::i("Intent")).unwrap(),
-    );
-    world.store.commit(&draft).unwrap();
+    world.say([(nameless.clone(), vocab::rdf("type"), vocab::i("Intent").into())]);
     let mut draft = Draft::default();
     world.stage(
         &mut draft,

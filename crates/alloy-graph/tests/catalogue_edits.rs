@@ -1,0 +1,1484 @@
+//! Edits to the shared catalogue: what each of them does to the file of the
+//! record, what is refused, and that the files then say what was shown before
+//! the save. Every catalogue here is a copy in a temporary folder.
+mod common;
+
+use alloy_graph::{
+    DomainModel, Draft, Error, GraphStore, Inputs, Statement, Written,
+    domain::{
+        ClaimKind, Decision, IntentView, Outcome, StandingKind, Status,
+        commands::{Command, IntentField, stage},
+    },
+    model::{Literal, NamedNode, Term},
+    vocab::{self, Kind},
+};
+use chrono::{TimeZone, Utc};
+use common::{CountingIds, environment, evidence, new_intent};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+const GENERAL: &str = "craftsperson/isolate-functional-core";
+const RUST: &str = "craftsperson/rust/isolate-functional-core";
+const SPARSE: &str = "craftsperson/rust/sparse";
+const DOCUMENTED: &str = "craftsperson/document-public-items";
+const COMMENTED: &str = "craftsperson/say-why";
+
+/// A record that a person laid out in their own way.
+const COMMENTED_TEXT: &str = r#"# Say why, not what.
+id = 'fixture.intent.say-why'   # the old id was shorter
+title = "Say why"
+
+# Agreed in the spring.
+category = "architecture"
+status   = "accepted"
+confidence = 0.75 # two projects
+capability = """
+A reader learns why the code is as it is."""
+threat = "A reader undoes a decision they do not know of."
+expectation = "People will change code they did not write."
+strategy = """
+Write down why.
+
+Leave out what the code says itself.
+"""
+tradeoff = "Comments have to be kept up to date." # they are not always
+
+# What shows it.
+[[evidence]]
+type = "review"
+description = "Each odd line says why." # not each line
+required = true
+
+[[evidence]]
+type = "gate"
+description = "The linter finds no empty comment."
+required = false
+
+[[evidence]]
+description = "A new colleague can tell why."
+
+# Where it comes from.
+[[relations]]
+type = "related-to" # loosely
+target = "craftsperson/document-public-items"
+
+[[relations]]
+type = "serves"
+target = "craftsperson/isolate-functional-core"
+
+[examples.rust]
+good = '''
+// Retries, because the first call after a deploy fails.
+'''
+"#;
+
+fn intent(key: &str) -> NamedNode {
+    vocab::instance(Kind::Intent, &[key])
+}
+
+fn claim(key: &str, slot: &str) -> NamedNode {
+    vocab::instance(Kind::Claim, &[key, slot])
+}
+
+fn piece(key: &str, number: usize) -> NamedNode {
+    vocab::instance(Kind::Evidence, &[key, &number.to_string()])
+}
+
+fn say(text: &str) -> Term {
+    Literal::new_simple_literal(text).into()
+}
+
+fn title(key: &str, text: &str) -> Command {
+    Command::SetIntentText {
+        intent: intent(key),
+        field: IntentField::Title,
+        text: text.into(),
+    }
+}
+
+fn reword(key: &str, slot: &str, text: &str) -> Command {
+    Command::SetClaimText {
+        claim: claim(key, slot),
+        text: text.into(),
+    }
+}
+
+fn adopt(key: &str) -> Command {
+    Command::TakeStance {
+        intent: intent(key),
+        stance: Decision::Adopted,
+        reason: None,
+        by: "Stacey Vetzal".into(),
+        at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+    }
+}
+
+fn looked(key: &str) -> Command {
+    Command::RecordObservation {
+        intent: intent(key),
+        outcome: Outcome::BorneOut,
+        note: None,
+        measures: vec![],
+        findings: vec![],
+        by: "Stacey Vetzal".into(),
+        at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+    }
+}
+
+struct Desk {
+    dir: tempfile::TempDir,
+    inputs: Inputs,
+    store: GraphStore,
+    ids: CountingIds,
+}
+
+impl Desk {
+    /// The fixture catalogue with one more record, and a codebase with no
+    /// records.
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let atlas = common::copy_atlas(dir.path());
+        std::fs::write(atlas.join(format!("intents/{COMMENTED}.toml")), COMMENTED_TEXT).unwrap();
+        let root = common::repo_with(dir.path(), &[]);
+        Self::open(
+            dir,
+            Inputs {
+                atlas,
+                journal: None,
+                editable: true,
+                repository: Some(root),
+            },
+        )
+    }
+
+    fn open(dir: tempfile::TempDir, inputs: Inputs) -> Self {
+        let store = GraphStore::build(&inputs, environment(7)).unwrap();
+        Self {
+            dir,
+            inputs,
+            store,
+            ids: common::ids(9),
+        }
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        self.inputs.atlas.join(format!("intents/{key}.toml"))
+    }
+
+    fn text(&self, key: &str) -> String {
+        std::fs::read_to_string(self.path(key)).unwrap()
+    }
+
+    fn write(&mut self, key: &str, text: &str) {
+        std::fs::write(self.path(key), text).unwrap();
+        self.reopen();
+    }
+
+    fn reopen(&mut self) {
+        self.store = GraphStore::build(&self.inputs, environment(8)).unwrap();
+    }
+
+    fn model(&self) -> DomainModel {
+        self.store.domain().unwrap()
+    }
+
+    fn view(&self, key: &str) -> IntentView {
+        self.model().intent(&intent(key)).unwrap()
+    }
+
+    fn records(&self) -> String {
+        let folder = self.inputs.repository.as_ref().unwrap().join(".intent");
+        ["codebase.ttl", "intents.ttl", "observations.ttl"]
+            .map(|name| std::fs::read_to_string(folder.join(name)).unwrap_or_default())
+            .concat()
+    }
+
+    fn stage(&self, commands: &[Command]) -> Draft {
+        let mut draft = Draft::default();
+        for command in commands {
+            let model = self.model().with_draft(&draft);
+            stage(command, &model, &self.ids, &mut draft).unwrap();
+        }
+        draft
+    }
+
+    /// Save, and check that the files say what was shown before it: at once,
+    /// and when they are read by another start of the program.
+    #[track_caller]
+    fn keep(&mut self, draft: &Draft) -> Written {
+        let shown = facts(&self.model().with_draft(draft));
+        let planned = self.store.would_write(draft).unwrap();
+        let written = self.store.commit(draft).unwrap();
+        assert_eq!(written, planned);
+        let saved = facts(&self.model());
+        assert_eq!(saved, shown);
+        self.reopen();
+        assert_eq!(facts(&self.model()), shown);
+        written
+    }
+
+    #[track_caller]
+    fn save(&mut self, commands: &[Command]) -> Written {
+        self.keep(&self.stage(commands))
+    }
+
+    /// Save, and give the lines of the record that went and that came.
+    #[track_caller]
+    fn lines(&mut self, key: &str, commands: &[Command]) -> Vec<String> {
+        let before = self.text(key);
+        let written = self.save(commands);
+        assert_eq!(written.catalogue, [format!("intents/{key}.toml")]);
+        assert!(written.codebase.is_empty());
+        changed(&before, &self.text(key))
+    }
+
+    /// Everything on disk, by path.
+    fn disk(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn read(folder: &Path, into: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in std::fs::read_dir(folder).unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.is_dir() {
+                    read(&path, into);
+                } else {
+                    into.insert(path.clone(), std::fs::read(&path).unwrap_or_default());
+                }
+            }
+        }
+        let mut found = BTreeMap::new();
+        read(self.dir.path(), &mut found);
+        found
+    }
+
+    /// The refusal of edits. A plan refuses them too, and nothing is written.
+    #[track_caller]
+    fn refusal(&mut self, draft: &Draft) -> String {
+        let before = self.disk();
+        let planned = self.store.would_write(draft).unwrap_err().to_string();
+        let error = self.store.commit(draft).unwrap_err();
+        assert!(matches!(error, Error::Command(_)), "{error:?}");
+        assert_eq!(error.to_string(), planned);
+        assert_eq!(self.disk(), before, "a refused save wrote something");
+        for word in ["http", "k:", "i:", "atlas", "statement", "graph"] {
+            assert!(!planned.contains(word), "{planned}");
+        }
+        planned
+    }
+
+    fn refuses(&mut self, commands: &[Command]) -> String {
+        let draft = self.stage(commands);
+        self.refusal(&draft)
+    }
+}
+
+/// What the model says of every intent and claim, without the names of the
+/// pieces of evidence, which follow from their places in the file, and without
+/// where each value came from.
+fn facts(model: &DomainModel) -> String {
+    let mut said = vec![];
+    for row in model.intent_rows() {
+        let view = model.intent(&row.iri).unwrap();
+        let text = |text: &Option<alloy_graph::domain::Text>| {
+            text.as_ref().map(|text| text.value.clone()).unwrap_or_default()
+        };
+        let names = |refs: &[alloy_graph::domain::IntentRef]| {
+            refs.iter().map(|other| other.iri.to_string()).collect::<Vec<_>>()
+        };
+        let cards = |cards: &[alloy_graph::domain::ReasonCard]| {
+            cards
+                .iter()
+                .map(|card| format!("{} {:?} {}", card.claim, card.kind, card.text.value))
+                .collect::<Vec<_>>()
+        };
+        let evidence: Vec<_> = view
+            .evidence
+            .iter()
+            .map(|piece| {
+                let description = text(&piece.description);
+                (
+                    description,
+                    piece.recorded_kind.clone(),
+                    piece.required,
+                    piece.language.clone(),
+                    piece.run.clone(),
+                )
+            })
+            .collect();
+        said.push(format!(
+            "{} {:?}",
+            row.iri,
+            (
+                &view.title.value,
+                text(&view.status),
+                view.confidence.as_ref().map(|(number, _)| *number),
+                text(&view.strategy),
+                text(&view.capability),
+                (cards(&view.reasons), cards(&view.costs)),
+                (names(&view.specializes), names(&view.related), names(&view.supersedes)),
+                (&view.category, &view.tags),
+                evidence,
+                model.standing(&row.iri).map(|standing| standing.kind),
+            )
+        ));
+    }
+    said.sort();
+    said.join("\n")
+}
+
+/// The lines that went, each after a `-`, and that came, each after a `+`.
+fn changed(before: &str, after: &str) -> Vec<String> {
+    let (old, new): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+    // The length of the longest common part of what is left from each pair.
+    let mut common = vec![vec![0; new.len() + 1]; old.len() + 1];
+    for (i, one) in old.iter().enumerate().rev() {
+        for (j, other) in new.iter().enumerate().rev() {
+            common[i][j] = if one == other {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut out) = (0, 0, vec![]);
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            (i, j) = (i + 1, j + 1);
+        } else if i < old.len() && (j == new.len() || common[i + 1][j] >= common[i][j + 1]) {
+            out.push(format!("-{}", old[i]));
+            i += 1;
+        } else {
+            out.push(format!("+{}", new[j]));
+            j += 1;
+        }
+    }
+    out
+}
+
+// What each edit does to the file.
+
+#[test]
+fn a_changed_text_changes_its_own_line_and_nothing_else() {
+    let mut desk = Desk::new();
+    let field = |field, text: &str| Command::SetIntentText {
+        intent: intent(GENERAL),
+        field,
+        text: text.into(),
+    };
+    for (command, lines) in [
+        (
+            title(GENERAL, "Keep the core \"pure\""),
+            [
+                "-title = \"Isolate the functional core\"",
+                "+title = \"Keep the core \\\"pure\\\"\"",
+            ],
+        ),
+        (
+            field(IntentField::Strategy, "Keep decisions pure."),
+            [
+                "-strategy = \"Keep decisions in pure functions and push effects to the edges.\"",
+                "+strategy = \"Keep decisions pure.\"",
+            ],
+        ),
+        (
+            field(IntentField::Capability, "Rules run alone."),
+            [
+                "-capability = \"Business rules can be tested without real input or output.\"",
+                "+capability = \"Rules run alone.\"",
+            ],
+        ),
+        (
+            reword(GENERAL, "threat", "Tangled logic is slow."),
+            [
+                "-threat = \"Logic tangled with effects is slow and fragile to test.\"",
+                "+threat = \"Tangled logic is slow.\"",
+            ],
+        ),
+        (
+            reword(GENERAL, "expectation", "Rules change weekly."),
+            [
+                "-expectation = \"Rules will change more often than the systems around them.\"",
+                "+expectation = \"Rules change weekly.\"",
+            ],
+        ),
+        (
+            reword(GENERAL, "tradeoff", "More arguments."),
+            [
+                "-tradeoff = \"Data must be passed in and out of the core explicitly.\"",
+                "+tradeoff = \"More arguments.\"",
+            ],
+        ),
+    ] {
+        assert_eq!(desk.lines(GENERAL, std::slice::from_ref(&command)), lines, "{command:?}");
+    }
+}
+
+#[test]
+fn what_a_person_wrote_around_a_value_stays() {
+    let mut desk = Desk::new();
+    let mut lines = |command: Command| desk.lines(COMMENTED, &[command]);
+    assert_eq!(
+        lines(reword(COMMENTED, "tradeoff", "Comments grow old.")),
+        [
+            "-tradeoff = \"Comments have to be kept up to date.\" # they are not always",
+            "+tradeoff = \"Comments grow old.\" # they are not always",
+        ]
+    );
+    assert_eq!(
+        lines(Command::SetStatus {
+            intent: intent(COMMENTED),
+            status: Some(Status::Deprecated),
+            confidence: Some(0.5),
+        }),
+        [
+            "-status   = \"accepted\"",
+            "-confidence = 0.75 # two projects",
+            "+status   = \"deprecated\"",
+            "+confidence = 0.5 # two projects",
+        ]
+    );
+    assert_eq!(
+        lines(Command::SetIntentText {
+            intent: intent(COMMENTED),
+            field: IntentField::Strategy,
+            text: "Write down why.\n\nLeave out the rest.".into(),
+        }),
+        [
+            "-Leave out what the code says itself.",
+            "+Leave out the rest."
+        ]
+    );
+    assert_eq!(
+        lines(Command::EditEvidence {
+            evidence: piece(COMMENTED, 1),
+            input: evidence("review", "Each odd line says why, in words.", true),
+        }),
+        [
+            "-description = \"Each odd line says why.\" # not each line",
+            "+description = \"Each odd line says why, in words.\" # not each line",
+        ]
+    );
+}
+
+#[test]
+fn evidence_is_added_changed_and_removed_where_the_record_has_it() {
+    let mut desk = Desk::new();
+    let add = |key: &str| Command::AddEvidence {
+        intent: intent(key),
+        input: evidence("test", "A test fails.", false),
+    };
+    let was = "evidence = [{ type = \"code_review\", description = \"Core modules import no I/O libraries.\", required = true }]";
+    assert_eq!(
+        desk.lines(GENERAL, &[add(GENERAL)]),
+        [
+            format!("-{was}"),
+            format!(
+                "+{}, {{ type = \"test\", description = \"A test fails.\", required = false }}]",
+                was.strip_suffix(']').unwrap()
+            ),
+        ]
+    );
+    assert_eq!(
+        desk.lines(COMMENTED, &[add(COMMENTED)]),
+        [
+            "+[[evidence]]",
+            "+type = \"test\"",
+            "+description = \"A test fails.\"",
+            "+required = false",
+            "+",
+        ]
+    );
+    // What the check says of itself stays with the entry.
+    assert_eq!(
+        desk.lines(
+            RUST,
+            &[Command::EditEvidence {
+                evidence: piece(RUST, 1),
+                input: evidence("test", "Core crates name no I/O crate.", false),
+            }]
+        ),
+        [
+            "-evidence = [{ type = \"static-check\", description = \"Core crates do not depend on I/O crates.\", required = true, language = \"rust\", run = \"checks/rust/core-has-no-io.py\" }]",
+            "+evidence = [{ type = \"test\", description = \"Core crates name no I/O crate.\", required = false, language = \"rust\", run = \"checks/rust/core-has-no-io.py\" }]",
+        ]
+    );
+    assert_eq!(
+        desk.lines(
+            COMMENTED,
+            &[Command::RemoveEvidence {
+                intent: intent(COMMENTED),
+                evidence: piece(COMMENTED, 2),
+            }]
+        ),
+        [
+            "-type = \"gate\"",
+            "-description = \"The linter finds no empty comment.\"",
+            "-required = false",
+            "-",
+            "-[[evidence]]",
+        ]
+    );
+}
+
+#[test]
+fn an_entry_that_leaves_something_unsaid_can_go_on_doing_so() {
+    let mut desk = Desk::new();
+    let mut input = evidence("", "A new colleague can say why.", false);
+    input.required = None;
+    assert_eq!(
+        desk.lines(
+            COMMENTED,
+            &[Command::EditEvidence {
+                evidence: piece(COMMENTED, 3),
+                input,
+            }]
+        ),
+        [
+            "-description = \"A new colleague can tell why.\"",
+            "+description = \"A new colleague can say why.\"",
+        ]
+    );
+}
+
+#[test]
+fn relations_are_added_changed_and_taken_out_one_at_a_time() {
+    let mut desk = Desk::new();
+    let specializes = |key: &str, parent: Option<&str>| Command::SetSpecializes {
+        intent: intent(key),
+        parent: parent.map(intent),
+    };
+    let general = "{ type = \"specializes\", target = \"craftsperson/isolate-functional-core\" }";
+    let documented = "{ type = \"specializes\", target = \"craftsperson/document-public-items\" }";
+    assert_eq!(
+        desk.lines(RUST, &[specializes(RUST, Some(DOCUMENTED))]),
+        [format!("-  {general},"), format!("+  {documented},")]
+    );
+    assert_eq!(desk.lines(RUST, &[specializes(RUST, None)]), [format!("-  {documented},")]);
+    // The first relation of a record gets the layout the others have.
+    assert_eq!(
+        desk.lines(GENERAL, &[specializes(GENERAL, Some(DOCUMENTED))]),
+        [
+            "+relations = [".to_owned(),
+            format!("+  {documented},"),
+            "+]".to_owned()
+        ]
+    );
+    assert_eq!(
+        desk.lines(GENERAL, &[specializes(GENERAL, None)]),
+        [
+            "-relations = [".to_owned(),
+            format!("-  {documented},"),
+            "-]".to_owned()
+        ]
+    );
+    assert_eq!(
+        desk.lines(COMMENTED, &[specializes(COMMENTED, Some(GENERAL))]),
+        [
+            "+[[relations]]",
+            "+type = \"specializes\"",
+            "+target = \"craftsperson/isolate-functional-core\"",
+            "+",
+        ]
+    );
+    // Either side of the two can be asked. The one that says it changes.
+    assert_eq!(
+        desk.lines(
+            COMMENTED,
+            &[Command::UnmarkRelated {
+                intent: intent(DOCUMENTED),
+                other: intent(COMMENTED),
+            }]
+        ),
+        [
+            "-# Where it comes from.",
+            "-type = \"related-to\" # loosely",
+            "-target = \"craftsperson/document-public-items\"",
+            "-",
+            "-[[relations]]",
+        ]
+    );
+    let replaced = |undo: bool| {
+        let (old, new) = (intent(GENERAL), intent(DOCUMENTED));
+        if undo {
+            Command::UndoReplacement { old, new }
+        } else {
+            Command::ReplaceIntent { old, new }
+        }
+    };
+    let before = desk.text(DOCUMENTED);
+    let lines = desk.lines(DOCUMENTED, &[replaced(false)]);
+    assert!(lines[1].contains("type = \"supersedes\""), "{lines:?}");
+    assert_eq!(desk.view(GENERAL).superseded_by.len(), 1);
+    desk.lines(DOCUMENTED, &[replaced(true)]);
+    assert_eq!(desk.text(DOCUMENTED), before);
+}
+
+#[test]
+fn a_new_intent_is_a_new_file_that_the_catalogue_takes_as_sound() {
+    let mut desk = Desk::new();
+    let key = "craftsperson/rust/keep-modules-small";
+    let draft = desk.stage(&[
+        Command::CreateIntent(Box::new(new_intent(key, "Keep modules small"))),
+        Command::SetSpecializes {
+            intent: intent(key),
+            parent: Some(intent(GENERAL)),
+        },
+        // Something decided about it in the same save.
+        adopt(key),
+    ]);
+    let written = desk.keep(&draft);
+    assert_eq!(written.catalogue, [format!("intents/{key}.toml")]);
+    assert_eq!(written.codebase, [".intent/codebase.ttl", ".intent/intents.ttl"]);
+    assert_eq!(
+        desk.text(key),
+        r#"id = "fixture.intent.keep-modules-small"
+title = "Keep modules small"
+category = "architecture"
+relations = [
+  { type = "specializes", target = "craftsperson/isolate-functional-core" },
+]
+status = "proposed"
+capability = "Anyone can find their way around."
+threat = "A large module hides its mistakes."
+expectation = "Modules are read more than written."
+strategy = "Split a module when it has two reasons to change."
+evidence = [{ type = "review", description = "A reviewer names the one reason.", required = true }]
+tradeoff = "There are more files."
+"#
+    );
+    let standing = desk.model().standing(&intent(key)).unwrap();
+    assert_eq!(standing.kind, StandingKind::NotObserved);
+    let examined = alloy_graph::catalogue::examine(&desk.inputs.atlas).unwrap();
+    let about = examined
+        .problems
+        .iter()
+        .filter(|problem| problem.file.contains("modules-small"));
+    assert_eq!(about.count(), 0);
+}
+
+#[test]
+fn a_category_that_is_new_is_shown_and_read_the_same() {
+    let mut desk = Desk::new();
+    let mut new = new_intent("craftsperson/keep-modules-small", "Keep modules small");
+    new.category = "error_handling".into();
+    new.confidence = Some(0.5);
+    desk.save(&[Command::CreateIntent(Box::new(new))]);
+    assert_eq!(desk.model().categories(), ["architecture", "error_handling"]);
+    assert!(desk.text("craftsperson/keep-modules-small").contains("confidence = 0.5\n"));
+}
+
+#[test]
+fn several_edits_to_several_files_are_one_save() {
+    let mut desk = Desk::new();
+    let written = desk.save(&[
+        title(GENERAL, "Keep the core pure"),
+        title(RUST, "Keep the Rust core pure"),
+        reword(RUST, "threat", "I/O leaks."),
+        adopt(RUST),
+    ]);
+    assert_eq!(
+        written.catalogue,
+        [
+            format!("intents/{GENERAL}.toml"),
+            format!("intents/{RUST}.toml")
+        ]
+    );
+    assert_eq!(written.codebase, [".intent/codebase.ttl", ".intent/intents.ttl"]);
+}
+
+#[test]
+fn windows_line_ends_stay() {
+    let mut desk = Desk::new();
+    let windows = COMMENTED_TEXT.replace('\n', "\r\n");
+    desk.write(COMMENTED, &windows);
+    desk.save(&[title(COMMENTED, "Tell why")]);
+    assert_eq!(
+        desk.text(COMMENTED),
+        windows.replace("title = \"Say why\"", "title = \"Tell why\"")
+    );
+}
+
+/// Every edit that can be taken back by another, for one intent: what it is
+/// called, the edit, and the one that takes it back.
+fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Command, Command)> {
+    let iri = intent(key);
+    let view = model.intent(&iri).unwrap();
+    let mut out = vec![];
+    let field = |field, text: &str| Command::SetIntentText {
+        intent: iri.clone(),
+        field,
+        text: text.into(),
+    };
+    let new = "Something else, \"quoted\" and with a \\ in it.";
+    out.push((
+        "title",
+        field(IntentField::Title, new),
+        field(IntentField::Title, &view.title.value),
+    ));
+    for (name, which, value) in [
+        ("strategy", IntentField::Strategy, &view.strategy),
+        ("capability", IntentField::Capability, &view.capability),
+    ] {
+        if let Some(value) = value {
+            out.push((name, field(which, new), field(which, &value.value)));
+        }
+    }
+    for card in view.reasons.iter().chain(&view.costs) {
+        let name = match card.kind {
+            ClaimKind::Threat => "threat",
+            ClaimKind::Expectation => "expectation",
+            ClaimKind::Cost => "tradeoff",
+        };
+        out.push((name, reword(key, name, new), reword(key, name, &card.text.value)));
+    }
+    if let Some(status) = view.status.as_ref().and_then(|status| Status::from_word(&status.value)) {
+        let confidence = view.confidence.as_ref().map(|(number, _)| *number);
+        let set = |status, confidence| Command::SetStatus {
+            intent: iri.clone(),
+            status: Some(status),
+            confidence,
+        };
+        let next = if status == Status::Accepted {
+            Status::Proposed
+        } else {
+            Status::Accepted
+        };
+        out.push(("status", set(next, confidence), set(status, confidence)));
+        out.push(("confidence", set(status, Some(0.123)), set(status, confidence)));
+    }
+    let parent = view.specializes.first().map(|parent| parent.iri.clone());
+    let specializes = |parent: Option<NamedNode>| Command::SetSpecializes {
+        intent: iri.clone(),
+        parent,
+    };
+    if parent.as_ref() != Some(&intent(other)) {
+        out.push(("relations", specializes(Some(intent(other))), specializes(parent)));
+    }
+    out.push((
+        "relations",
+        Command::MarkRelated {
+            intent: iri.clone(),
+            other: intent(other),
+        },
+        Command::UnmarkRelated {
+            intent: iri.clone(),
+            other: intent(other),
+        },
+    ));
+    out.push((
+        "relations",
+        Command::ReplaceIntent {
+            old: intent(other),
+            new: iri.clone(),
+        },
+        Command::UndoReplacement {
+            old: intent(other),
+            new: iri.clone(),
+        },
+    ));
+    for piece in &view.evidence {
+        let was = alloy_graph::domain::new_intent::EvidenceInput {
+            kind: piece.recorded_kind.clone().unwrap_or_default(),
+            description: piece.description.as_ref().unwrap().value.clone(),
+            required: piece.required,
+        };
+        let edit = |input| Command::EditEvidence {
+            evidence: piece.iri.clone(),
+            input,
+        };
+        out.push((
+            "evidence",
+            edit(evidence(
+                piece.recorded_kind.as_ref().map_or("", |_| "another"),
+                new,
+                piece.required != Some(true),
+            )),
+            edit(was),
+        ));
+    }
+    if view.evidence.is_empty() {
+        return out; // The first one could not be taken out again.
+    }
+    out.push((
+        "evidence",
+        Command::AddEvidence {
+            intent: iri.clone(),
+            input: evidence("review", new, true),
+        },
+        Command::RemoveEvidence {
+            intent: iri.clone(),
+            evidence: piece(key, view.evidence.len() + 1),
+        },
+    ));
+    out
+}
+
+/// The parts of a record: the text from each field at the top to the next.
+fn parts(text: &str) -> BTreeMap<String, String> {
+    let mut parts: BTreeMap<String, String> = BTreeMap::new();
+    let mut name = String::new();
+    for line in text.split_inclusive('\n') {
+        let word: String =
+            line.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        let rest = line[word.len()..].trim_start();
+        if !word.is_empty() && rest.starts_with('=') && !name.starts_with('[') {
+            name = word;
+        } else if line.starts_with('[') {
+            name = line.trim().to_owned();
+        }
+        parts.entry(name.clone()).or_default().push_str(line);
+    }
+    parts
+}
+
+/// Fails when anything but one field is different.
+#[track_caller]
+fn only_this_field(field: &str, before: &str, after: &str) {
+    let of_field = |name: &str| name == field || name == format!("[[{field}]]");
+    let others = |text: &str| -> BTreeMap<String, String> {
+        let trimmed = |(name, part): (String, String)| (name, part.trim_end().to_owned());
+        parts(text)
+            .into_iter()
+            .filter(|(name, _)| !of_field(name))
+            .map(trimmed)
+            .collect()
+    };
+    assert_eq!(others(before), others(after));
+    let comments = |text: &str| {
+        text.lines()
+            .filter(|line| line.starts_with("# ") || line.contains(" # "))
+            .count()
+    };
+    assert_eq!(
+        comments(before),
+        comments(after),
+        "a comment went: {:#?}",
+        changed(before, after)
+    );
+}
+
+/// The text that a record has when a change of its confidence was taken back.
+/// A number that was whole has a fraction then, and that is all.
+fn with_a_fraction(text: &str) -> String {
+    text.replace("\nconfidence = 1\n", "\nconfidence = 1.0\n")
+}
+
+#[test]
+fn a_change_and_the_change_back_leave_the_file_as_it_was() {
+    let mut desk = Desk::new();
+    for key in [GENERAL, RUST, SPARSE, DOCUMENTED, COMMENTED] {
+        let other = if key == DOCUMENTED {
+            SPARSE
+        } else {
+            DOCUMENTED
+        };
+        for (name, change, back) in edits(&desk.model(), key, other) {
+            if key == COMMENTED && matches!(change, Command::MarkRelated { .. }) {
+                continue; // It is related to that one already.
+            }
+            let before = desk.text(key);
+            desk.save(std::slice::from_ref(&change));
+            let after = desk.text(key);
+            assert_ne!(before, after, "{change:?}");
+            only_this_field(name, &before, &after);
+            desk.save(std::slice::from_ref(&back));
+            let back = desk.text(key);
+            if name == "confidence" {
+                assert_eq!(back, with_a_fraction(&before));
+            } else {
+                assert_eq!(back, before, "{change:?}");
+            }
+        }
+    }
+}
+
+// Names.
+
+#[test]
+fn evidence_is_numbered_by_its_place_once_it_is_saved() {
+    let mut desk = Desk::new();
+    let remove = |number| Command::RemoveEvidence {
+        intent: intent(COMMENTED),
+        evidence: piece(COMMENTED, number),
+    };
+    // While nothing is saved, each keeps the name it was read with.
+    let draft = desk.stage(&[remove(1)]);
+    let shown = desk.model().with_draft(&draft).intent(&intent(COMMENTED)).unwrap();
+    let names: Vec<_> = shown.evidence.iter().map(|piece| piece.iri.clone()).collect();
+    assert_eq!(names, [piece(COMMENTED, 2), piece(COMMENTED, 3)]);
+    desk.keep(&draft);
+    let names: Vec<_> =
+        desk.view(COMMENTED).evidence.iter().map(|piece| piece.iri.clone()).collect();
+    assert_eq!(names, [piece(COMMENTED, 1), piece(COMMENTED, 2)]);
+
+    // One that is added in the same change as one that goes is the last.
+    let mut draft = desk.stage(&[remove(1)]);
+    let model = desk.model().with_draft(&draft);
+    let add = Command::AddEvidence {
+        intent: intent(COMMENTED),
+        input: evidence("test", "A test fails.", true),
+    };
+    let added = stage(&add, &model, &desk.ids, &mut draft).unwrap().unwrap();
+    assert_eq!(added, piece(COMMENTED, 3));
+    desk.keep(&draft);
+    let last = desk.view(COMMENTED).evidence.pop().unwrap();
+    assert_eq!((last.iri, last.recorded_kind.as_deref()), (piece(COMMENTED, 2), Some("test")));
+}
+
+#[test]
+fn what_is_recorded_in_the_same_save_names_the_evidence_that_the_file_has() {
+    let mut desk = Desk::new();
+    let mut draft = desk.stage(&[
+        Command::RemoveEvidence {
+            intent: intent(COMMENTED),
+            evidence: piece(COMMENTED, 1),
+        },
+        looked(COMMENTED),
+    ]);
+    let observation = draft
+        .adds()
+        .iter()
+        .find(|statement| statement.predicate == vocab::o("of"))
+        .map(|statement| statement.subject.clone())
+        .unwrap();
+    draft.stage_add(Statement::new(observation, vocab::o("answers"), piece(COMMENTED, 2)).unwrap());
+    desk.keep(&draft);
+    // It was made of what the intent asks now, whatever its parts are called.
+    let standing = desk.model().standing(&intent(COMMENTED)).unwrap();
+    assert_eq!(standing.kind, StandingKind::HeldUnrecorded);
+    assert!(desk.records().contains("o:answers evidence:craftsperson.say-why.1 ;"));
+}
+
+/// A record names its evidence by position. An observation that was recorded
+/// before an entry went keeps the number it wrote, and that is then the number
+/// of another entry. It is the same when a person takes the entry out by hand.
+/// The intent reads as changed, so nobody takes the check for a fresh one.
+#[test]
+fn an_earlier_observation_keeps_the_number_of_its_evidence_and_reads_as_changed() {
+    for by_hand in [false, true] {
+        let mut desk = Desk::new();
+        let mut draft = desk.stage(&[looked(COMMENTED)]);
+        let observation = draft
+            .adds()
+            .iter()
+            .find(|statement| statement.predicate == vocab::o("of"))
+            .map(|statement| statement.subject.clone())
+            .unwrap();
+        let answers = Statement::new(observation, vocab::o("answers"), piece(COMMENTED, 2));
+        draft.stage_add(answers.unwrap());
+        desk.keep(&draft);
+        if by_hand {
+            let start = COMMENTED_TEXT.find("[[evidence]]").unwrap();
+            let next = start + 1 + COMMENTED_TEXT[start + 1..].find("[[evidence]]").unwrap();
+            let text = [&COMMENTED_TEXT[..start], &COMMENTED_TEXT[next..]].concat();
+            desk.write(COMMENTED, &text);
+        } else {
+            desk.save(&[Command::RemoveEvidence {
+                intent: intent(COMMENTED),
+                evidence: piece(COMMENTED, 1),
+            }]);
+        }
+        assert!(desk.records().contains("o:answers evidence:craftsperson.say-why.2 ;"));
+        assert!(
+            desk.view(COMMENTED).evidence[1]
+                .description
+                .as_ref()
+                .unwrap()
+                .value
+                .contains("colleague")
+        );
+        let standing = desk.model().standing(&intent(COMMENTED)).unwrap();
+        assert!(matches!(standing.kind, StandingKind::IntentChanged { .. }));
+    }
+}
+
+#[test]
+fn an_edit_of_what_an_intent_asks_makes_it_changed_at_once() {
+    let mut desk = Desk::new();
+    desk.save(&[adopt(GENERAL), looked(GENERAL)]);
+    let held = |model: &DomainModel| model.standing(&intent(GENERAL)).unwrap().kind;
+    assert_eq!(held(&desk.model()), StandingKind::Held);
+    desk.save(&[title(GENERAL, "Keep the core pure")]);
+    assert_eq!(held(&desk.model()), StandingKind::Held);
+    let draft = desk.stage(&[reword(GENERAL, "threat", "Tangled logic is slow.")]);
+    let shown = held(&desk.model().with_draft(&draft));
+    assert!(matches!(shown, StandingKind::IntentChanged { .. }));
+    desk.keep(&draft);
+    assert_eq!(held(&desk.model()), shown);
+}
+
+// What is refused.
+
+#[test]
+fn what_a_file_has_no_place_for_is_refused_in_plain_words() {
+    let mut desk = Desk::new();
+    let threat = claim(GENERAL, "threat");
+    let lone = vocab::instance(Kind::Claim, &["another"]);
+    let a = |term: &str| Term::from(vocab::k(term));
+    let claims = |kind: &str, link: Option<(&str, &str)>| {
+        let mut statements = vec![
+            (lone.clone(), vocab::rdf("type"), a(kind)),
+            (lone.clone(), vocab::k("statement"), say("Something.")),
+        ];
+        if let Some((key, link)) = link {
+            statements.push((intent(key), vocab::i(link), lone.clone().into()));
+        }
+        statements
+    };
+    let cases = [
+        (
+            vec![(intent(RUST), vocab::i("restsOn"), threat.clone().into())],
+            "a claim that two intents share",
+        ),
+        (
+            claims("Threat", Some((GENERAL, "restsOn"))),
+            "a second threat, expectation or cost in one intent",
+        ),
+        (
+            claims("Tradeoff", Some((GENERAL, "accepts"))),
+            "a second threat, expectation or cost in one intent",
+        ),
+        (claims("Threat", None), "a claim that no intent holds"),
+        (
+            vec![(threat.clone(), vocab::k("caseOf"), claim(RUST, "threat").into())],
+            "a threat that is a case of a broader one",
+        ),
+        (
+            vec![(threat.clone(), vocab::k("supportedBy"), say("A note."))],
+            "what supports or contests a claim",
+        ),
+        (
+            vec![(threat.clone(), vocab::k("contestedBy"), say("A note."))],
+            "what supports or contests a claim",
+        ),
+        (
+            vec![(threat.clone(), vocab::skos("closeMatch"), claim(RUST, "threat").into())],
+            "two claims marked as the same idea",
+        ),
+        (
+            vec![(threat.clone(), vocab::dcterms("replaces"), claim(RUST, "threat").into())],
+            "a merge of two claims",
+        ),
+        (
+            vec![(intent(GENERAL), vocab::rdfs("comment"), say("A note."))],
+            "a part of this change",
+        ),
+        (
+            vec![(intent(GENERAL), vocab::i("strategy"), say("A second strategy."))],
+            "a part of this change",
+        ),
+    ];
+    for (statements, what) in cases {
+        let mut draft = desk.stage(&[title(RUST, "Another title"), adopt(DOCUMENTED)]);
+        for (subject, predicate, object) in statements {
+            draft.stage_add(Statement::new(subject, predicate, object).unwrap());
+        }
+        assert_eq!(
+            desk.refusal(&draft),
+            format!(
+                "The files of the catalogue have no place for {what}, so nothing was saved. Leave that change out."
+            )
+        );
+    }
+
+    let mut draft = Draft::default();
+    let kind = |kind| Statement::new(threat.clone(), vocab::rdf("type"), vocab::k(kind)).unwrap();
+    draft.stage_change(kind("Threat"), kind("Expectation"));
+    assert!(desk.refusal(&draft).contains("no place for another kind for a claim"));
+
+    // A claim that is let go of is a claim that no intent holds.
+    let mut draft = Draft::default();
+    draft.stage_remove(
+        Statement::new(intent(GENERAL), vocab::i("restsOn"), threat.clone()).unwrap(),
+    );
+    assert!(desk.refusal(&draft).contains("no place for a claim that no intent holds"));
+
+    let merge = Command::MergeClaims {
+        from: claim(RUST, "threat"),
+        into: threat,
+    };
+    let refusal = desk.refuses(&[merge]);
+    assert!(refusal.contains("have no place for"), "{refusal}");
+}
+
+#[test]
+fn a_second_claim_of_a_kind_is_refused_before_it_is_staged() {
+    let desk = Desk::new();
+    let refused = |command: Command| {
+        let mut draft = Draft::default();
+        stage(&command, &desk.model(), &desk.ids, &mut draft).unwrap_err().to_string()
+    };
+    assert_eq!(
+        refused(Command::AddReason {
+            intent: intent(GENERAL),
+            text: "Another.".into(),
+            kind: ClaimKind::Threat,
+        }),
+        "'Isolate the functional core' has a threat already, and a record of the catalogue holds one. Change the text of that one."
+    );
+    assert!(
+        refused(Command::RecordCost {
+            intent: intent(GENERAL),
+            text: "Another.".into(),
+        })
+        .contains("has a cost already")
+    );
+}
+
+#[test]
+fn a_record_is_not_left_with_a_problem_it_did_not_have() {
+    let mut desk = Desk::new();
+    let cases = [
+        (
+            Command::SetIntentText {
+                intent: intent(GENERAL),
+                field: IntentField::Strategy,
+                text: String::new(),
+            },
+            "Nothing was saved, because intents/craftsperson/isolate-functional-core.toml would have no strategy, and a record needs that. Say it, or leave that change out.",
+        ),
+        (
+            Command::SetStatus {
+                intent: intent(GENERAL),
+                status: None,
+                confidence: None,
+            },
+            "Nothing was saved, because intents/craftsperson/isolate-functional-core.toml would have no status, and a record needs that. Say it, or leave that change out.",
+        ),
+        (
+            Command::RemoveEvidence {
+                intent: intent(GENERAL),
+                evidence: piece(GENERAL, 1),
+            },
+            "Nothing was saved, because intents/craftsperson/isolate-functional-core.toml would have no evidence, and a record needs that. Say it, or leave that change out.",
+        ),
+    ];
+    for (command, refusal) in cases {
+        assert_eq!(desk.refuses(&[command]), refusal);
+    }
+    let mut taken = new_intent("craftsperson/another", "Another");
+    taken.id = "fixture.intent.say-why".into();
+    let refusal = desk.refuses(&[Command::CreateIntent(Box::new(taken))]);
+    assert!(refusal.contains("'fixture.intent.say-why' is also the id of"), "{refusal}");
+
+    // A record that has problems already can still be edited. This one has no
+    // category, no status and no cost.
+    desk.save(&[title(DOCUMENTED, "Say what each public item is for")]);
+    // And each edit may take one away.
+    desk.save(&[Command::RecordCost {
+        intent: intent(DOCUMENTED),
+        text: "Comments take time.".into(),
+    }]);
+    assert!(desk.text(DOCUMENTED).ends_with("tradeoff = \"Comments take time.\"\n"));
+}
+
+#[test]
+fn a_catalogue_read_at_a_commit_is_only_read() {
+    let mut desk = Desk::new();
+    desk.inputs.editable = false;
+    desk.reopen();
+    assert_eq!(
+        desk.refuses(&[title(GENERAL, "Keep the core pure"), adopt(GENERAL)]),
+        "The catalogue was read from a commit, which cannot be changed. Open its working files to edit it."
+    );
+    // What is about the codebase can be saved.
+    let written = desk.save(&[adopt(GENERAL)]);
+    assert!(written.catalogue.is_empty());
+}
+
+#[test]
+fn a_file_that_changed_since_it_was_read_is_not_overwritten() {
+    let mut desk = Desk::new();
+    let theirs = desk.text(GENERAL).replace("0.9", "0.8");
+    std::fs::write(desk.path(GENERAL), &theirs).unwrap();
+    let edits = [
+        title(GENERAL, "Keep the core pure"),
+        title(RUST, "Keep the Rust core pure"),
+        adopt(RUST),
+    ];
+    let refused = "intents/craftsperson/isolate-functional-core.toml changed on disk since it was read, so nothing was written. Read it again, then make the change again.";
+    assert_eq!(desk.refuses(&edits), refused);
+    std::fs::remove_file(desk.path(GENERAL)).unwrap();
+    assert_eq!(desk.refuses(&edits), refused);
+    // A change to a file that the edit leaves alone does not stop it.
+    let others = desk.stage(&edits[1..]);
+    desk.store.commit(&others).unwrap();
+
+    std::fs::write(desk.path(GENERAL), &theirs).unwrap();
+    desk.reopen();
+    desk.save(&edits[..1]);
+    assert_eq!(
+        desk.text(GENERAL),
+        theirs.replace("Isolate the functional core", "Keep the core pure")
+    );
+}
+
+#[test]
+fn a_new_intent_does_not_replace_a_file_that_came_since() {
+    let mut desk = Desk::new();
+    let key = "craftsperson/keep-modules-small";
+    let create = [Command::CreateIntent(Box::new(new_intent(
+        key,
+        "Keep modules small",
+    )))];
+    std::fs::write(desk.path(key), "title = \"Theirs\"\n").unwrap();
+    assert_eq!(
+        desk.refuses(&create),
+        "intents/craftsperson/keep-modules-small.toml is there already, so nothing was written. Read the catalogue again, or choose another name for the file."
+    );
+    // Nor one that was there and could not be read.
+    let broken = [Command::CreateIntent(Box::new(new_intent(
+        "craftsperson/broken",
+        "Broken",
+    )))];
+    let refusal = desk.refuses(&broken);
+    assert!(
+        refusal.starts_with(
+            "intents/craftsperson/broken.toml cannot be read, so it will not be overwritten:"
+        ),
+        "{refusal}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link_that_leads_out() {
+    use std::os::unix::fs::symlink;
+    let mut desk = Desk::new();
+    let outside = desk.dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let mine = outside.join("mine.toml");
+    std::fs::write(&mine, desk.text(GENERAL)).unwrap();
+    let refused = |key: &str| {
+        format!(
+            "intents/{key}.toml is not a file in the catalogue's intents folder, so nothing was saved."
+        )
+    };
+
+    // A record that is a link to a file somewhere else.
+    std::fs::remove_file(desk.path(GENERAL)).unwrap();
+    symlink(&mine, desk.path(GENERAL)).unwrap();
+    desk.reopen();
+    assert_eq!(desk.refuses(&[title(GENERAL, "Other")]), refused(GENERAL));
+
+    // A folder that is.
+    symlink(&outside, desk.inputs.atlas.join("intents/craftsperson/python")).unwrap();
+    let key = "craftsperson/python/keep-modules-small";
+    let create = Command::CreateIntent(Box::new(new_intent(key, "Keep modules small")));
+    assert_eq!(desk.refuses(&[create]), refused(key));
+
+    // A link to nothing is not a place for a new file.
+    let key = "craftsperson/nowhere";
+    symlink(outside.join("new.toml"), desk.path(key)).unwrap();
+    let create = Command::CreateIntent(Box::new(new_intent(key, "Nowhere")));
+    assert_eq!(desk.refuses(&[create]), refused(key));
+
+    // One that stays inside is followed, and stays a link.
+    let inside = "craftsperson/rust/another-name";
+    symlink(desk.path(DOCUMENTED), desk.path(inside)).unwrap();
+    desk.reopen();
+    let draft = desk.stage(&[title(inside, "Say what it is for")]);
+    desk.store.commit(&draft).unwrap();
+    assert!(desk.path(inside).symlink_metadata().unwrap().is_symlink());
+    assert!(desk.text(DOCUMENTED).contains("title = \"Say what it is for\""));
+}
+
+#[test]
+fn when_a_file_cannot_be_written_the_error_says_which_were() {
+    let mut desk = Desk::new();
+    let edits = [
+        title(GENERAL, "Keep the core pure"),
+        title(RUST, "Keep the Rust core pure"),
+        adopt(DOCUMENTED),
+    ];
+    let draft = desk.stage(&edits);
+    // A folder is in the way of the second file.
+    let rust = desk.path(RUST);
+    let in_the_way = rust.with_file_name("isolate-functional-core.toml.writing");
+    std::fs::create_dir(&in_the_way).unwrap();
+    let (first, second) = (desk.text(GENERAL), desk.text(RUST));
+    let error = desk.store.commit(&draft).unwrap_err().to_string();
+    assert!(
+        error.starts_with(&format!("intents/{RUST}.toml in the catalogue could not be written: ")),
+        "{error}"
+    );
+    assert!(
+        error.ends_with(&format!(
+            ". Written: intents/{GENERAL}.toml in the catalogue. Not written: intents/{RUST}.toml in the catalogue, .intent/codebase.ttl in the codebase, .intent/intents.ttl in the codebase. Read both again before you change anything else."
+        )),
+        "{error}"
+    );
+    assert_ne!(desk.text(GENERAL), first);
+    assert_eq!(desk.text(RUST), second);
+    assert!(desk.records().is_empty());
+    // What was read is now out of date, so the next save says to read again.
+    assert!(desk.refusal(&draft).contains("changed on disk since it was read"));
+
+    // Once it is read again the rest can go in.
+    std::fs::remove_dir(&in_the_way).unwrap();
+    desk.reopen();
+    desk.save(&edits[1..]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut desk = Desk::new();
+    std::fs::set_permissions(desk.path(GENERAL), std::fs::Permissions::from_mode(0o640)).unwrap();
+    desk.save(&[title(GENERAL, "Keep the core pure")]);
+    let mode = desk.path(GENERAL).metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[test]
+fn a_claim_that_a_record_of_the_codebase_speaks_of_is_still_edited_in_the_catalogue() {
+    let mut desk = Desk::new();
+    let record = desk.inputs.repository.as_ref().unwrap().join(".intent/threats.ttl");
+    let turtle = "@prefix k: <https://vetzal.com/ns/knowledge#> .
+@prefix claim: <https://vetzal.com/id/claim/> .
+
+claim:craftsperson.isolate-functional-core.threat k:caseOf claim:craftsperson.say-why.threat .
+";
+    std::fs::write(&record, turtle).unwrap();
+    desk.reopen();
+    let written = desk.save(&[reword(GENERAL, "threat", "Tangled logic is slow.")]);
+    assert_eq!(written.catalogue.len(), 1);
+    assert!(written.codebase.is_empty());
+    // The link is in the codebase's record, so that is where it is undone.
+    let draft = desk.stage(&[Command::UnmarkCaseOf {
+        threat: claim(GENERAL, "threat"),
+        broader: claim(COMMENTED, "threat"),
+    }]);
+    let written = desk.store.commit(&draft).unwrap();
+    assert!(written.catalogue.is_empty());
+    assert!(!std::fs::read_to_string(&record).unwrap().contains("caseOf"));
+}
+
+// A real catalogue.
+
+/// Make each edit in every record of a catalogue at once, look at each file,
+/// and take the edits back. It works on a copy: set `ALLOY_EDIT_TRIAL` to the
+/// root of the catalogue, and run it with `--ignored --nocapture`.
+#[test]
+#[ignore = "needs a catalogue, named by ALLOY_EDIT_TRIAL"]
+fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
+    let source = PathBuf::from(std::env::var("ALLOY_EDIT_TRIAL").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let atlas = dir.path().join("catalogue");
+    for name in ["intents", "checks", "ecosystems.toml"] {
+        common::copy(&source.join(name), &atlas.join(name));
+    }
+    let inputs = Inputs {
+        atlas,
+        journal: None,
+        editable: true,
+        repository: None,
+    };
+    let mut desk = Desk::open(dir, inputs);
+    let model = desk.model();
+    let keys: Vec<String> = model
+        .intent_rows()
+        .iter()
+        .map(|row| vocab::key(&row.iri, Kind::Intent).unwrap())
+        .collect();
+    let originals: BTreeMap<&String, String> =
+        keys.iter().map(|key| (key, desk.text(key))).collect();
+
+    // One edit of each kind from every record, so that a save holds many.
+    let mut rounds: Vec<BTreeMap<&String, (&'static str, Command, Command)>> = vec![];
+    for (index, key) in keys.iter().enumerate() {
+        // Another intent, that this one can specialize without a circle.
+        let free = |other: &&String| {
+            let mut draft = Draft::default();
+            let specialize = Command::SetSpecializes {
+                intent: intent(key),
+                parent: Some(intent(other)),
+            };
+            let relate = Command::MarkRelated {
+                intent: intent(key),
+                other: intent(other),
+            };
+            let replace = Command::ReplaceIntent {
+                old: intent(other),
+                new: intent(key),
+            };
+            let top = model.intent(&intent(other)).unwrap().specializes.is_empty();
+            top && [specialize, relate, replace]
+                .iter()
+                .all(|command| stage(command, &model, &desk.ids, &mut draft).is_ok())
+        };
+        let other = keys.iter().cycle().skip(index + 1).take(keys.len() - 1).find(free).unwrap();
+        for (round, edit) in edits(&model, key, other).into_iter().enumerate() {
+            if rounds.len() == round {
+                rounds.push(BTreeMap::new());
+            }
+            rounds[round].insert(key, edit);
+        }
+    }
+
+    let mut fractions = 0;
+    let (mut made, mut lines) = (BTreeMap::new(), BTreeMap::new());
+    for round in &rounds {
+        let mut waiting: Vec<_> = round.iter().collect();
+        while !waiting.is_empty() {
+            let mut draft = Draft::default();
+            let mut later = vec![];
+            let mut held: Vec<(&String, &(&'static str, Command, Command))> = vec![];
+            for (key, edit) in waiting {
+                // Two intents that would specialize each other go apart.
+                let is_relation = edit.0 == "relations";
+                let other_in = is_relation && held.iter().any(|(held, _)| edit_names(edit, held));
+                if other_in {
+                    later.push((key, edit));
+                    continue;
+                }
+                stage(&edit.1, &model, &desk.ids, &mut draft).unwrap();
+                held.push((*key, edit));
+            }
+            let written = desk.store.commit(&draft).unwrap();
+            assert_eq!(written.catalogue.len(), held.len());
+            let shown = model.with_draft(&draft);
+            assert_eq!(facts(&desk.model()), facts(&shown));
+            for (key, (name, ..)) in &held {
+                let after = desk.text(key);
+                only_this_field(name, &originals[key], &after);
+                *made.entry(*name).or_insert(0) += 1;
+                *lines.entry(changed(&originals[key], &after).len()).or_insert(0) += 1;
+            }
+            let now = desk.model();
+            let mut back = Draft::default();
+            for (_, edit) in &held {
+                stage(&edit.2, &now, &desk.ids, &mut back).unwrap();
+            }
+            desk.store.commit(&back).unwrap();
+            for (key, edit) in &held {
+                let (text, original) = (desk.text(key), &originals[key]);
+                if text != *original {
+                    assert_eq!((edit.0, &text), ("confidence", &with_a_fraction(original)));
+                    fractions += 1;
+                    std::fs::write(desk.path(key), original).unwrap();
+                }
+            }
+            waiting = later;
+            desk.reopen();
+        }
+    }
+    println!("{} records. Edits, each then put back: {made:?}", keys.len());
+    println!("Byte for byte, except {fractions} whole numbers that now have a fraction.");
+    println!("Lines that went or came, and in how many edits: {lines:?}");
+}
+
+/// True when an edit is about this intent too.
+fn edit_names(edit: &(&str, Command, Command), key: &str) -> bool {
+    let name = intent(key);
+    match &edit.1 {
+        Command::SetSpecializes {
+            parent: Some(parent),
+            ..
+        } => *parent == name,
+        Command::MarkRelated { other, .. } => *other == name,
+        Command::ReplaceIntent { old, .. } => *old == name,
+        _ => false,
+    }
+}

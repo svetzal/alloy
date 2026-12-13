@@ -5,6 +5,7 @@
 //! files, and writes them back in a fixed layout so that a diff shows only
 //! what changed. It never writes outside the `.intent` folder.
 use crate::{
+    disk,
     error::Error,
     projection::ParseFailure,
     vocab::{self, Kind},
@@ -17,7 +18,6 @@ use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
 
@@ -202,24 +202,7 @@ pub fn path_of(root: &Path, stem: &str) -> Result<PathBuf, Error> {
 
 /// What a record file holds now. `None` when there is no such file.
 pub fn text_on_disk(root: &Path, stem: &str) -> Result<Option<String>, Error> {
-    let path = path_of(root, stem)?;
-    match fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Error::io(path, error)),
-    }
-}
-
-/// Write one record file, replacing it in one step. The folder is created
-/// when needed.
-pub fn write(root: &Path, stem: &str, text: &str) -> Result<(), Error> {
-    let path = path_of(root, stem)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-    }
-    let scratch = path.with_extension("ttl.writing");
-    fs::write(&scratch, text).map_err(|e| Error::io(&scratch, e))?;
-    fs::rename(&scratch, &path).map_err(|e| Error::io(&path, e))
+    disk::text(&path_of(root, stem)?)
 }
 
 /// Text split into runs of digits and other characters, so that `x.2` sorts

@@ -4,8 +4,8 @@
 //! They read only the domain model and return an [`Act`]. Nothing here shows an
 //! address, a prefixed name or a word for how things are stored.
 //!
-//! A change to the catalogue is drawn only where `offered` is true. See
-//! [`crate::CATALOGUE_EDITS`].
+//! A page offers only the changes that a file has a place for. The library
+//! refuses any other, so the two have to agree.
 pub(crate) mod codebase;
 pub(crate) mod dialogs;
 pub(crate) mod intents;
@@ -22,7 +22,8 @@ use alloy_graph::{
     domain::{
         ClaimKind, ClaimRow, Decision, IntentRef, IntentRow, Measure, Origin, Outcome, Status,
         Text,
-        commands::{Command, FindingInput, IntentField, Stance},
+        commands::{Command, FindingInput, IntentField},
+        new_intent::EvidenceInput,
     },
     model::NamedNode,
 };
@@ -63,6 +64,10 @@ pub(crate) enum Act {
     Discard,
     /// Write the unsaved changes.
     Save,
+    /// Answer the question that closing the window asks.
+    KeepOpen,
+    CloseWithoutSaving,
+    SaveAndClose,
     /// Read the catalogue and the codebase again.
     ReadAgain,
 }
@@ -95,26 +100,8 @@ pub(crate) struct InlineEdit {
     pub(crate) text: String,
 }
 
-/// Changing the catalogue where it is shown: whether that is offered, and the
-/// text being edited.
-pub(crate) struct Editor<'a> {
-    pub(crate) offered: bool,
-    pub(crate) editing: &'a mut Option<InlineEdit>,
-}
-
-/// What a chosen claim is for.
-#[derive(Clone)]
-pub(crate) enum ClaimPurpose {
-    LinkReason(NamedNode),
-    AcceptCost(NamedNode),
-    /// Merge the given claim into the chosen one.
-    MergeInto(NamedNode),
-    Back(NamedNode, Stance),
-    /// Mark the given threat as a case of the chosen one.
-    Broader(NamedNode),
-    /// Mark the chosen threat as a case of the given one.
-    Case(NamedNode),
-}
+/// The text being edited where it is shown, when there is one.
+pub(crate) type Editor = Option<InlineEdit>;
 
 /// What a chosen intent is for.
 #[derive(Clone)]
@@ -125,46 +112,79 @@ pub(crate) enum IntentPurpose {
     Related(NamedNode),
 }
 
+/// What has been typed about a new intent.
+pub(crate) struct NewIntentForm {
+    pub(crate) title: String,
+    /// Asked for only when the catalogue does not have exactly one.
+    pub(crate) collection: String,
+    /// Empty for a general intent.
+    pub(crate) ecosystem: String,
+    /// The name of the file. `None` while it follows the title.
+    pub(crate) name: Option<String>,
+    pub(crate) category: String,
+    /// True when the category is typed and not chosen.
+    pub(crate) new_category: bool,
+    pub(crate) status: Status,
+    pub(crate) strategy: String,
+    pub(crate) capability: String,
+    pub(crate) threat: String,
+    pub(crate) expectation: String,
+    pub(crate) cost: String,
+    pub(crate) evidence: EvidenceInput,
+}
+
+impl Default for NewIntentForm {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            collection: String::new(),
+            ecosystem: String::new(),
+            name: None,
+            category: String::new(),
+            new_category: false,
+            status: Status::Proposed,
+            strategy: String::new(),
+            capability: String::new(),
+            threat: String::new(),
+            expectation: String::new(),
+            cost: String::new(),
+            evidence: new_evidence(),
+        }
+    }
+}
+
+/// What a new piece of evidence starts as.
+pub(crate) fn new_evidence() -> EvidenceInput {
+    EvidenceInput {
+        kind: "review".into(),
+        description: String::new(),
+        required: Some(true),
+    }
+}
+
 /// An open dialog with what has been typed into it.
 pub(crate) enum Dialog {
-    NewIntent {
-        title: String,
-        ecosystem: String,
-    },
-    NewClaim {
-        text: String,
-        kind: ClaimKind,
-    },
-    NewReason {
+    NewIntent(Box<NewIntentForm>),
+    /// The threat, the expectation or the cost that an intent does not have
+    /// yet.
+    Claim {
         intent: NamedNode,
-        text: String,
         kind: ClaimKind,
-    },
-    NewCost {
-        intent: NamedNode,
         text: String,
     },
     Evidence {
         intent: NamedNode,
         editing: Option<NamedNode>,
-        description: String,
-        required: bool,
-    },
-    Backing {
-        claim: NamedNode,
-        stance: Stance,
-        note: String,
+        input: EvidenceInput,
     },
     /// The status and the confidence of an intent.
     Status {
         intent: NamedNode,
         status: Option<Status>,
-        confidence: f32,
+        /// The confidence that is recorded.
+        recorded: Option<f64>,
+        confidence: f64,
         has_confidence: bool,
-    },
-    PickClaim {
-        purpose: ClaimPurpose,
-        search: String,
     },
     PickIntent {
         purpose: IntentPurpose,
@@ -198,6 +218,13 @@ pub(crate) enum Dialog {
         what: LocalText,
         text: String,
     },
+}
+
+impl Dialog {
+    /// True when closing the dialog would lose what was typed into it.
+    pub(crate) fn holds_input(&self) -> bool {
+        !matches!(self, Self::Save | Self::PickIntent { .. })
+    }
 }
 
 /// What a codebase says of its own about an intent.
@@ -318,24 +345,35 @@ pub(crate) enum TextStyle {
     Lead,
 }
 
-/// A piece of text, with an Edit action when that is offered, or its editor
-/// while it is being edited. `name` says what the text is, for the editor's
-/// label.
+/// A text that can be edited where it is shown.
+pub(crate) struct Field<'a> {
+    /// What the text is, for the label of its editor.
+    pub(crate) name: &'a str,
+    pub(crate) target: EditTarget,
+    pub(crate) style: TextStyle,
+}
+
+/// A piece of text with an Edit action, or its editor while it is being edited.
+/// `beside` draws what comes after the Edit action.
 pub(crate) fn editable(
     ui: &mut Ui,
-    name: &str,
+    field: &Field,
     current: &Text,
-    style: TextStyle,
-    target: &EditTarget,
     editor: &mut Editor,
+    beside: impl FnOnce(&mut Ui) -> Option<Act>,
     p: Palette,
 ) -> Option<Act> {
     let mut act = None;
-    if let Some(edit) = editor.editing.as_mut().filter(|edit| edit.target == *target) {
-        let label = ui.label(RichText::new(name).size(foundations::SMALL_TEXT).color(p.muted));
+    let Field {
+        name,
+        target,
+        style,
+    } = field;
+    if let Some(edit) = editor.as_mut().filter(|edit| edit.target == *target) {
+        let label = ui.label(RichText::new(*name).size(foundations::SMALL_TEXT).color(p.muted));
         ui.add(
             egui::TextEdit::multiline(&mut edit.text)
-                .desired_rows(if style == TextStyle::Title {
+                .desired_rows(if *style == TextStyle::Title {
                     1
                 } else {
                     foundations::TEXT_ROWS
@@ -367,12 +405,13 @@ pub(crate) fn editable(
     layouts::compact_cluster(ui, |ui| {
         origin_mark(ui, &current.origin, p);
         let hint = format!("Change {}", name.to_lowercase());
-        if editor.offered && atoms::small_action(ui, "Edit", &hint, true, p).clicked() {
+        if atoms::small_action(ui, "Edit", &hint, true, p).clicked() {
             act = Some(Act::BeginEdit(InlineEdit {
                 target: target.clone(),
                 text: current.value.clone(),
             }));
         }
+        act = act.take().or(beside(ui));
     });
     act
 }

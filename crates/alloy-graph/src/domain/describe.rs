@@ -443,6 +443,10 @@ impl<'a> Change<'a> {
 
     fn creations(&mut self) {
         for index in self.open(Side::Add, |s| s.predicate == T.rdf_type) {
+            // A part that was told with its new intent.
+            if self.is_used(Side::Add, index) {
+                continue;
+            }
             let Some(class) = node(&self.adds[index]) else {
                 continue;
             };
@@ -450,7 +454,18 @@ impl<'a> Change<'a> {
             let name = self.name(&subject);
             if *class == T.intent {
                 self.used_adds[index] = true;
-                self.take(Side::Add, |s| s.subject == subject && s.predicate == T.title);
+                let parts: Vec<NamedNode> = self
+                    .adds
+                    .iter()
+                    .filter(|s| s.subject == subject)
+                    .filter_map(node)
+                    .cloned()
+                    .collect();
+                let links = [&T.specializes, &T.related, &T.supersedes];
+                self.take(Side::Add, |s| {
+                    parts.contains(&s.subject)
+                        || (s.subject == subject && !links.contains(&&s.predicate))
+                });
                 self.say(format!("Created the intent {name}"), &[&subject]);
             } else if ClaimKind::from_class(class).is_some() {
                 self.used_adds[index] = true;

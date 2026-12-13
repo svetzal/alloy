@@ -14,17 +14,19 @@
 use super::{
     ClaimKind, Decision, DomainModel, Measure, MeasureValue, Method, Outcome, StandingKind, Status,
     T,
+    new_intent::{self, EvidenceInput, NewIntent},
 };
 use crate::{
     Revision,
     edit::Draft,
     env::IdSource,
     error::Error,
+    projection,
     statement::Statement,
     vocab::{self, Kind},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use oxigraph::model::{Literal, NamedNode, Term};
+use oxigraph::model::{Literal, NamedNode, Term, vocab::xsd};
 use std::collections::BTreeMap;
 
 /// One place an observation points at, as it was given.
@@ -353,13 +355,9 @@ pub enum Stance {
 /// One decision.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// Start a new intent.
-    CreateIntent {
-        /// Its title.
-        title: String,
-        /// Its ecosystem. `None` or [`super::GENERAL`] for none.
-        ecosystem: Option<String>,
-    },
+    /// Start a new intent of the catalogue, with everything a sound record
+    /// has.
+    CreateIntent(Box<NewIntent>),
     /// Change a text field of an intent. Empty text clears the strategy or
     /// the capability. A title cannot be cleared.
     SetIntentText {
@@ -418,19 +416,15 @@ pub enum Command {
     AddEvidence {
         /// The intent.
         intent: NamedNode,
-        /// What must be shown.
-        description: String,
-        /// Required or optional.
-        required: bool,
+        /// The evidence.
+        input: EvidenceInput,
     },
     /// Change a piece of evidence.
     EditEvidence {
         /// The evidence requirement.
         evidence: NamedNode,
-        /// What must be shown.
-        description: String,
-        /// Required or optional.
-        required: bool,
+        /// What it is to say.
+        input: EvidenceInput,
     },
     /// Stop asking for a piece of evidence.
     RemoveEvidence {
@@ -453,6 +447,20 @@ pub enum Command {
         intent: NamedNode,
         /// The other.
         other: NamedNode,
+    },
+    /// Undo [`Command::MarkRelated`], whichever of the two says it.
+    UnmarkRelated {
+        /// One intent.
+        intent: NamedNode,
+        /// The other.
+        other: NamedNode,
+    },
+    /// Undo [`Command::ReplaceIntent`]. Both intents stay.
+    UndoReplacement {
+        /// The intent that was replaced.
+        old: NamedNode,
+        /// The intent that replaced it.
+        new: NamedNode,
     },
     /// Replace an intent with another.
     ReplaceIntent {
@@ -626,6 +634,30 @@ fn text_literal(value: &str) -> Term {
     Literal::new_simple_literal(value).into()
 }
 
+/// The space before and after the words of a text.
+fn around(text: &str) -> (&str, &str) {
+    let words = text.trim();
+    match text.split_once(words) {
+        Some((before, after)) if !words.is_empty() => (before, after),
+        _ => ("", ""),
+    }
+}
+
+/// A new text in the place of an old one, with the space that the old one has
+/// around its words. A text over several lines often ends in a line break,
+/// which is a matter of layout and not of what is said.
+fn in_place_of(old: &Term, new: Term) -> Term {
+    match (old, &new) {
+        (Term::Literal(old), Term::Literal(text))
+            if [old, text].iter().all(|one| one.datatype() == xsd::STRING) =>
+        {
+            let (before, after) = around(old.value());
+            text_literal(&[before, text.value(), after].concat())
+        }
+        _ => new,
+    }
+}
+
 fn required_text(text: &str, what: &str) -> Result<String, Error> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -633,6 +665,13 @@ fn required_text(text: &str, what: &str) -> Result<String, Error> {
     } else {
         Ok(trimmed.to_owned())
     }
+}
+
+fn check_confidence(confidence: Option<f64>) -> Result<(), Error> {
+    if confidence.is_some_and(|value| !(0.0..=1.0).contains(&value)) {
+        return refuse("Confidence is a number from 0 to 1.");
+    }
+    Ok(())
 }
 
 const NO_CODEBASE: &str = "No repository is open, so there is nowhere to record this.";
@@ -667,6 +706,10 @@ impl Stager<'_> {
     fn set(&mut self, subject: &NamedNode, predicate: &NamedNode, value: Option<Term>) {
         let current: Vec<Term> =
             self.model.objects(subject, predicate).map(|fact| fact.object.clone()).collect();
+        let value = value.map(|new| match current.as_slice() {
+            [old] => in_place_of(old, new),
+            _ => new,
+        });
         if let Some(value) = &value
             && current.len() == 1
             && current[0] == *value
@@ -700,6 +743,105 @@ impl Stager<'_> {
             }
             _ => self.mint(kind),
         }
+    }
+
+    /// The key of the record that holds an intent. `None` when the intent is
+    /// the codebase's own.
+    fn record_key(&self, intent: &NamedNode) -> Option<String> {
+        let local = self.fresh_local.as_ref() == Some(intent) || self.model.is_local(intent);
+        vocab::key(intent, Kind::Intent).filter(|_| !local)
+    }
+
+    /// The name of a new piece of evidence: the next number after those its
+    /// record has, and after any that this change took out.
+    fn name_evidence(&self, intent: &NamedNode) -> NamedNode {
+        let Some(key) = self.record_key(intent) else {
+            return self.mint_for(Kind::Evidence, intent);
+        };
+        let last = self
+            .model
+            .nodes(intent, &T.requires_evidence)
+            .chain(self.draft.removes().iter().map(|statement| &statement.subject))
+            .filter_map(|evidence| projection::evidence_number(&key, evidence))
+            .max()
+            .unwrap_or_default();
+        vocab::instance(Kind::Evidence, &[&key, &(last + 1).to_string()])
+    }
+
+    fn add_evidence(
+        &mut self,
+        intent: &NamedNode,
+        evidence: &NamedNode,
+        input: &EvidenceInput,
+    ) -> Result<(), Error> {
+        let kind = required_text(&input.kind, "The kind of the evidence")?;
+        let description = required_text(&input.description, "The description of the evidence")?;
+        self.add(evidence, &T.rdf_type, T.evidence.clone());
+        self.add(evidence, &T.evidence_type, text_literal(&kind));
+        self.add(evidence, &T.evidence_description, text_literal(&description));
+        if let Some(required) = input.required {
+            self.add(evidence, &T.evidence_required, Literal::from(required));
+        }
+        self.add(intent, &T.requires_evidence, evidence.clone());
+        Ok(())
+    }
+
+    fn create_intent(&mut self, new: &NewIntent) -> Result<NamedNode, Error> {
+        let title = required_text(&new.title, "A title")?;
+        let intent = self.model.check_new_key(&new.key)?;
+        let id = required_text(&new.id, "The id")?;
+        let category = required_text(&new.category, "The category")?;
+        let strategy = required_text(&new.strategy, "What we do")?;
+        let capability = required_text(&new.capability, "What it gives us")?;
+        check_confidence(new.confidence)?;
+
+        self.add(&intent, &T.rdf_type, T.intent.clone());
+        self.add(&intent, &T.title, text_literal(&title));
+        self.add(&intent, &T.identifier, text_literal(&id));
+        self.add(&intent, &T.status, text_literal(new.status.word()));
+        if let Some(confidence) = new.confidence {
+            self.add(&intent, &T.confidence, Literal::from(confidence));
+        }
+        self.add(&intent, &T.strategy, text_literal(&strategy));
+        let concept = vocab::mint(Kind::Concept, &["category", &category]).map_err(|_| {
+            Error::Command(format!(
+                "'{category}' cannot be a category. Use letters, digits, '-' and '_'."
+            ))
+        })?;
+        if self.model.facts(&concept).is_empty() {
+            self.add(&concept, &T.rdf_type, vocab::skos("Concept"));
+            self.add(&concept, &T.pref_label, text_literal(&category));
+        }
+        self.add(&intent, &T.category, concept);
+        self.add_capability(&intent, text_literal(&capability));
+        for (kind, text, link, what) in [
+            (ClaimKind::Threat, &new.threat, &T.rests_on, "What goes wrong otherwise"),
+            (
+                ClaimKind::Expectation,
+                &new.expectation,
+                &T.rests_on,
+                "What we expect to be true",
+            ),
+            (ClaimKind::Cost, &new.tradeoff, &T.accepts, "What it costs"),
+        ] {
+            let text = required_text(text, what)?;
+            let claim = new_intent::claim_of(&new.key, kind);
+            self.state_claim(&claim, &text, kind);
+            self.add(&intent, link, claim);
+        }
+        let evidence = vocab::instance(Kind::Evidence, &[&new.key, "1"]);
+        self.add_evidence(&intent, &evidence, &new.evidence)?;
+        Ok(intent)
+    }
+
+    fn add_capability(&mut self, intent: &NamedNode, description: Term) {
+        let capability = match self.record_key(intent) {
+            Some(key) => vocab::instance(Kind::Capability, &[&key]),
+            None => self.mint_for(Kind::Capability, intent),
+        };
+        self.add(&capability, &T.rdf_type, T.capability.clone());
+        self.add(&capability, &T.description, description);
+        self.add(intent, &T.pursues, capability);
     }
 
     fn codebase(&self) -> Result<NamedNode, Error> {
@@ -855,11 +997,31 @@ impl Stager<'_> {
         home: Option<&NamedNode>,
     ) -> Result<NamedNode, Error> {
         let text = required_text(text, "The text of a claim")?;
-        let claim =
-            home.map_or_else(|| self.mint(Kind::Claim), |home| self.mint_for(Kind::Claim, home));
-        self.add(&claim, &T.rdf_type, kind.class());
-        self.add(&claim, &T.statement, text_literal(&text));
+        let claim = match home {
+            None => self.mint(Kind::Claim),
+            Some(home) => match self.record_key(home) {
+                None => self.mint_for(Kind::Claim, home),
+                // A record has one field for each kind of claim.
+                Some(key) => {
+                    let claim = new_intent::claim_of(&key, kind);
+                    if self.model.claim_kind(&claim).is_some() {
+                        return refuse(format!(
+                            "'{}' has {} already, and a record of the catalogue holds one. Change the text of that one.",
+                            self.model.title(home),
+                            kind.noun()
+                        ));
+                    }
+                    claim
+                }
+            },
+        };
+        self.state_claim(&claim, &text, kind);
         Ok(claim)
+    }
+
+    fn state_claim(&mut self, claim: &NamedNode, text: &str, kind: ClaimKind) {
+        self.add(claim, &T.rdf_type, kind.class());
+        self.add(claim, &T.statement, text_literal(text));
     }
 
     fn set_intent_text(
@@ -888,10 +1050,7 @@ impl Stager<'_> {
                         self.erase(&capability);
                     }
                     (None, Some(value)) => {
-                        let capability = self.mint_for(Kind::Capability, intent);
-                        self.add(&capability, &T.rdf_type, T.capability.clone());
-                        self.add(&capability, &T.description, value);
-                        self.add(intent, &T.pursues, capability);
+                        self.add_capability(intent, value);
                     }
                     (None, None) => {}
                 }
@@ -1100,21 +1259,7 @@ impl Stager<'_> {
 
     fn run(&mut self, command: &Command) -> Result<Option<NamedNode>, Error> {
         match command {
-            Command::CreateIntent { title, ecosystem } => {
-                let title = required_text(title, "A title")?;
-                let id = self.ids.next_id().to_string();
-                let ecosystem = ecosystem
-                    .as_deref()
-                    .map(|name| name.trim().to_lowercase())
-                    .filter(|name| !name.is_empty() && name != super::GENERAL);
-                let intent = match &ecosystem {
-                    Some(name) => vocab::instance(Kind::Intent, &["authored", name, &id]),
-                    None => vocab::instance(Kind::Intent, &["authored", &id]),
-                };
-                self.add(&intent, &T.rdf_type, T.intent.clone());
-                self.add(&intent, &T.title, text_literal(&title));
-                return Ok(Some(intent));
-            }
+            Command::CreateIntent(new) => return self.create_intent(new).map(Some),
             Command::SetIntentText {
                 intent,
                 field,
@@ -1176,31 +1321,33 @@ impl Stager<'_> {
                 }
                 self.remove(intent, &T.accepts, claim.clone());
             }
-            Command::AddEvidence {
-                intent,
-                description,
-                required,
-            } => {
+            Command::AddEvidence { intent, input } => {
                 self.intent(intent)?;
-                let description = required_text(description, "The description of the evidence")?;
-                let evidence = self.mint_for(Kind::Evidence, intent);
-                self.add(&evidence, &T.rdf_type, T.evidence.clone());
-                self.add(&evidence, &T.evidence_description, text_literal(&description));
-                self.add(&evidence, &T.evidence_required, Literal::from(*required));
-                self.add(intent, &T.requires_evidence, evidence.clone());
+                let evidence = self.name_evidence(intent);
+                self.add_evidence(intent, &evidence, input)?;
                 return Ok(Some(evidence));
             }
-            Command::EditEvidence {
-                evidence,
-                description,
-                required,
-            } => {
+            Command::EditEvidence { evidence, input } => {
                 if !self.model.is_evidence(evidence) {
                     return refuse("That is not a piece of evidence.");
                 }
-                let description = required_text(description, "The description of the evidence")?;
+                // A record that has no kind for it may go on without one.
+                let kind = if input.kind.trim().is_empty()
+                    && self.model.literal(evidence, &T.evidence_type).is_none()
+                {
+                    None
+                } else {
+                    Some(text_literal(&required_text(&input.kind, "The kind of the evidence")?))
+                };
+                let description =
+                    required_text(&input.description, "The description of the evidence")?;
+                self.set(evidence, &T.evidence_type, kind);
                 self.set(evidence, &T.evidence_description, Some(text_literal(&description)));
-                self.set(evidence, &T.evidence_required, Some(Literal::from(*required).into()));
+                self.set(
+                    evidence,
+                    &T.evidence_required,
+                    input.required.map(|required| Literal::from(required).into()),
+                );
             }
             Command::RemoveEvidence { intent, evidence } => {
                 let title = self.intent(intent)?;
@@ -1224,6 +1371,27 @@ impl Stager<'_> {
                     return refuse("Those two are already marked as related.");
                 }
                 self.add(intent, &T.related, other.clone());
+            }
+            Command::UnmarkRelated { intent, other } => {
+                self.intent(intent)?;
+                self.intent(other)?;
+                let ends = [(intent, other), (other, intent)];
+                let said: Vec<_> =
+                    ends.into_iter().filter(|(a, b)| self.linked(a, &T.related, b)).collect();
+                if said.is_empty() {
+                    return refuse("Those two are not marked as related.");
+                }
+                for (one, related) in said {
+                    self.remove(one, &T.related, related.clone());
+                }
+            }
+            Command::UndoReplacement { old, new } => {
+                let old_title = self.intent(old)?;
+                let new_title = self.intent(new)?;
+                if !self.linked(new, &T.supersedes, old) {
+                    return refuse(format!("'{new_title}' does not replace '{old_title}'."));
+                }
+                self.remove(new, &T.supersedes, old.clone());
             }
             Command::ReplaceIntent { old, new } => {
                 let old_title = self.intent(old)?;
@@ -1280,11 +1448,7 @@ impl Stager<'_> {
                 confidence,
             } => {
                 self.intent(intent)?;
-                if let Some(value) = confidence
-                    && !(0.0..=1.0).contains(value)
-                {
-                    return refuse("Confidence is a number from 0 to 1.");
-                }
+                check_confidence(*confidence)?;
                 self.set(intent, &T.status, status.map(|status| text_literal(status.word())));
                 self.set(
                     intent,

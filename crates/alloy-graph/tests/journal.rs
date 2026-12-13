@@ -24,7 +24,7 @@ fn a_commit_appends_one_journal_line_and_adds_to_the_change_set_graph() {
     let path = dir.path().join("data/journal.jsonl");
     let mut store = build(&path, 1);
 
-    let outcome = store.commit(&added_note()).unwrap();
+    let outcome = store.commit_to_journal(&added_note()).unwrap();
 
     let written = fs::read_to_string(&path).unwrap();
     assert_eq!(written.lines().count(), 1);
@@ -51,7 +51,7 @@ fn a_commit_appends_one_journal_line_and_adds_to_the_change_set_graph() {
 fn a_journal_line_is_plain_json_with_n_triples_terms() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.jsonl");
-    build(&path, 1).commit(&added_note()).unwrap();
+    build(&path, 1).commit_to_journal(&added_note()).unwrap();
     let value: serde_json::Value =
         serde_json::from_str(fs::read_to_string(&path).unwrap().trim()).unwrap();
     assert_eq!(
@@ -66,7 +66,7 @@ fn an_empty_change_set_is_refused_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.jsonl");
     let mut store = build(&path, 1);
-    assert!(matches!(store.commit(&Draft::default()), Err(Error::EmptyChangeSet)));
+    assert!(matches!(store.commit_to_journal(&Draft::default()), Err(Error::EmptyChangeSet)));
     assert!(!path.exists());
     assert!(store.change_sets().is_empty());
 }
@@ -76,14 +76,14 @@ fn a_rebuild_from_the_journal_equals_the_live_state() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.jsonl");
     let mut live = build(&path, 1);
-    live.commit(&added_note()).unwrap();
+    live.commit_to_journal(&added_note()).unwrap();
 
     let mut change = Draft::default();
     change.stage_change(
         statement(INTENT, TITLE, OLD_TITLE),
         statement(INTENT, TITLE, "\"Keep the core pure\""),
     );
-    live.commit(&change).unwrap();
+    live.commit_to_journal(&change).unwrap();
 
     let mut second = Draft::default();
     second.stage_remove(statement(INTENT, LABEL, "\"Functional core\"@en"));
@@ -92,7 +92,7 @@ fn a_rebuild_from_the_journal_equals_the_live_state() {
         "<https://vetzal.com/ns/knowledge#statement>",
         "\"A resource with one statement\"",
     ));
-    live.commit(&second).unwrap();
+    live.commit_to_journal(&second).unwrap();
 
     let rebuilt = build(&path, 2);
     assert_eq!(quads(&rebuilt), quads(&live));
@@ -110,7 +110,7 @@ fn changing_a_literal_is_one_change_set_with_a_remove_and_an_add() {
         statement(INTENT, TITLE, OLD_TITLE),
         statement(INTENT, TITLE, "\"Keep the core pure\""),
     );
-    let outcome = store.commit(&draft).unwrap();
+    let outcome = store.commit_to_journal(&draft).unwrap();
     assert_eq!(outcome.change_set.as_ref().unwrap().removes.len(), 1);
     assert_eq!(outcome.change_set.as_ref().unwrap().adds.len(), 1);
     assert_eq!(
@@ -126,7 +126,7 @@ fn removing_an_imported_statement_survives_a_rebuild() {
     let mut store = build(&path, 1);
     let mut draft = Draft::default();
     draft.stage_remove(statement(INTENT, TITLE, OLD_TITLE));
-    let outcome = store.commit(&draft).unwrap();
+    let outcome = store.commit_to_journal(&draft).unwrap();
     assert!(outcome.stale.is_empty());
     assert!(!ask(&store, &format!("ASK {{ {INTENT} dcterms:title ?t }}")));
 
@@ -144,7 +144,7 @@ fn a_remove_deletes_the_statement_from_every_graph_that_holds_it() {
     // Assert the imported title a second time, in a change set graph.
     let mut again = Draft::default();
     again.stage_add(statement(INTENT, TITLE, OLD_TITLE));
-    store.commit(&again).unwrap();
+    store.commit_to_journal(&again).unwrap();
     assert_eq!(
         column(
             &store,
@@ -157,7 +157,7 @@ fn a_remove_deletes_the_statement_from_every_graph_that_holds_it() {
 
     let mut remove = Draft::default();
     remove.stage_remove(statement(INTENT, TITLE, OLD_TITLE));
-    let id = store.commit(&remove).unwrap().change_set.unwrap().id;
+    let id = store.commit_to_journal(&remove).unwrap().change_set.unwrap().id;
     assert!(!ask(&store, &format!("ASK {{ GRAPH ?g {{ {INTENT} dcterms:title ?t }} }}")));
     assert_eq!(
         column(
@@ -214,7 +214,7 @@ fn a_stale_remove_in_a_live_commit_is_reported_the_same_way() {
     let mut store = build(&path, 1);
     let mut draft = Draft::default();
     draft.stage_remove(statement(INTENT, TITLE, "\"Never there\""));
-    let outcome = store.commit(&draft).unwrap();
+    let outcome = store.commit_to_journal(&draft).unwrap();
     assert_eq!(outcome.stale.len(), 1);
     assert_eq!(build(&path, 2).report(), store.report());
 }
@@ -229,7 +229,7 @@ fn reverting_stages_the_inverse_and_never_rewrites_the_journal() {
         statement(INTENT, TITLE, OLD_TITLE),
         statement(INTENT, TITLE, "\"Keep the core pure\""),
     );
-    let id = store.commit(&draft).unwrap().change_set.unwrap().id;
+    let id = store.commit_to_journal(&draft).unwrap().change_set.unwrap().id;
     let before = fs::read_to_string(&path).unwrap();
 
     let revert = store.revert_draft(&id).unwrap();
@@ -238,7 +238,7 @@ fn reverting_stages_the_inverse_and_never_rewrites_the_journal() {
     assert_eq!(revert.adds(), [statement(INTENT, TITLE, OLD_TITLE)]);
     assert_eq!(revert.removes(), [statement(INTENT, TITLE, "\"Keep the core pure\"")]);
 
-    let outcome = store.commit(&revert).unwrap();
+    let outcome = store.commit_to_journal(&revert).unwrap();
     assert!(outcome.stale.is_empty());
     let after = fs::read_to_string(&path).unwrap();
     assert!(after.starts_with(&before));
@@ -262,7 +262,7 @@ fn reverting_an_unknown_change_set_is_an_error() {
 fn a_malformed_journal_line_names_its_line_number() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.jsonl");
-    build(&path, 1).commit(&added_note()).unwrap();
+    build(&path, 1).commit_to_journal(&added_note()).unwrap();
     let mut text = fs::read_to_string(&path).unwrap();
     text.push_str("\n{\"id\": \"not a change set\"}\n");
     fs::write(&path, text).unwrap();
@@ -290,11 +290,12 @@ fn a_missing_journal_is_an_empty_journal() {
 fn with_no_journal_open_an_edit_that_needs_one_is_refused_and_changes_nothing() {
     let inputs = alloy_graph::Inputs {
         journal: None,
+        editable: false,
         ..common::inputs(std::path::Path::new(""))
     };
     let mut store = alloy_graph::GraphStore::build(&inputs, common::environment(1)).unwrap();
     let before = quads(&store);
-    match store.commit(&added_note()) {
+    match store.commit_to_journal(&added_note()) {
         Err(Error::Command(message)) => {
             assert_eq!(message, "No journal is open, so there is nowhere to write this.");
         }

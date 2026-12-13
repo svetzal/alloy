@@ -162,7 +162,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     let entries = entries(&session.model, &after, &reports, &selection);
     let declared = session.codebase()?.declared;
     let files = if declared {
-        session.save(&draft, args.apply.apply)?
+        session.save(&draft, args.apply.apply)?.codebase
     } else {
         vec![]
     };

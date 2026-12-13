@@ -4,12 +4,14 @@ use alloy_workbench::{Answer, Places, finish};
 use clap::Parser;
 use std::process::ExitCode;
 
-/// Read a catalogue of engineering intents, and decide about them in a codebase.
+/// Read and edit a catalogue of engineering intents, and decide about them in a
+/// codebase.
 ///
 /// The intents come from a catalogue: a git checkout of shared intents. The app
-/// reads its files as they are on disk. What a codebase decided about them, and
-/// what was found there, is in its .intent folder. The app writes that folder
-/// when you save. Commit it, and do not edit it by hand.
+/// reads its files as they are on disk, and changes them when you save an edit.
+/// What a codebase decided about the intents, and what was found there, is in
+/// its .intent folder. The app writes that folder too. Do not edit it by hand.
+/// The app never commits anything. Look at the changes in git and commit them.
 #[derive(Debug, Parser)]
 #[command(
     name = "alloy-desktop",

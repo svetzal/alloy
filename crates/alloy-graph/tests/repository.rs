@@ -13,14 +13,13 @@ use alloy_graph::{
         resolve::{Tree, Verdict},
     },
     model::NamedNode,
-    repository,
     repository::FOLDER,
     vocab::{self, Kind},
 };
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use common::{
-    CountingIds, FixedRevision, ask, build, build_standing, build_with_repo, column, copy_repo,
-    found, passing, repo_with, reports, run,
+    CountingIds, FixedRevision, ask, build_from, column, copy_repo, found, passing, repo_with,
+    reports, run,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -59,7 +58,8 @@ fn noon(day: u32) -> DateTime<Utc> {
 }
 
 struct World {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
+    atlas: PathBuf,
     root: PathBuf,
     store: GraphStore,
     ids: CountingIds,
@@ -91,9 +91,11 @@ impl World {
     fn standing_as(turtle: &str, revisions: FixedRevision) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = repo_with(dir.path(), &[("records.ttl", &format!("{PREFIXES}{turtle}"))]);
-        let store = build_standing(&dir.path().join("journal.jsonl"), &root, 7, revisions);
+        let atlas = common::copy_atlas(dir.path());
+        let store = build_from(&atlas, &root, 7, revisions);
         Self {
-            dir,
+            _dir: dir,
+            atlas,
             root,
             store,
             ids: common::ids(9),
@@ -103,26 +105,24 @@ impl World {
     /// Build again from what is on disk, with the trees standing as given:
     /// time has passed and commits may have been made.
     fn reopen_as(&mut self, revisions: FixedRevision) {
-        self.store = build_standing(&self.journal(), &self.root, 8, revisions);
+        self.store = build_from(&self.atlas, &self.root, 8, revisions);
     }
 
     fn open(dir: tempfile::TempDir, root: PathBuf) -> Self {
-        let store = build_with_repo(&dir.path().join("journal.jsonl"), &root, 7);
+        let atlas = common::copy_atlas(dir.path());
+        let store = build_from(&atlas, &root, 7, FixedRevision::at(Some("abc123")));
         Self {
-            dir,
+            _dir: dir,
+            atlas,
             root,
             store,
             ids: common::ids(9),
         }
     }
 
-    fn journal(&self) -> PathBuf {
-        self.dir.path().join("journal.jsonl")
-    }
-
     /// Build again from what is on disk.
     fn reopen(&mut self) {
-        self.store = build_with_repo(&self.journal(), &self.root, 8);
+        self.store = build_from(&self.atlas, &self.root, 8, FixedRevision::at(Some("abc123")));
     }
 
     fn model(&self) -> DomainModel {
@@ -274,8 +274,7 @@ fn a_record_file_that_cannot_be_read_is_reported_and_the_rest_still_load() {
 
 #[test]
 fn with_no_repository_open_there_is_no_codebase_and_no_standing() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
+    let store = common::build_fixture(1);
     let model = store.domain().unwrap();
     assert!(model.codebase().is_none());
     assert!(model.standing(&general()).is_none());
@@ -649,7 +648,7 @@ fn a_local_intent_that_specializes_nothing_stands_on_its_own() {
 // Commands, and where each edit is written.
 
 #[test]
-fn adopting_a_shared_intent_writes_the_codebases_own_intent_and_not_the_journal() {
+fn adopting_a_shared_intent_writes_the_codebases_own_intent_and_not_the_catalogue() {
     let mut world = World::with(&[]);
     let mut draft = Draft::default();
     let local = stage(&adopt(rust()), &world.model(), &world.ids, &mut draft).unwrap().unwrap();
@@ -658,10 +657,8 @@ fn adopting_a_shared_intent_writes_the_codebases_own_intent_and_not_the_journal(
         "Adopted 'Isolate the functional core in Rust' in this codebase"
     );
     let outcome = world.store.commit(&draft).unwrap();
-    assert!(outcome.change_set.is_none());
-    assert_eq!(outcome.written, [".intent/codebase.ttl", ".intent/intents.ttl"]);
-    assert!(!world.journal().exists());
-    assert!(world.store.change_sets().is_empty());
+    assert!(outcome.catalogue.is_empty());
+    assert_eq!(outcome.codebase, [".intent/codebase.ttl", ".intent/intents.ttl"]);
 
     assert_eq!(
         local.as_str(),
@@ -822,7 +819,6 @@ fn a_local_strategy_reason_and_cost_belong_to_the_codebases_own_intent() {
     assert!(world.file("intents.ttl").contains(
         "a k:Expectation ;\n    k:statement \"Pricing rules change every quarter.\" .\n"
     ));
-    assert!(!world.journal().exists());
     // The shared intent is as the atlas gave it.
     let shared = world.model().intent(&rust()).unwrap();
     assert_eq!(
@@ -875,7 +871,6 @@ fn a_codebase_says_which_of_its_paths_an_intent_applies_to() {
         intents.contains("    i:scopePath \"crates/billing\" ,\n        \"crates/pricing\" ;\n"),
         "{intents}"
     );
-    assert!(!world.journal().exists());
     // The shared intent keeps the scope the atlas gave it.
     assert_eq!(world.model().intent(&rust()).unwrap().applies_to, ["docs/rust.md"]);
 
@@ -959,7 +954,6 @@ fn an_observation_recorded_by_hand_keeps_its_note_measures_and_findings() {
             .file("codebase.ttl")
             .contains("agent:stacey-vetzal a prov:Agent ;\n    rdfs:label \"Stacey Vetzal\" .\n")
     );
-    assert!(!world.journal().exists());
 
     world.reopen();
     assert_eq!(world.standing(&rust()).observation, Some(view));
@@ -1026,7 +1020,7 @@ fn the_codebase_can_be_named_and_described() {
 }
 
 #[test]
-fn one_save_sends_shared_edits_to_the_journal_and_local_edits_to_the_repository() {
+fn one_save_sends_shared_edits_to_the_catalogue_and_local_edits_to_the_codebase() {
     let mut world = World::fixture();
     let mut draft = Draft::default();
     let shared = Command::SetIntentText {
@@ -1040,19 +1034,11 @@ fn one_save_sends_shared_edits_to_the_journal_and_local_edits_to_the_repository(
     let before = world.file("observations.ttl");
 
     let outcome = world.store.commit(&draft).unwrap();
-    let change_set = outcome.change_set.unwrap();
-    assert!(
-        change_set
-            .adds
-            .iter()
-            .chain(&change_set.removes)
-            .all(|s| s.subject == general())
-    );
-    assert_eq!(change_set.adds.len(), 1);
-    assert_eq!(outcome.written, [".intent/intents.ttl"]);
-    let journal = std::fs::read_to_string(world.journal()).unwrap();
-    assert_eq!(journal.lines().count(), 1);
-    assert!(!journal.contains("local.sample"));
+    assert_eq!(outcome.catalogue, ["intents/craftsperson/isolate-functional-core.toml"]);
+    assert_eq!(outcome.codebase, [".intent/intents.ttl"]);
+    let record = std::fs::read_to_string(world.atlas.join(&outcome.catalogue[0])).unwrap();
+    assert!(record.contains("strategy = \"Keep decisions pure.\""), "{record}");
+    assert!(!record.contains("local.sample"));
     assert!(!world.file("intents.ttl").contains("Keep decisions pure."));
     // A file nothing changed in is left as it was, byte for byte.
     assert_eq!(world.file("observations.ttl"), before);
@@ -1073,7 +1059,9 @@ fn the_shared_title_of_an_adopted_intent_is_still_a_shared_edit() {
         field: IntentField::Title,
         text: "Keep the Rust core pure".into(),
     });
-    assert_eq!(std::fs::read_to_string(world.journal()).unwrap().lines().count(), 1);
+    let record = world.atlas.join("intents/craftsperson/rust/isolate-functional-core.toml");
+    let text = std::fs::read_to_string(record).unwrap();
+    assert!(text.contains("title = \"Keep the Rust core pure\""), "{text}");
     assert_eq!(world.standing(&rust()).title, "Keep the Rust core pure");
 }
 
@@ -1088,21 +1076,6 @@ fn a_record_file_that_could_not_be_read_is_never_overwritten() {
     // An edit with another home still goes through.
     world.apply(adopt(general()));
     assert_eq!(world.file("observations.ttl"), broken);
-}
-
-#[test]
-fn nothing_is_written_outside_the_intent_folder() {
-    let dir = tempfile::tempdir().unwrap();
-    for stem in ["../escape", "a/../../escape", "/tmp/escape", ""] {
-        let error = repository::write(dir.path(), stem, "# x\n").unwrap_err();
-        assert!(matches!(error, Error::Command(_)), "{stem}: {error}");
-    }
-    assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
-    repository::write(dir.path(), "codebase", "# x\n").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join(".intent/codebase.ttl")).unwrap(),
-        "# x\n"
-    );
 }
 
 #[test]
@@ -1146,7 +1119,6 @@ fn a_run_of_checks_becomes_one_observation_for_each_intent_it_looked_at() {
     let mut world = World::standing_as("", code_at(revision));
     let summary = world.observe_fixture();
     assert_eq!((summary.observations, summary.replaced), (5, 0));
-    assert!(!world.journal().exists());
 
     let failed = world.standing(&rust());
     assert_eq!(failed.kind, StandingKind::NotHeld { drifted: false });
@@ -1237,15 +1209,15 @@ fn what_a_commit_would_write_is_known_before_it_and_writing_nothing_new_names_no
     let first = draft(&world);
     let before = world.file("codebase.ttl");
     let planned = world.store.would_write(&first).unwrap();
-    assert_eq!(planned, [".intent/codebase.ttl", ".intent/observations.ttl"]);
+    assert_eq!(planned.codebase, [".intent/codebase.ttl", ".intent/observations.ttl"]);
     assert_eq!(
         (world.file("codebase.ttl"), world.file("observations.ttl")),
         (before, "".into())
     );
-    assert_eq!(world.store.commit(&first).unwrap().written, planned);
+    assert_eq!(world.store.commit(&first).unwrap(), planned);
     // The same run again would change no file.
     let again = draft(&world);
-    assert_eq!(world.store.would_write(&again).unwrap(), Vec::<String>::new());
+    assert_eq!(world.store.would_write(&again).unwrap(), alloy_graph::Written::default());
 
     // It fails where the commit would.
     let broken = World::with(&[
@@ -1713,8 +1685,7 @@ fn a_pointer_resolves_to_the_one_later_commit_with_the_same_files() {
 
     let draft = world.store.resolve_draft().unwrap();
     let outcome = world.store.commit(&draft).unwrap();
-    assert_eq!(outcome.written, [".intent/observations.ttl"]);
-    assert!(!world.journal().exists());
+    assert_eq!(outcome.codebase, [".intent/observations.ttl"]);
     let text = world.file("observations.ttl");
     assert_eq!(text.matches("o:atRevision \"ccc333\" ;").count(), 5);
     assert!(!text.contains("o:nextAfterRevision"), "{text}");
@@ -1886,8 +1857,7 @@ fn a_tool_that_reports_under_a_new_name_keeps_one_name() {
 
 #[test]
 fn a_run_cannot_be_recorded_with_no_repository_open() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = build(&dir.path().join("journal.jsonl"), 1);
+    let store = common::build_fixture(1);
     let model = store.domain().unwrap();
     let error = check::draft(&reports(&model), &model, &run(4)).unwrap_err();
     assert!(error.to_string().contains("No repository is open"), "{error}");

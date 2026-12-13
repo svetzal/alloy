@@ -1,10 +1,17 @@
 //! Fixed effects and fixture paths shared by the integration tests.
 #![allow(dead_code)]
 use alloy_graph::{
-    DomainModel, Environment, GraphStore, Inputs, Revision, Scope, TreeEntry,
-    domain::check::{Location, Report, Run, Verdict},
+    DomainModel, Draft, Environment, GraphStore, Inputs, Revision, Scope, Statement, TreeEntry,
+    Written,
+    domain::{
+        ClaimKind, Status,
+        check::{Location, Report, Run, Verdict},
+        commands::{Command, stage},
+        new_intent::{EvidenceInput, NewIntent},
+    },
     ecosystems::Project,
     env::{Clock, IdSource, RevisionGateway},
+    model::{Literal, NamedNode, Term},
     repository::FOLDER,
     store::{ExportFormat, QueryOutcome},
     vocab::{self, Kind},
@@ -122,11 +129,20 @@ pub fn atlas() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/atlas")
 }
 
-pub fn inputs(journal: &Path) -> Inputs {
+/// The fixture atlas, which is never written to.
+pub fn fixture() -> Inputs {
     Inputs {
         atlas: atlas(),
-        journal: Some(journal.into()),
+        journal: None,
+        editable: false,
         repository: None,
+    }
+}
+
+pub fn inputs(journal: &Path) -> Inputs {
+    Inputs {
+        journal: Some(journal.into()),
+        ..fixture()
     }
 }
 
@@ -165,58 +181,45 @@ pub fn repo_with(dir: &Path, files: &[(&str, &str)]) -> PathBuf {
 }
 
 /// The fixture atlas with a repository open.
-pub fn build_with_repo(journal: &Path, repository: &Path, seed: u32) -> GraphStore {
-    build_standing(journal, repository, seed, FixedRevision::at(Some("abc123")))
-}
-
-/// The fixture atlas with a repository open, the trees standing as given.
-pub fn build_standing(
-    journal: &Path,
-    repository: &Path,
-    seed: u32,
-    revisions: FixedRevision,
-) -> GraphStore {
+pub fn build_with_repo(repository: &Path, seed: u32) -> GraphStore {
     let inputs = Inputs {
         repository: Some(repository.into()),
-        ..inputs(journal)
+        ..fixture()
     };
-    let env = Environment {
-        revisions: Box::new(revisions),
-        ..environment(seed)
-    };
-    GraphStore::build(&inputs, env).unwrap()
+    GraphStore::build(&inputs, environment(seed)).unwrap()
+}
+
+/// Copy a file, or a folder with everything in it.
+pub fn copy(from: &Path, to: &Path) {
+    if !from.is_dir() {
+        std::fs::copy(from, to).unwrap();
+        return;
+    }
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        copy(&entry.path(), &to.join(entry.file_name()));
+    }
 }
 
 /// A copy of the fixture atlas in `dir`, safe to change.
 pub fn copy_atlas(dir: &Path) -> PathBuf {
-    fn copy(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-            let target = to.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy(&entry.path(), &target);
-            } else {
-                std::fs::copy(entry.path(), target).unwrap();
-            }
-        }
-    }
     let root = dir.join("atlas");
     copy(&atlas(), &root);
     root
 }
 
-/// An atlas of the caller's own with a repository open, the trees standing
-/// as given.
+/// An atlas of the caller's own, to edit, with a repository open, the trees
+/// standing as given.
 pub fn build_from(
     atlas: &Path,
-    journal: &Path,
     repository: &Path,
     seed: u32,
     revisions: FixedRevision,
 ) -> GraphStore {
     let inputs = Inputs {
         atlas: atlas.into(),
-        journal: Some(journal.into()),
+        journal: None,
+        editable: true,
         repository: Some(repository.into()),
     };
     let env = Environment {
@@ -224,6 +227,11 @@ pub fn build_from(
         ..environment(seed)
     };
     GraphStore::build(&inputs, env).unwrap()
+}
+
+/// The fixture atlas alone.
+pub fn build_fixture(seed: u32) -> GraphStore {
+    GraphStore::build(&fixture(), environment(seed)).unwrap()
 }
 
 pub fn build(journal: &Path, seed: u32) -> GraphStore {
@@ -367,4 +375,146 @@ pub fn passing(model: &DomainModel) -> Vec<Report> {
         }
     }
     reports
+}
+
+/// A store with edits laid over it.
+///
+/// Some things that the model understands have no place in a file of the
+/// catalogue: a threat that is a case of a broader one, or two claims that
+/// were merged. They are laid over what the store holds, as they are before a
+/// save. An edit that has a place in the files is saved.
+pub struct Desk {
+    pub store: GraphStore,
+    pub edits: Draft,
+    pub ids: CountingIds,
+    last: Draft,
+}
+
+impl Desk {
+    pub fn new(store: GraphStore) -> Self {
+        Self {
+            store,
+            edits: Draft::default(),
+            ids: ids(9),
+            last: Draft::default(),
+        }
+    }
+
+    pub fn model(&self) -> DomainModel {
+        self.store.domain().unwrap().with_draft(&self.edits)
+    }
+
+    /// Stage a command on top of what the draft already holds.
+    pub fn stage(&self, draft: &mut Draft, command: &Command) -> Option<NamedNode> {
+        stage(command, &self.model().with_draft(draft), &self.ids, draft).unwrap()
+    }
+
+    /// Stage one command and keep it.
+    pub fn apply(&mut self, command: Command) -> Option<NamedNode> {
+        let mut draft = Draft::default();
+        let created = self.stage(&mut draft, &command);
+        self.keep(draft);
+        created
+    }
+
+    /// Save edits, or lay them over the store when no file has a place for
+    /// them.
+    pub fn keep(&mut self, draft: Draft) {
+        if self.store.would_write(&draft).is_ok_and(|files| files != Written::default()) {
+            self.store.commit(&draft).unwrap();
+        } else {
+            for statement in draft.removes() {
+                self.edits.stage_remove(statement.clone());
+            }
+            for statement in draft.adds() {
+                self.edits.stage_add(statement.clone());
+            }
+        }
+        self.last = draft;
+    }
+
+    /// The edit that takes the latest one back.
+    pub fn undone(&self) -> Draft {
+        let mut back = Draft::default();
+        for statement in self.last.adds() {
+            back.stage_remove(statement.clone());
+        }
+        for statement in self.last.removes() {
+            back.stage_add(statement.clone());
+        }
+        back
+    }
+
+    /// The sentences of the latest edit.
+    pub fn told(&self) -> Vec<String> {
+        sentences(&self.model(), &self.last)
+    }
+
+    /// The message of a command that must be refused. The draft stays empty.
+    pub fn refusal(&self, command: Command) -> String {
+        let mut draft = Draft::default();
+        let error = stage(&command, &self.model(), &self.ids, &mut draft).unwrap_err();
+        assert!(draft.is_empty(), "a refused command staged something");
+        error.to_string()
+    }
+
+    /// State something that no command states.
+    pub fn say(&mut self, statements: impl IntoIterator<Item = (NamedNode, NamedNode, Term)>) {
+        let mut draft = Draft::default();
+        for (subject, predicate, object) in statements {
+            draft.stage_add(Statement::new(subject, predicate, object).unwrap());
+        }
+        self.keep(draft);
+    }
+
+    /// A claim that no intent rests on.
+    pub fn new_claim(&mut self, text: &str, kind: ClaimKind) -> NamedNode {
+        let claim = vocab::instance(Kind::Claim, &[&self.ids.next_id().to_string()]);
+        let class = vocab::k(match kind {
+            ClaimKind::Threat => "Threat",
+            ClaimKind::Expectation => "Expectation",
+            ClaimKind::Cost => "Tradeoff",
+        });
+        self.say([
+            (claim.clone(), vocab::rdf("type"), class.into()),
+            (claim.clone(), vocab::k("statement"), Literal::new_simple_literal(text).into()),
+        ]);
+        claim
+    }
+
+    /// Rest an intent on a claim that is there.
+    pub fn rest(&mut self, intent: &NamedNode, claim: &NamedNode) {
+        self.say([(intent.clone(), vocab::i("restsOn"), claim.clone().into())]);
+    }
+}
+
+pub fn sentences(model: &DomainModel, draft: &Draft) -> Vec<String> {
+    model.describe_draft(draft).into_iter().map(|sentence| sentence.text).collect()
+}
+
+/// A new intent that a catalogue would take.
+pub fn new_intent(key: &str, title: &str) -> NewIntent {
+    let name = key.rsplit('/').next().unwrap();
+    NewIntent {
+        key: key.into(),
+        id: ["fixture.intent.", name].concat(),
+        title: title.into(),
+        category: "architecture".into(),
+        status: Status::Proposed,
+        confidence: None,
+        capability: "Anyone can find their way around.".into(),
+        threat: "A large module hides its mistakes.".into(),
+        expectation: "Modules are read more than written.".into(),
+        strategy: "Split a module when it has two reasons to change.".into(),
+        tradeoff: "There are more files.".into(),
+        evidence: evidence("review", "A reviewer names the one reason.", true),
+    }
+}
+
+pub fn evidence(kind: &str, description: &str, required: bool) -> EvidenceInput {
+    EvidenceInput {
+        kind: kind.into(),
+        description: description.into(),
+        required: Some(required),
+    }
 }

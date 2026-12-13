@@ -1,7 +1,7 @@
 //! The Intents list and the page of one intent.
 use super::{
-    Act, ClaimPurpose, Dialog, EditTarget, Editor, InlineEdit, IntentFilter, IntentPurpose,
-    TextStyle, count, editable, intent_links, origin_mark, outside_the_catalogue,
+    Act, Dialog, EditTarget, Editor, Field, InlineEdit, IntentFilter, IntentPurpose, TextStyle,
+    count, editable, intent_links, new_evidence, origin_mark, outside_the_catalogue,
 };
 use crate::{
     atoms::{self, ActionStyle, Tone},
@@ -11,9 +11,10 @@ use crate::{
 use alloy_graph::{
     DomainModel,
     domain::{
-        ClaimKind, EvidenceView, IntentFlags, IntentIssue, IntentRow, IntentView, Origin,
-        ReasonCard, Status, Text,
+        ClaimKind, EvidenceView, IntentFlags, IntentIssue, IntentRef, IntentRow, IntentView,
+        Origin, ReasonCard, Status, Text,
         commands::{Command, IntentField},
+        new_intent::EvidenceInput,
         status_words,
     },
     model::NamedNode,
@@ -69,7 +70,6 @@ pub(crate) fn list(
     shown: &[usize],
     filter: &mut IntentFilter,
     selected: Option<&NamedNode>,
-    offered: bool,
     p: Palette,
 ) -> Option<Act> {
     let mut act = None;
@@ -77,12 +77,8 @@ pub(crate) fn list(
     layouts::cluster(ui, |ui| {
         ui.label(atoms::section_title("Intents"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if offered && atoms::action(ui, "New intent", ActionStyle::Secondary, true, p).clicked()
-            {
-                act = Some(Act::Ask(Dialog::NewIntent {
-                    title: String::new(),
-                    ecosystem: String::new(),
-                }));
+            if atoms::action(ui, "New intent", ActionStyle::Secondary, true, p).clicked() {
+                act = Some(Act::Ask(Dialog::NewIntent(Box::default())));
             }
         });
     });
@@ -163,92 +159,75 @@ fn issue_notice(ui: &mut Ui, issue: &IntentIssue, p: Palette) -> Option<Act> {
 
 /// A reason or a cost: what kind of claim it is, what it says, who else uses
 /// it and whether it is contested.
-fn reason_card(
-    ui: &mut Ui,
-    intent: &NamedNode,
-    card: &ReasonCard,
-    is_cost: bool,
-    offered: bool,
-    p: Palette,
-) -> Option<Act> {
-    let mut act = None;
-    molecules::card(ui, p, |ui| {
-        // A cost sits under the heading that already says what it is.
-        if card.kind != ClaimKind::Cost {
-            ui.label(
-                RichText::new(card.kind.heading()).size(foundations::SMALL_TEXT).color(p.muted),
-            );
+fn reason_card(ui: &mut Ui, card: &ReasonCard, editor: &mut Editor, p: Palette) -> Option<Act> {
+    let name = match card.kind {
+        ClaimKind::Cost => "The cost",
+        kind => kind.heading(),
+    };
+    let beside = |ui: &mut Ui| {
+        if !card.contested_by.is_empty() {
+            let by: Vec<&str> = card.contested_by.iter().map(|b| b.text()).collect();
+            atoms::badge(ui, "Contested", Tone::Warning, p)
+                .on_hover_text(format!("Contested by: {}", by.join("; ")));
         }
-        atoms::lead(ui, &card.text.value);
-        layouts::compact_cluster(ui, |ui| {
-            if !card.contested_by.is_empty() {
-                let by: Vec<&str> = card.contested_by.iter().map(|b| b.text()).collect();
-                atoms::badge(ui, "Contested", Tone::Warning, p)
-                    .on_hover_text(format!("Contested by: {}", by.join("; ")));
-            }
-            if card.shared_with > 0 {
-                atoms::badge(
-                    ui,
-                    &format!(
-                        "Shared with {}",
-                        count(card.shared_with, "other intent", "other intents")
-                    ),
-                    Tone::Neutral,
-                    p,
-                )
-                .on_hover_text("Weakening this claim affects every intent that uses it.");
-            }
-            origin_mark(ui, &card.text.origin, p);
-            if card.link.is_changed() && !card.text.origin.is_changed() {
-                origin_mark(ui, &card.link, p);
-            }
-            if atoms::small_action(
+        if card.shared_with > 0 {
+            atoms::badge(
                 ui,
-                "Open in Knowledge",
-                "See everything about this claim",
-                true,
+                &format!(
+                    "Shared with {}",
+                    count(card.shared_with, "other intent", "other intents")
+                ),
+                Tone::Neutral,
                 p,
             )
+            .on_hover_text("Changing this claim affects every intent that uses it.");
+        }
+        if card.link.is_changed() && !card.text.origin.is_changed() {
+            origin_mark(ui, &card.link, p);
+        }
+        atoms::small_action(ui, "Open in Knowledge", "See everything about this claim", true, p)
             .clicked()
-            {
-                act = Some(Act::OpenClaim(card.claim.clone()));
-            }
-            if !offered {
-                return;
-            }
-            let (label, hint, command) = if is_cost {
-                (
-                    "Stop accepting",
-                    "This intent no longer accepts the cost. The claim stays in Knowledge.",
-                    Command::StopAccepting {
-                        intent: intent.clone(),
-                        claim: card.claim.clone(),
-                    },
-                )
-            } else {
-                (
-                    "Remove",
-                    "This intent no longer rests on the reason. The claim stays in Knowledge.",
-                    Command::RemoveReason {
-                        intent: intent.clone(),
-                        claim: card.claim.clone(),
-                    },
-                )
-            };
-            if atoms::small_action(ui, label, hint, true, p).clicked() {
-                act = Some(Act::Run(command));
-            }
-        });
+            .then(|| Act::OpenClaim(card.claim.clone()))
+    };
+    let act = molecules::card(ui, p, |ui| {
+        let words = Field {
+            name,
+            target: EditTarget::Claim(card.claim.clone()),
+            style: TextStyle::Lead,
+        };
+        let is_edited = editor.as_ref().is_some_and(|edit| edit.target == words.target);
+        // A cost sits under the heading that already says what it is, and the
+        // editor has the name itself.
+        if card.kind != ClaimKind::Cost && !is_edited {
+            ui.label(RichText::new(name).size(foundations::SMALL_TEXT).color(p.muted));
+        }
+        editable(ui, &words, &card.text, editor, beside, p)
     });
     ui.add_space(foundations::GAP - foundations::SPACE);
     act
+}
+
+/// Invite what an intent does not say yet: a threat, an expectation or a cost.
+fn missing_claim(
+    ui: &mut Ui,
+    intent: &NamedNode,
+    kind: ClaimKind,
+    words: &str,
+    p: Palette,
+) -> Option<Act> {
+    molecules::invitation(ui, words, "Say it", p).then(|| {
+        Act::Ask(Dialog::Claim {
+            intent: intent.clone(),
+            kind,
+            text: String::new(),
+        })
+    })
 }
 
 fn evidence_card(
     ui: &mut Ui,
     intent: &NamedNode,
     evidence: &EvidenceView,
-    offered: bool,
     p: Palette,
 ) -> Option<Act> {
     let mut act = None;
@@ -273,15 +252,15 @@ fn evidence_card(
             if let Some(text) = description {
                 origin_mark(ui, &text.origin, p);
             }
-            if !offered {
-                return;
-            }
             if atoms::small_action(ui, "Edit", "Change this evidence", true, p).clicked() {
                 act = Some(Act::Ask(Dialog::Evidence {
                     intent: intent.clone(),
                     editing: Some(evidence.iri.clone()),
-                    description: description.map(|t| t.value.clone()).unwrap_or_default(),
-                    required: evidence.required.unwrap_or(true),
+                    input: EvidenceInput {
+                        kind: evidence.recorded_kind.clone().unwrap_or_default(),
+                        description: description.map(|t| t.value.clone()).unwrap_or_default(),
+                        required: evidence.required,
+                    },
                 }));
             }
             if atoms::small_action(ui, "Remove", "Stop asking for this evidence", true, p).clicked()
@@ -297,33 +276,28 @@ fn evidence_card(
     act
 }
 
-/// A text section: the text, or an invitation to write it when that is offered.
+/// A text section: the text, or an invitation to write it.
 fn text_section(
     ui: &mut Ui,
-    name: &str,
+    field: &Field,
     text: Option<&Text>,
     invitation: &str,
-    target: &EditTarget,
     editor: &mut Editor,
     p: Palette,
 ) -> Option<Act> {
-    let being_edited = editor.editing.as_ref().is_some_and(|edit| edit.target == *target);
+    let being_edited = editor.as_ref().is_some_and(|edit| edit.target == field.target);
     match text {
-        Some(text) => editable(ui, name, text, TextStyle::Lead, target, editor, p),
+        Some(text) => editable(ui, field, text, editor, |_| None, p),
         None if being_edited => {
             let empty = Text {
                 value: String::new(),
                 origin: Origin::Imported,
             };
-            editable(ui, name, &empty, TextStyle::Lead, target, editor, p)
-        }
-        None if !editor.offered => {
-            atoms::muted(ui, invitation, p);
-            None
+            editable(ui, field, &empty, editor, |_| None, p)
         }
         None => molecules::invitation(ui, invitation, "Add one", p).then(|| {
             Act::BeginEdit(InlineEdit {
-                target: target.clone(),
+                target: field.target.clone(),
                 text: String::new(),
             })
         }),
@@ -332,17 +306,18 @@ fn text_section(
 
 fn header(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palette) -> Option<Act> {
     let mut act = None;
-    let target = EditTarget::Intent(view.iri.clone(), IntentField::Title);
-    act = act.or(editable(ui, "Title", &view.title, TextStyle::Title, &target, editor, p));
+    let title = Field {
+        name: "Title",
+        target: EditTarget::Intent(view.iri.clone(), IntentField::Title),
+        style: TextStyle::Title,
+    };
+    act = act.or(editable(ui, &title, &view.title, editor, |_| None, p));
     layouts::cluster(ui, |ui| {
         if view.specializes.is_empty() {
             atoms::muted(ui, "Specializes nothing.", p);
         } else {
             atoms::muted(ui, "Specializes", p);
             act = act.take().or(intent_links(ui, &view.specializes, p));
-        }
-        if !editor.offered {
-            return;
         }
         let label = if view.specializes.is_empty() {
             "Choose what it specializes"
@@ -382,21 +357,18 @@ fn header(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palette) -> Op
     act
 }
 
-fn status(ui: &mut Ui, view: &IntentView, offered: bool, p: Palette) -> Option<Act> {
+fn status(ui: &mut Ui, view: &IntentView, p: Palette) -> Option<Act> {
     let ask = || {
         Act::Ask(Dialog::Status {
             intent: view.iri.clone(),
             status: view.status.as_ref().and_then(|status| Status::from_word(&status.value)),
-            confidence: view.confidence.as_ref().map_or(0.5, |(value, _)| *value as f32),
+            recorded: view.confidence.as_ref().map(|(value, _)| *value),
+            confidence: view.confidence.as_ref().map_or(0.5, |(value, _)| *value),
             has_confidence: view.confidence.is_some(),
         })
     };
     if view.status.is_none() && view.confidence.is_none() {
         const NONE: &str = "No status or confidence recorded yet.";
-        if !offered {
-            atoms::muted(ui, NONE, p);
-            return None;
-        }
         return molecules::invitation(ui, NONE, "Set the status", p).then(ask);
     }
     let mut act = None;
@@ -413,9 +385,8 @@ fn status(ui: &mut Ui, view: &IntentView, offered: bool, p: Palette) -> Option<A
         } else if let Some((_, origin)) = &view.confidence {
             origin_mark(ui, origin, p);
         }
-        if offered
-            && atoms::small_action(ui, "Change", "Change the status or the confidence", true, p)
-                .clicked()
+        if atoms::small_action(ui, "Change", "Change the status or the confidence", true, p)
+            .clicked()
         {
             act = Some(ask());
         }
@@ -454,11 +425,61 @@ fn provenance(ui: &mut Ui, view: &IntentView, p: Palette) {
     }
 }
 
+/// The intents that this one is linked to, each with the action that takes the
+/// link away.
+fn relations(ui: &mut Ui, view: &IntentView, p: Palette) -> Option<Act> {
+    let own = &view.iri;
+    let unrelated = |other: &IntentRef| Command::UnmarkRelated {
+        intent: own.clone(),
+        other: other.iri.clone(),
+    };
+    let not_replacing = |other: &IntentRef| Command::UndoReplacement {
+        old: other.iri.clone(),
+        new: own.clone(),
+    };
+    let not_replaced = |other: &IntentRef| Command::UndoReplacement {
+        old: own.clone(),
+        new: other.iri.clone(),
+    };
+    type Undo<'a> = &'a dyn Fn(&IntentRef) -> Command;
+    let groups: [(&str, &[IntentRef], Undo); 3] = [
+        ("Related to", &view.related, &unrelated),
+        ("Replaces", &view.supersedes, &not_replacing),
+        ("Replaced by", &view.superseded_by, &not_replaced),
+    ];
+    let mut act = None;
+    if view.serves.is_empty() && groups.iter().all(|(_, intents, _)| intents.is_empty()) {
+        atoms::muted(ui, "No related intents recorded yet.", p);
+    }
+    for (label, intents, undo) in groups {
+        if intents.is_empty() {
+            continue;
+        }
+        atoms::muted(ui, label, p);
+        for intent in intents {
+            ui.push_id((label, intent.iri.as_str()), |ui| {
+                layouts::cluster(ui, |ui| {
+                    let one = std::slice::from_ref(intent);
+                    act = act.take().or(intent_links(ui, one, p));
+                    let hint = format!("Take away the link to '{}'", intent.title);
+                    if atoms::small_action(ui, "Remove", &hint, true, p).clicked() {
+                        act = Some(Act::Run(undo(intent)));
+                    }
+                });
+            });
+        }
+    }
+    if !view.serves.is_empty() {
+        atoms::muted(ui, "Serves", p);
+        act = act.take().or(intent_links(ui, &view.serves, p));
+    }
+    act
+}
+
 /// The page of one intent, as sections a person reads from top to bottom.
 pub(crate) fn page(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palette) -> Option<Act> {
     let mut act = header(ui, view, editor, p);
     let intent = &view.iri;
-    let offered = editor.offered;
     for issue in &view.issues {
         // The missing reasons are invited in the Why section instead.
         if *issue != IntentIssue::NoReasons {
@@ -471,89 +492,50 @@ pub(crate) fn page(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palet
         act = act.or(super::codebase::section(ui, standing, p));
     }
 
-    molecules::section(ui, "What we do", |ui| {
-        let target = EditTarget::Intent(intent.clone(), IntentField::Strategy);
-        let found = text_section(
-            ui,
-            "What we do",
-            view.strategy.as_ref(),
-            "No strategy recorded yet.",
-            &target,
-            editor,
-            p,
-        );
-        act = act.take().or(found);
-    });
-
-    molecules::section(ui, "What it gives us", |ui| {
-        let target = EditTarget::Intent(intent.clone(), IntentField::Capability);
-        let found = text_section(
-            ui,
+    for (name, kind, text, invitation) in [
+        ("What we do", IntentField::Strategy, &view.strategy, "No strategy recorded yet."),
+        (
             "What it gives us",
-            view.capability.as_ref(),
+            IntentField::Capability,
+            &view.capability,
             "Nothing says what this gives us yet.",
-            &target,
-            editor,
-            p,
-        );
-        act = act.take().or(found);
-    });
+        ),
+    ] {
+        molecules::section(ui, name, |ui| {
+            let field = Field {
+                name,
+                target: EditTarget::Intent(intent.clone(), kind),
+                style: TextStyle::Lead,
+            };
+            act = act.take().or(text_section(ui, &field, text.as_ref(), invitation, editor, p));
+        });
+    }
 
     molecules::section(ui, "Why", |ui| {
         if view.reasons.is_empty() {
             atoms::muted(ui, "No reason recorded yet. Nothing says why this intent exists.", p);
         }
         for card in &view.reasons {
-            act = act.take().or(reason_card(ui, intent, card, false, offered, p));
+            act = act.take().or(reason_card(ui, card, editor, p));
         }
-        if !offered {
-            return;
+        for (kind, words) in [
+            (ClaimKind::Threat, "What goes wrong otherwise is not recorded."),
+            (ClaimKind::Expectation, "What we expect to be true is not recorded."),
+        ] {
+            if !view.reasons.iter().any(|card| card.kind == kind) {
+                act = act.take().or(missing_claim(ui, intent, kind, words, p));
+            }
         }
-        layouts::cluster(ui, |ui| {
-            if atoms::action(ui, "Add a reason", ActionStyle::Secondary, true, p).clicked() {
-                act = Some(Act::Ask(Dialog::NewReason {
-                    intent: intent.clone(),
-                    text: String::new(),
-                    kind: ClaimKind::Threat,
-                }));
-            }
-            if atoms::action(ui, "Use an existing reason", ActionStyle::Secondary, true, p)
-                .clicked()
-            {
-                act = Some(Act::Ask(Dialog::PickClaim {
-                    purpose: ClaimPurpose::LinkReason(intent.clone()),
-                    search: String::new(),
-                }));
-            }
-        });
     });
 
     molecules::section(ui, "What it costs", |ui| {
-        if view.costs.is_empty() {
-            atoms::muted(ui, "No cost recorded yet. Most choices have one.", p);
-        }
         for card in &view.costs {
-            act = act.take().or(reason_card(ui, intent, card, true, offered, p));
+            act = act.take().or(reason_card(ui, card, editor, p));
         }
-        if !offered {
-            return;
+        if view.costs.is_empty() {
+            let words = "No cost recorded yet. Most choices have one.";
+            act = act.take().or(missing_claim(ui, intent, ClaimKind::Cost, words, p));
         }
-        layouts::cluster(ui, |ui| {
-            if atoms::action(ui, "Record a cost", ActionStyle::Secondary, true, p).clicked() {
-                act = Some(Act::Ask(Dialog::NewCost {
-                    intent: intent.clone(),
-                    text: String::new(),
-                }));
-            }
-            if atoms::action(ui, "Accept an existing cost", ActionStyle::Secondary, true, p)
-                .clicked()
-            {
-                act = Some(Act::Ask(Dialog::PickClaim {
-                    purpose: ClaimPurpose::AcceptCost(intent.clone()),
-                    search: String::new(),
-                }));
-            }
-        });
     });
 
     molecules::section(ui, "How we know it is held", |ui| {
@@ -561,14 +543,13 @@ pub(crate) fn page(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palet
             atoms::muted(ui, "No evidence asked for yet.", p);
         }
         for evidence in &view.evidence {
-            act = act.take().or(evidence_card(ui, intent, evidence, offered, p));
+            act = act.take().or(evidence_card(ui, intent, evidence, p));
         }
-        if offered && atoms::action(ui, "Add evidence", ActionStyle::Secondary, true, p).clicked() {
+        if atoms::action(ui, "Add evidence", ActionStyle::Secondary, true, p).clicked() {
             act = Some(Act::Ask(Dialog::Evidence {
                 intent: intent.clone(),
                 editing: None,
-                description: String::new(),
-                required: true,
+                input: new_evidence(),
             }));
         }
     });
@@ -589,28 +570,11 @@ pub(crate) fn page(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palet
     }
 
     molecules::section(ui, "Status and confidence", |ui| {
-        act = act.take().or(status(ui, view, offered, p));
+        act = act.take().or(status(ui, view, p));
     });
 
     molecules::section(ui, "Related", |ui| {
-        let groups = [
-            ("Related to", &view.related),
-            ("Replaces", &view.supersedes),
-            ("Replaced by", &view.superseded_by),
-            ("Serves", &view.serves),
-        ];
-        if groups.iter().all(|(_, intents)| intents.is_empty()) {
-            atoms::muted(ui, "No related intents recorded yet.", p);
-        }
-        for (label, intents) in groups {
-            if !intents.is_empty() {
-                atoms::muted(ui, label, p);
-                act = act.take().or(intent_links(ui, intents, p));
-            }
-        }
-        if !offered {
-            return;
-        }
+        act = act.take().or(relations(ui, view, p));
         layouts::cluster(ui, |ui| {
             if atoms::action(ui, "Mark as related", ActionStyle::Secondary, true, p).clicked() {
                 act = Some(Act::Ask(Dialog::PickIntent {

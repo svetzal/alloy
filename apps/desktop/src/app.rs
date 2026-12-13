@@ -5,16 +5,15 @@
 //! Pages read the domain model with the unsaved changes laid over it, and change
 //! it through commands.
 use crate::{
-    CatalogueEdits,
     atoms::Tone,
     foundations::{self, Palette, Theme},
     molecules,
-    pages::{self, Act, ClaimFilter, Dialog, Editor, InlineEdit, IntentFilter, count, dialogs},
+    pages::{self, Act, ClaimFilter, Dialog, Editor, IntentFilter, count, dialogs},
     templates::{self, Page, Shell},
-    worker::{Opener, Reply, Request, Snapshot, Worker},
+    worker::{Opener, Plan, Reply, Request, Snapshot, Worker},
 };
 use alloy_graph::{
-    DomainModel,
+    DomainModel, Written,
     domain::{ClaimView, IntentView, commands::Command, describe::Sentence},
     env::Clock,
     model::NamedNode,
@@ -33,6 +32,9 @@ struct Open {
     edit: Edit,
     /// The unsaved changes as sentences.
     pending: Vec<Sentence>,
+    /// The files that a save of them would write. `None` until the worker has
+    /// said.
+    plan: Option<Plan>,
 }
 
 impl Open {
@@ -40,6 +42,7 @@ impl Open {
         Self {
             edit: Edit::new(&snapshot.model),
             pending: vec![],
+            plan: None,
             snapshot,
         }
     }
@@ -84,6 +87,26 @@ struct Problem {
     message: String,
 }
 
+/// How far closing the window has come.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    No,
+    /// The person is asked what to do with what would be lost.
+    Asking,
+    /// The window closes when the changes are saved.
+    WhenSaved,
+    /// Nothing is in the way.
+    Now,
+    /// The window was told to close.
+    Told,
+}
+
+/// Where a save went, as a sentence for each repository.
+fn saved(files: &Written) -> String {
+    let homes = pages::pending::by_home(files, usize::MAX);
+    format!("Saved. {}", homes.join(" "))
+}
+
 /// The window's state.
 pub struct AlloyApp {
     requests: Sender<Request>,
@@ -91,7 +114,12 @@ pub struct AlloyApp {
     /// Requests sent and not answered yet.
     outstanding: usize,
     clock: Box<dyn Clock>,
-    edits: CatalogueEdits,
+    /// True while changes are being written.
+    saving: bool,
+    closing: Closing,
+    /// Goes up with every change, so that an answer about earlier changes is
+    /// known to be one.
+    number: u64,
     /// `None` until the first reading worked.
     open: Option<Open>,
     status: String,
@@ -102,7 +130,7 @@ pub struct AlloyApp {
     applied_theme: Option<Theme>,
     intents: Browse<IntentFilter, IntentView>,
     claims: Browse<ClaimFilter, ClaimView>,
-    editing: Option<InlineEdit>,
+    editing: Editor,
     dialog: Option<Dialog>,
     /// Why what the open dialog asked for was refused.
     refusal: Option<String>,
@@ -111,7 +139,7 @@ pub struct AlloyApp {
 impl AlloyApp {
     /// The window's state, and the worker that answers it. The app asks the
     /// worker to read everything at once. `clock` says when a decision was made.
-    pub fn new(open: Opener, clock: Box<dyn Clock>, edits: CatalogueEdits) -> (Self, Worker) {
+    pub fn new(open: Opener, clock: Box<dyn Clock>) -> (Self, Worker) {
         let (requests, asked) = mpsc::channel();
         let (answers, replies) = mpsc::channel();
         let mut app = Self {
@@ -119,7 +147,9 @@ impl AlloyApp {
             replies,
             outstanding: 0,
             clock,
-            edits,
+            saving: false,
+            closing: Closing::No,
+            number: 0,
             open: None,
             status: String::new(),
             problem: None,
@@ -149,18 +179,71 @@ impl AlloyApp {
     fn send(&mut self, request: Request) {
         match self.requests.send(request) {
             Ok(()) => self.outstanding += 1,
-            Err(_) => {
-                self.problem = Some(Problem {
-                    title: "Alloy has to be started again",
-                    message: "The part of it that reads and saves has stopped.".into(),
-                });
-            }
+            Err(_) => self.worker_stopped(),
         }
     }
 
-    /// Why nothing can be read again now, when that would lose something.
-    fn reading_would_lose(&self) -> bool {
-        self.editing.is_some() || self.open.as_ref().is_some_and(|open| !open.edit.draft.is_empty())
+    fn worker_stopped(&mut self) {
+        self.saving = false;
+        self.problem = Some(Problem {
+            title: "Alloy has to be started again",
+            message: "The part of it that reads and saves has stopped.".into(),
+        });
+    }
+
+    fn has_changes(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| !open.edit.draft.is_empty())
+    }
+
+    /// True when something was typed that is not part of the changes yet.
+    fn is_typing(&self) -> bool {
+        self.editing.is_some() || self.dialog.as_ref().is_some_and(Dialog::holds_input)
+    }
+
+    /// Ask the worker which files a save would write. What it said before stays
+    /// on screen until it answers.
+    fn plan(&mut self) {
+        let Some(open) = self.open.as_ref().filter(|open| !open.edit.draft.is_empty()) else {
+            return;
+        };
+        let request = Request::Plan {
+            number: self.number,
+            changes: open.edit.draft.clone(),
+        };
+        // This is no reason to wait: the changes can go on meanwhile.
+        if self.requests.send(request).is_err() {
+            self.worker_stopped();
+        }
+    }
+
+    /// Write the unsaved changes.
+    fn save(&mut self) {
+        self.dialog = None;
+        self.refusal = None;
+        self.problem = None;
+        if let Some(open) = &self.open {
+            let draft = open.edit.draft.clone();
+            self.saving = true;
+            self.send(Request::Save(draft));
+        }
+    }
+
+    /// True when the window can close now. Otherwise the person is asked first,
+    /// or it closes when a save that goes on is done.
+    fn may_close(&mut self) -> bool {
+        if matches!(self.closing, Closing::Now | Closing::Told) {
+            return true;
+        }
+        if self.saving {
+            self.closing = Closing::WhenSaved;
+            return false;
+        }
+        if !self.has_changes() && !self.is_typing() {
+            return true;
+        }
+        self.closing = Closing::Asking;
+        self.plan();
+        false
     }
 
     /// Bring what is shown up to date with the model.
@@ -222,17 +305,12 @@ impl AlloyApp {
         self.dialog = None;
         self.refusal = None;
         self.problem = None;
+        self.number += 1;
+        open.plan = None;
         self.refresh();
-        match (command, created) {
-            (Command::CreateIntent { .. }, Some(intent)) => self.open_intent(intent),
-            (Command::CreateClaim { .. }, Some(claim)) => self.open_claim(claim),
-            // The page of a claim that was merged away shows where it went.
-            (Command::MergeClaims { from, into }, _)
-                if self.claims.chosen.as_ref() == Some(from) =>
-            {
-                self.open_claim(into.clone());
-            }
-            _ => {}
+        self.plan();
+        if let (Command::CreateIntent(_), Some(intent)) = (command, created) {
+            self.open_intent(intent);
         }
     }
 
@@ -286,6 +364,10 @@ impl AlloyApp {
             }),
             Act::Ask(dialog) => {
                 self.refusal = None;
+                if matches!(dialog, Dialog::Save) {
+                    // Files may have changed since the last answer.
+                    self.plan();
+                }
                 self.dialog = Some(dialog);
             }
             Act::CloseDialog => {
@@ -297,19 +379,20 @@ impl AlloyApp {
             Act::Discard => {
                 if let Some(open) = &mut self.open {
                     open.edit = Edit::new(&open.snapshot.model);
+                    open.plan = None;
                 }
+                self.number += 1;
                 self.editing = None;
                 self.problem = None;
                 self.refresh();
             }
-            Act::Save => {
-                self.dialog = None;
-                self.refusal = None;
-                self.problem = None;
-                if let Some(open) = &self.open {
-                    let draft = open.edit.draft.clone();
-                    self.send(Request::Save(draft));
-                }
+            Act::Save => self.save(),
+            Act::KeepOpen => self.closing = Closing::No,
+            Act::CloseWithoutSaving => self.closing = Closing::Now,
+            Act::SaveAndClose => {
+                self.editing = None;
+                self.save();
+                self.closing = Closing::WhenSaved;
             }
             Act::ReadAgain => {
                 self.status = "Reading again.".into();
@@ -335,8 +418,25 @@ impl AlloyApp {
 
     fn receive(&mut self) {
         while let Ok(reply) = self.replies.try_recv() {
+            if let Reply::Planned { number, plan } = reply {
+                if let Some(open) = self.open.as_mut().filter(|_| number == self.number) {
+                    open.plan = Some(plan);
+                }
+                continue;
+            }
             self.outstanding = self.outstanding.saturating_sub(1);
+            match &reply {
+                Reply::Saved { .. } if self.closing == Closing::WhenSaved => {
+                    self.closing = Closing::Now;
+                }
+                Reply::NotSaved(_) if self.closing == Closing::WhenSaved => {
+                    self.closing = Closing::No;
+                }
+                _ => {}
+            }
+            self.saving &= !matches!(reply, Reply::Saved { .. } | Reply::NotSaved(_));
             match reply {
+                Reply::Planned { .. } => {}
                 Reply::Read(snapshot) => {
                     self.status = Self::summary(&snapshot);
                     self.show(snapshot);
@@ -355,8 +455,7 @@ impl AlloyApp {
                     files,
                     read: Ok(snapshot),
                 } => {
-                    self.status =
-                        format!("Saved in {}. {}", files.join(", "), Self::summary(&snapshot));
+                    self.status = format!("{} {}", saved(&files), Self::summary(&snapshot));
                     self.show(snapshot);
                 }
                 Reply::Saved {
@@ -365,7 +464,7 @@ impl AlloyApp {
                 } => {
                     // What is on screen no longer matches the records.
                     self.open = None;
-                    self.status = format!("Saved in {}.", files.join(", "));
+                    self.status = saved(&files);
                     self.problem = Some(Problem {
                         title: "Your changes were saved, and then nothing could be read",
                         message,
@@ -432,7 +531,6 @@ impl AlloyApp {
         if self.busy() {
             ui.disable();
         }
-        let offered = self.edits == CatalogueEdits::Offered;
         let Some(open) = &self.open else {
             egui::CentralPanel::default()
                 .frame(page_frame(p))
@@ -447,21 +545,18 @@ impl AlloyApp {
                         .fill(p.warning_bg)
                         .inner_margin(egui::Margin::symmetric(foundations::INSET, 12)),
                 )
-                .show(ui, |ui| act = pages::pending::bar(ui, &open.pending, p));
+                .show(ui, |ui| {
+                    act = pages::pending::bar(ui, &open.pending, open.plan.as_ref(), p);
+                });
         }
         let model = open.model();
-        let editor = Editor {
-            offered,
-            editing: &mut self.editing,
-        };
+        let editor = &mut self.editing;
         let found = match page {
             Page::Overview => {
                 egui::CentralPanel::default()
                     .frame(page_frame(p))
                     .show(ui, |ui| {
-                        pages::column(ui, "overview", |ui| {
-                            pages::overview::page(ui, model, offered, p)
-                        })
+                        pages::column(ui, "overview", |ui| pages::overview::page(ui, model, p))
                     })
                     .inner
             }
@@ -484,22 +579,34 @@ impl AlloyApp {
     }
 
     fn dialog(&mut self, window: &egui::Context, p: Palette) -> Option<Act> {
-        let (Some(open), Some(dialog)) = (&self.open, &mut self.dialog) else {
-            return None;
-        };
+        let typing = self.is_typing();
+        let open = self.open.as_ref()?;
         let context = dialogs::Context {
             model: open.model(),
             pending: &open.pending,
+            plan: open.plan.as_ref(),
             error: self.refusal.as_deref(),
             p,
         };
-        dialogs::show(window, dialog, &context)
+        let act = self.dialog.as_mut().and_then(|dialog| dialogs::show(window, dialog, &context));
+        if self.closing == Closing::Asking {
+            return dialogs::closing(window, &context, typing);
+        }
+        act
     }
 
     /// One frame: take what the worker answered, then draw the window.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.receive();
         let window = ui.ctx().clone();
+        let quit =
+            window.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Q));
+        if quit {
+            window.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if window.input(|input| input.viewport().close_requested()) && !self.may_close() {
+            window.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         let theme = self.theme.resolve(&window);
         if Some(theme) != self.applied_theme {
             self.theme.apply(&window);
@@ -525,7 +632,7 @@ impl AlloyApp {
             enabled: self.open.is_some(),
             codebase: codebase.as_deref(),
             can_read_again: !self.busy(),
-            why_not: self.reading_would_lose().then_some(SAVE_FIRST),
+            why_not: (self.has_changes() || self.editing.is_some()).then_some(SAVE_FIRST),
         };
         let (asked, mut act) = templates::shell(ui, &shell, p, |ui, page| self.page(ui, page, p));
         if asked.read_again {
@@ -543,6 +650,10 @@ impl AlloyApp {
         if let Some(act) = act.or(answered) {
             self.handle(act);
             window.request_repaint();
+        }
+        if self.closing == Closing::Now {
+            self.closing = Closing::Told;
+            window.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
@@ -568,28 +679,20 @@ fn intents(
     ui: &mut egui::Ui,
     model: &DomainModel,
     browse: &mut Browse<IntentFilter, IntentView>,
-    mut editor: Editor,
+    editor: &mut Editor,
     p: Palette,
 ) -> Option<Act> {
     let shown = browse.rows(|filter| filter.apply(model.intent_rows())).to_vec();
     let chosen = list_panel("intent-list", p)
         .show(ui, |ui| {
-            pages::intents::list(
-                ui,
-                model,
-                &shown,
-                &mut browse.filter,
-                browse.chosen.as_ref(),
-                editor.offered,
-                p,
-            )
+            pages::intents::list(ui, model, &shown, &mut browse.filter, browse.chosen.as_ref(), p)
         })
         .inner;
     let asked = egui::CentralPanel::default()
         .frame(page_frame(p))
         .show(ui, |ui| {
             pages::column(ui, "intent-page", |ui| match &browse.view {
-                Some(view) => pages::intents::page(ui, view, &mut editor, p),
+                Some(view) => pages::intents::page(ui, view, editor, p),
                 None => {
                     molecules::heading(
                         ui,
@@ -609,28 +712,20 @@ fn knowledge(
     ui: &mut egui::Ui,
     model: &DomainModel,
     browse: &mut Browse<ClaimFilter, ClaimView>,
-    mut editor: Editor,
+    editor: &mut Editor,
     p: Palette,
 ) -> Option<Act> {
     let shown = browse.rows(|filter| filter.apply(model.claim_rows())).to_vec();
     let chosen = list_panel("claim-list", p)
         .show(ui, |ui| {
-            pages::knowledge::list(
-                ui,
-                model,
-                &shown,
-                &mut browse.filter,
-                browse.chosen.as_ref(),
-                editor.offered,
-                p,
-            )
+            pages::knowledge::list(ui, model, &shown, &mut browse.filter, browse.chosen.as_ref(), p)
         })
         .inner;
     let asked = egui::CentralPanel::default()
         .frame(page_frame(p))
         .show(ui, |ui| {
             pages::column(ui, "claim-page", |ui| match &browse.view {
-                Some(view) => pages::knowledge::page(ui, view, &mut editor, model, p),
+                Some(view) => pages::knowledge::page(ui, view, editor, p),
                 None => {
                     molecules::heading(
                         ui,

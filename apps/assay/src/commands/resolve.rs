@@ -18,7 +18,7 @@ pub fn run(common: &Common, apply: bool) -> Result<Answer> {
         .iter()
         .filter(|resolution| matches!(resolution.verdict, Verdict::Resolved(_)))
         .count();
-    let files = session.save(&draft, apply)?;
+    let files = session.save(&draft, apply)?.codebase;
     let json = json::report(
         "resolve",
         json!({

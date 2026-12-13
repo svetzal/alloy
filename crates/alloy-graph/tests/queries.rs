@@ -69,7 +69,7 @@ fn change_set_provenance_is_reachable_by_sparql() {
         Statement::parse(INTENT, TITLE, "\"Keep the core pure\"").unwrap(),
     );
     draft.note = "Shorter title".into();
-    store.commit(&draft).unwrap();
+    store.commit_to_journal(&draft).unwrap();
 
     assert!(ask(
         &store,
@@ -151,7 +151,7 @@ fn describing_a_resource_groups_statements_and_explains_where_each_came_from() {
             .unwrap(),
     );
     draft.note = "A comment".into();
-    store.commit(&draft).unwrap();
+    store.commit_to_journal(&draft).unwrap();
 
     let view = store.describe(&node(INTENT)).unwrap();
     assert_eq!(view.resource.label, "Isolate the functional core");
@@ -232,7 +232,7 @@ fn the_catalog_lists_resources_classes_with_subclasses_and_properties() {
     for statement in created {
         draft.stage_add(statement);
     }
-    store.commit(&draft).unwrap();
+    store.commit_to_journal(&draft).unwrap();
 
     let catalog = store.catalog().unwrap();
     let claim = catalog.classes.iter().find(|c| c.class.iri == vocab::k("Claim")).unwrap();
@@ -296,7 +296,7 @@ fn a_statement_held_by_two_graphs_matches_twice_in_the_union() {
     let mut store = build(&dir.path().join("journal.jsonl"), 1);
     let mut draft = Draft::default();
     draft.stage_add(Statement::parse(INTENT, TITLE, "\"Isolate the functional core\"").unwrap());
-    store.commit(&draft).unwrap();
+    store.commit_to_journal(&draft).unwrap();
     let count = |select: &str| {
         column(
             &store,

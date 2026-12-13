@@ -4,6 +4,8 @@
 //! intent stands the same way wherever it is looked at. Time, identifiers, the atlas
 //! revision and the author name are passed in through [`env::Environment`].
 pub mod catalogue;
+mod catalogue_files;
+mod disk;
 pub mod domain;
 pub mod ecosystems;
 pub mod edit;
@@ -12,6 +14,7 @@ pub mod error;
 pub mod git;
 pub mod journal;
 pub mod projection;
+mod record_text;
 pub mod repository;
 pub mod revision;
 pub mod statement;
@@ -25,7 +28,7 @@ pub use error::Error;
 pub use journal::ChangeSet;
 pub use revision::{Revision, Scope, TreeEntry};
 pub use statement::Statement;
-pub use store::{GraphStore, Inputs};
+pub use store::{GraphStore, Inputs, Written};
 
 /// RDF model types used in this crate's public interface.
 pub mod model {

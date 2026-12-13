@@ -1,5 +1,5 @@
-//! The Alloy desktop app: read a catalogue of intents, and decide about them in
-//! a codebase.
+//! The Alloy desktop app: read and edit a catalogue of intents, and decide about
+//! them in a codebase.
 //!
 //! This is a front end. `alloy-graph` says what the catalogue and the records
 //! mean, and `alloy-workbench` finds them, opens them and saves changes. What is
@@ -29,21 +29,6 @@ use alloy_workbench::{
 };
 use eframe::egui;
 
-/// Whether the window offers to change the catalogue: the intents and the claims
-/// that every codebase shares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CatalogueEdits {
-    /// The catalogue is only read. Nothing on screen offers to change it.
-    NotOffered,
-    /// Every change to an intent or a claim is offered where it is shown.
-    Offered,
-}
-
-/// The one place that says whether the app offers to change the catalogue. The
-/// library cannot write to the catalogue's files yet, so a change could be
-/// made and not saved.
-pub const CATALOGUE_EDITS: CatalogueEdits = CatalogueEdits::NotOffered;
-
 /// What opens the catalogue, with a codebase when there is one. It reads the
 /// catalogue's files as they are on disk, each time it is called.
 pub fn opener(places: Places, no_repo: bool) -> Opener {
@@ -66,12 +51,20 @@ pub fn run(open: Opener) -> anyhow::Result<()> {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1360.0, 860.0])
                 .with_min_inner_size([900.0, 560.0]),
+            // The menu that macOS gets by default has a Quit that ends the app at
+            // once. Without it the keys for Quit reach the app, which asks about
+            // unsaved changes.
+            #[cfg(target_os = "macos")]
+            event_loop_builder: Some(Box::new(|builder| {
+                use winit::platform::macos::EventLoopBuilderExtMacOS;
+                builder.with_default_menu(false);
+            })),
             ..Default::default()
         },
         Box::new(move |creation| {
             AlloyApp::dress(&creation.egui_ctx);
             let clock: Box<dyn Clock> = Box::new(SystemClock);
-            let (app, worker) = AlloyApp::new(open, clock, CATALOGUE_EDITS);
+            let (app, worker) = AlloyApp::new(open, clock);
             let window = creation.egui_ctx.clone();
             std::thread::spawn(move || worker.run(|| window.request_repaint()));
             Ok(Box::new(app))

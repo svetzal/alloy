@@ -40,10 +40,17 @@ pub(crate) const CARD_INSET: i8 = 14;
 pub(crate) const METER_WIDTH: f32 = 240.0;
 pub(crate) const METER_HEIGHT: f32 = 10.0;
 pub(crate) const DIALOG_WIDTH: f32 = 520.0;
+/// The height that a dialog with a long form leaves for its heading, its buttons
+/// and the edge of the window.
+pub(crate) const DIALOG_CHROME: f32 = 320.0;
+/// Most height of the list of changes in the save dialog.
+pub(crate) const SAVE_HEIGHT: f32 = 280.0;
 pub(crate) const TILE_WIDTH: f32 = 176.0;
 pub(crate) const STAT_TEXT: f32 = 30.0;
 /// Most sentences the unsaved changes bar lists before it counts the rest.
 pub(crate) const BAR_SENTENCES: usize = 3;
+/// How many files of each repository the unsaved changes bar names.
+pub(crate) const BAR_FILES: usize = 3;
 /// Most rows a section of the Overview lists before it links to the rest.
 pub(crate) const OVERVIEW_ROWS: usize = 6;
 /// Width of a filter choice in a list panel.
