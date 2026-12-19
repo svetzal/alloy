@@ -5,9 +5,9 @@ use alloy_graph::domain::{
 };
 use alloy_workbench::key;
 
-/// How many findings of one intent a list shows before it says how many more
-/// there are.
-const FINDINGS_SHOWN: usize = 5;
+/// How many findings of one intent, or places of one thing to judge, a list
+/// shows before it says how many more there are.
+pub const FINDINGS_SHOWN: usize = 5;
 
 /// How much of a finding a list shows. A check can quote a whole statement.
 const FINDING_WIDTH: usize = 120;

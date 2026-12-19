@@ -1,15 +1,17 @@
 //! `assay check`: run the checks, show what they found, and record it.
+mod text;
+
 use super::Answer;
 use crate::{
-    checks::{self, Progress, Runner, Selection},
+    checks::{self, Found, Progress, Runner, Selection, ToJudge},
     cli::CheckArgs,
     json,
-    words::{self, count, line},
+    words::{self, count},
 };
 use alloy_graph::{
     DomainModel,
     domain::{
-        Decision, LeftOut, Outcome, Standing,
+        Decision, Outcome, Standing,
         check::{self, Report, Run, Verdict},
     },
     ecosystems::{Project, of_all},
@@ -38,18 +40,6 @@ enum Group {
 }
 
 impl Group {
-    const ALL: [Self; 9] = [
-        Self::AdoptedNotHeld,
-        Self::AdoptedCouldNotTell,
-        Self::AdoptedNotChecked,
-        Self::UndecidedNotHeld,
-        Self::UndecidedCouldNotTell,
-        Self::UndecidedHeld,
-        Self::AdoptedHeld,
-        Self::DoesNotApply,
-        Self::SetAside,
-    ];
-
     /// The group of an intent that was checked.
     fn of(standing: &Standing, found: Outcome) -> Self {
         match (standing.stance, found) {
@@ -61,20 +51,6 @@ impl Group {
             (None, Outcome::NotBorneOut) => Self::UndecidedNotHeld,
             (None, Outcome::Undetermined) => Self::UndecidedCouldNotTell,
             (None, Outcome::BorneOut) => Self::UndecidedHeld,
-        }
-    }
-
-    fn heading(self) -> &'static str {
-        match self {
-            Self::AdoptedNotHeld => "Adopted, and not held",
-            Self::AdoptedCouldNotTell => "Adopted, and the check could not tell",
-            Self::AdoptedNotChecked => "Adopted, with no check for this codebase: nobody looked",
-            Self::UndecidedNotHeld => "Not decided, and not held",
-            Self::UndecidedCouldNotTell => "Not decided, and the check could not tell",
-            Self::UndecidedHeld => "Not decided, and held",
-            Self::AdoptedHeld => "Adopted, and held",
-            Self::DoesNotApply => "Does not apply here",
-            Self::SetAside => "Declined or put off, and checked because you named it",
         }
     }
 
@@ -100,6 +76,9 @@ struct Entry {
     gave_verdict: bool,
     /// How it stands with what was found recorded.
     after: Standing,
+    /// What the check leaves for a person to judge. It is of this run only, and
+    /// is not recorded: the note says it in prose.
+    to_judge: Vec<ToJudge>,
     /// The earlier observation, in a sentence.
     replaces: Option<String>,
     /// Why nobody looked, when nobody did.
@@ -130,7 +109,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     let selection = checks::select(&before.model, &projects, &args.intents)?;
     let progress = Progress::new(selection.checks.len());
     let at = Utc::now();
-    let reports = Runner {
+    let found = Runner {
         catalogue: &before.catalogue.folder,
         codebase: before.root()?,
         settings: &settings,
@@ -138,7 +117,8 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     }
     .run(&selection.checks, |done| progress.at(done));
     progress.finish();
-    let reports = reports?;
+    let found = found?;
+    let reports: Vec<Report> = found.iter().map(|found| found.report.clone()).collect();
 
     // What was found is recorded against the files that were looked at.
     let mut session = before.again()?;
@@ -159,7 +139,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
     let (draft, summary) = check::draft(&reports, &session.model, &run)?;
     let after = session.model.with_draft(&draft);
     let without_record = after.without_record(&projects);
-    let entries = entries(&session.model, &after, &reports, &selection);
+    let entries = entries(&session.model, &after, found, &selection);
     let declared = session.codebase()?.declared;
     let files = if declared {
         session.save(&draft, args.apply.apply)?.codebase
@@ -198,8 +178,7 @@ pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
         }),
     );
     let mut text = heading(&session, &projects, reports.len())?;
-    text.push_str(&list(&entries));
-    text.push_str(&left_out(&session.model, &selection));
+    text.push_str(&text::found(&entries, &selection.left_out, !args.intents.is_empty()));
     if !reports.is_empty() && declared {
         let what = format!(
             "{}, {} in place of an earlier one",
@@ -235,17 +214,18 @@ fn stands(model: &DomainModel) -> impl PartialEq {
 fn entries(
     before: &DomainModel,
     after: &DomainModel,
-    reports: &[Report],
+    found: Vec<Found>,
     selection: &Selection,
 ) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = reports
-        .iter()
-        .filter_map(|report| {
+    let mut entries: Vec<Entry> = found
+        .into_iter()
+        .filter_map(|Found { report, to_judge }| {
             let standing = after.standing(&report.intent)?;
             Some(Entry {
                 group: Group::of(&standing, report.verdict.outcome()),
                 gave_verdict: !matches!(report.verdict, Verdict::NoVerdict(_)),
                 after: standing,
+                to_judge,
                 replaces: before
                     .standing(&report.intent)
                     .and_then(|standing| standing.observation)
@@ -259,6 +239,7 @@ fn entries(
             group: Group::AdoptedNotChecked,
             gave_verdict: false,
             after: after.standing(intent)?,
+            to_judge: vec![],
             replaces: None,
             why: Some(why.clone()),
         })
@@ -275,11 +256,23 @@ fn entry_json(entry: &Entry) -> Value {
             Some(why) => fields.insert("why".into(), why.as_str().into()),
             None => {
                 fields.insert("gave_verdict".into(), entry.gave_verdict.into());
+                fields
+                    .insert("to_judge".into(), entry.to_judge.iter().map(to_judge_json).collect());
                 fields.insert("replaces".into(), json!(entry.replaces))
             }
         };
     }
     value
+}
+
+fn to_judge_json(item: &ToJudge) -> Value {
+    json!({
+        "text": item.text,
+        "locations": item.locations.iter().map(|location| json!({
+            "path": location.path,
+            "line": location.line,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 fn heading(session: &Session, projects: &[Project], checked: usize) -> Result<String> {
@@ -314,70 +307,4 @@ fn heading(session: &Session, projects: &[Project], checked: usize) -> Result<St
         place(codebase.revision.as_ref()),
         place(session.model.context().atlas_revision.as_ref()),
     ))
-}
-
-fn list(entries: &[Entry]) -> String {
-    let mut text = String::new();
-    for group in Group::ALL {
-        let of_group: Vec<&Entry> = entries.iter().filter(|entry| entry.group == group).collect();
-        if of_group.is_empty() {
-            continue;
-        }
-        text.push_str(&format!("\n{} ({})\n", group.heading(), of_group.len()));
-        for entry in of_group {
-            text.push_str(&one(entry));
-        }
-    }
-    text
-}
-
-fn one(entry: &Entry) -> String {
-    let standing = &entry.after;
-    let mut text = words::heading(standing);
-    let observation = standing.observation.as_ref();
-    if let Some(why) = &entry.why {
-        text.push_str(&line(why));
-        // A person may have looked, or a tool that no longer does.
-        if let Some(observation) = observation {
-            text.push_str(&line(&format!("Earlier: {}", observation.sentence())));
-        }
-        return text;
-    }
-    let Some(observation) = observation else {
-        return text;
-    };
-    let settled = matches!(entry.group, Group::AdoptedHeld | Group::UndecidedHeld);
-    if let Some(note) = observation.note.as_ref().filter(|_| !settled) {
-        text.push_str(&line(&if entry.gave_verdict {
-            note.clone()
-        } else {
-            format!("No verdict. {note}")
-        }));
-    }
-    if let Some(measures) = observation.measures_brief().filter(|_| !settled) {
-        text.push_str(&line(&format!("Counted {measures}.")));
-    }
-    for finding in words::findings(observation, false) {
-        text.push_str(&line(&format!("  {finding}")));
-    }
-    if let Some(replaces) = &entry.replaces {
-        text.push_str(&line(&format!("Replaces: {replaces}")));
-    }
-    text
-}
-
-fn left_out(model: &DomainModel, selection: &Selection) -> String {
-    if selection.left_out.is_empty() {
-        return String::new();
-    }
-    let mut text = format!("\nNot checked ({})\n", selection.left_out.len());
-    for (intent, why) in &selection.left_out {
-        let why = match why {
-            LeftOut::Declined => "This codebase decided against it.",
-            LeftOut::Deferred => "Put off for later.",
-            LeftOut::DoesNotApply => "A person found that it does not apply here.",
-        };
-        text.push_str(&format!("  {}\n    {}\n    {why}\n", model.title(intent), key(intent)));
-    }
-    text
 }

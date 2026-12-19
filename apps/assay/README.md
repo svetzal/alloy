@@ -68,23 +68,54 @@ runs every check for the ecosystems of the codebase, on each
 declined or put off, and those that a person said do not apply. An intent you name
 is always checked.
 
-The report starts with what matters most: what was adopted and is not held, then
-what was adopted and could not be told, then what was adopted and has no check
-for this codebase. Nobody looked at those last ones, and the report says so.
+The report starts with what matters most, each with its details:
+
+1. What was adopted and is not held.
+2. What was adopted and whose check gave no verdict.
+3. What was adopted and has no check for this codebase. Nobody looked at those, and
+   the report says so.
+4. What is not decided and is not held, and then what is not decided and whose check
+   gave no verdict.
+
+The other intents are only counted. Then come the places that a person has to judge:
+
+```text
+Nothing was found wrong in 8 adopted intents. 3 are held. For the other 5, a check can look for faults but cannot show that they are held.
+Nothing was found wrong in 14 undecided intents, and 4 of them are held. To see which, run `assay check --json`.
+2 intents do not apply here.
+Not checked: 1 declined, 1 put off.
+
+For a person to judge (1)
+  Bound every input
+    team/rust/bound-every-input
+    Does something limit the size of this input?
+      src/read.rs:14
+      src/read.rs:52
+```
+
+A check names such a place when it is no fault in itself, and the code does not show
+whether it is all right. The number is how many intents have any. The list shows up to
+five places for each question. Name the intent to see all of them.
+
+When you name intents, the report tells everything about each: what the check saw, what
+it counted, every place to judge and the earlier observation that this one replaces.
 
 Checks run side by side. One that takes longer than `--timeout` seconds (120
 when you do not say) is stopped with everything it started.
 
-"Could not tell" has two meanings, and `check` shows which it is:
+"Could not tell" in the records and the JSON has two meanings, and `check` shows
+which it is:
 
 - The check did its work, found nothing wrong, and cannot show that the code
-  holds the intent. The note is what it saw. Its measures are kept.
+  holds the intent. The report says that nothing was found wrong. The note is what
+  the check saw. Its measures are kept.
 - The check gave no verdict: it failed, ran out of time, needs a setting, or
   printed something that is not an answer. The report says "No verdict" and the
   reason. Only this one changes the exit code.
 
 The records keep both in the same way, so `assay status` shows both under "Needs
-attention".
+attention". The places to judge are not recorded. They belong to the run, and the note
+says the same in words.
 
 Full paths on your computer are taken out of what a check says before it is
 shown or recorded.
@@ -155,7 +186,8 @@ one project.
 | 2 | The check of an adopted intent gave no verdict, or the command failed |
 
 A check that found nothing wrong, and cannot show that the intent is held, gave
-a verdict, so the code is 0. Read the report to see which intents are held.
+a verdict, so the code is 0. The report says how many intents are held, and the JSON
+says which.
 
 When one adopted intent is not held and the check of another gave no verdict,
 the code is 1. An intent that the codebase has not adopted never changes the
@@ -382,6 +414,7 @@ Each intent has:
 | `expectations`, `paths` | This codebase's own terms |
 | `observation` | `found`, `by`, `at`, `revision`, `catalogue_revision`, `required`, `note`, `measures`, `findings`, `doubts` and `pointer_notes`, or `null` |
 | `gave_verdict` | In `check` only. False when the check failed, ran out of time, needs a setting or gave no valid answer |
+| `to_judge` | In `check` only. What a person has to judge: each with `text` and `locations`, which have a `path` from the root of the codebase and a `line` or `null`. It is the whole list, and empty when there is nothing to judge |
 | `replaces` | In `check` only. The earlier observation in a sentence, or `null` |
 
 `standing` is `held`, `held_undecided`, `not_held`, `drifted`, `could_not_tell`,

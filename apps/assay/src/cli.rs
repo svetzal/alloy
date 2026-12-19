@@ -153,12 +153,17 @@ Examples:
   assay check --apply
   assay check --json | jq '.intents[] | select(.group == \"adopted_not_held\")'
 
+Without names, the report tells in full what is not held, what nothing checks and
+which checks gave no verdict. It counts the other intents, and then lists the places
+that only a person can judge. Name an intent, or add --json, to see everything.
+
 Exit codes:
   0  no adopted intent was found not held, and each check of one gave a verdict
   1  an adopted intent is not held
   2  the check of an adopted intent gave no verdict, or the run itself failed
 A check that finds nothing wrong, and cannot show that the intent is held, gave
-a verdict. The intent is shown as \"could not tell\" and the exit code stays 0.
+a verdict. The report says that nothing was found wrong, never that the intent is
+held, and the exit code stays 0.
 An intent that this codebase has not adopted never changes the exit code."
 )]
 pub struct CheckArgs {

@@ -36,6 +36,7 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 | `src/checks.rs` | Which checks run, and what their answers mean |
 | `src/process.rs` | One program, its time limit and its output |
 | `src/commands/` | One module for each command, or for a few of one kind |
+| `src/commands/check/text.rs` | What `assay check` says to a person, from plain data |
 | `src/json.rs`, `src/words.rs` | What every command prints |
 | `tests/cli.rs` | What the program does, run as a person runs it |
 | `tests/validate.rs` | What `assay validate` finds, in temporary catalogues |
@@ -47,6 +48,11 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   writes only with `--apply`.
 - **Standard output carries the answer, standard error carries notices.**
 - **An error says what to do next.**
+- **Never say "held" when a check only found no fault.** Say that nothing was found
+  wrong, and keep a check that gave no verdict apart from both.
+- **What a check leaves for a person to judge is shown and not recorded.** It stays in
+  `Found` in `src/checks.rs`, beside the report that the library records. Recording it
+  needs new vocabulary, which Stacey Vetzal has to approve.
 - **Other tools rely on these:** the JSON (`VERSION` in `src/json.rs`), the exit
   codes, `assay.toml`, and the protocol for running a check, which the
   catalogue's `checks/README.md` describes. Add to them. When one must break,

@@ -151,6 +151,44 @@ pub struct Runner<'a> {
     pub timeout: Duration,
 }
 
+/// Something in the code that is no fault, and that only a person can settle.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ToJudge {
+    /// What there is to judge.
+    pub text: String,
+    /// Where it is.
+    #[serde(default)]
+    pub locations: Vec<Location>,
+}
+
+/// What a run found about one intent: the report to record, and what is shown
+/// beside it and not recorded.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    /// What is recorded.
+    pub report: Report,
+    /// What a person has to judge. Empty unless the check found no fault.
+    pub to_judge: Vec<ToJudge>,
+}
+
+impl Found {
+    /// Only a check that found no fault can leave something to judge. From any
+    /// other verdict it is ignored.
+    fn new(report: Report, to_judge: Vec<ToJudge>) -> Self {
+        let to_judge = match report.verdict {
+            Verdict::FoundNoFault => to_judge,
+            _ => vec![],
+        };
+        Self { report, to_judge }
+    }
+
+    /// What two checks of one intent found, as [`Report::and`] puts it together.
+    fn and(mut self, other: Self) -> Self {
+        self.to_judge.extend(other.to_judge);
+        Self::new(self.report.and(other.report), self.to_judge)
+    }
+}
+
 /// What a check prints.
 #[derive(Debug, Deserialize)]
 struct Answer {
@@ -165,6 +203,8 @@ struct Answer {
     evidence: Vec<String>,
     #[serde(default)]
     locations: Vec<Location>,
+    #[serde(default)]
+    to_judge: Vec<ToJudge>,
 }
 
 fn stated<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<bool>>, D::Error> {
@@ -189,16 +229,16 @@ impl Answer {
     }
 }
 
-/// Put together the reports with the same key, where the first of them is.
-fn merged<K: PartialEq>(reports: impl IntoIterator<Item = (K, Report)>) -> Vec<(K, Report)> {
-    let mut merged: Vec<(K, Report)> = vec![];
-    for (key, report) in reports {
+/// Put together what was found with the same key, where the first of them is.
+fn merged<K: PartialEq>(all: impl IntoIterator<Item = (K, Found)>) -> Vec<(K, Found)> {
+    let mut merged: Vec<(K, Found)> = vec![];
+    for (key, found) in all {
         match merged.iter().position(|(earlier, _)| *earlier == key) {
             Some(at) => {
                 let (key, earlier) = merged.remove(at);
-                merged.insert(at, (key, earlier.and(report)));
+                merged.insert(at, (key, earlier.and(found)));
             }
-            None => merged.push((key, report)),
+            None => merged.push((key, found)),
         }
     }
     merged
@@ -220,33 +260,58 @@ fn naming(mut report: Report, project: &Project) -> Report {
     report
 }
 
-/// One report for each intent, from one for each check. What is said about a
-/// project below the root names its folder, and so does what is said about the
-/// root when the intent was checked elsewhere too.
-fn by_intent(checks: &[Check], reports: Vec<Report>) -> Vec<Report> {
+/// What was found about each intent, from what each check found. What is said
+/// about a project below the root names its folder, and so does what is said
+/// about the root when the intent was checked elsewhere too.
+fn by_intent(checks: &[Check], found: Vec<Found>) -> Vec<Found> {
     let of_projects = merged(
         checks
             .iter()
-            .zip(reports)
-            .map(|(check, report)| ((&check.intent, &check.project), report)),
+            .zip(found)
+            .map(|(check, found)| ((&check.intent, &check.project), found)),
     );
     let checked: Vec<&NamedNode> = of_projects.iter().map(|((intent, _), _)| *intent).collect();
-    let named = of_projects.into_iter().map(|((intent, project), report)| {
+    let named = of_projects.into_iter().map(|((intent, project), mut found)| {
         let once = checked.iter().filter(|other| **other == intent).count() == 1;
-        let report = if project.is_root() && once {
-            report
-        } else {
-            naming(report, project)
-        };
-        (intent, report)
+        if !(project.is_root() && once) {
+            found.report = naming(found.report, project);
+        }
+        (intent, found)
     });
-    merged(named).into_iter().map(|(_, report)| report).collect()
+    merged(named).into_iter().map(|(_, found)| found).collect()
+}
+
+/// Make the places in an answer relative to the root of the codebase. They are
+/// the paths of its locations and of what it leaves to judge, and the `where`
+/// of its signal items, which are read as places. A path inside a sentence is
+/// left as it is.
+fn place_from_root(answer: &mut Value, workspace: &Path, codebase: &Path) {
+    let of_list = |list: &mut Value, field: &str| {
+        for item in list.as_array_mut().into_iter().flatten() {
+            if let Some(Value::String(place)) = item.get_mut(field)
+                && let Ok(inside) = workspace.join(&*place).strip_prefix(codebase)
+            {
+                *place = inside.to_string_lossy().into_owned();
+            }
+        }
+    };
+    if let Some(locations) = answer.get_mut("locations") {
+        of_list(locations, "path");
+    }
+    let to_judge = answer.get_mut("to_judge").and_then(Value::as_array_mut);
+    for locations in to_judge.into_iter().flatten().filter_map(|item| item.get_mut("locations")) {
+        of_list(locations, "path");
+    }
+    let signals = answer.get_mut("signals").and_then(Value::as_object_mut);
+    for signal in signals.into_iter().flat_map(Map::values_mut) {
+        of_list(signal, WHERE);
+    }
 }
 
 impl Runner<'_> {
-    /// Run checks side by side, and give one report for each intent in the
+    /// Run checks side by side, and give what was found about each intent in the
     /// order of the checks. `done` is told how many have finished.
-    pub fn run(&self, checks: &[Check], done: impl Fn(usize) + Sync) -> Result<Vec<Report>> {
+    pub fn run(&self, checks: &[Check], done: impl Fn(usize) + Sync) -> Result<Vec<Found>> {
         let folder = tempfile::tempdir().context("a temporary folder cannot be made")?;
         let mut files = vec![];
         for (index, check) in checks.iter().enumerate() {
@@ -256,7 +321,7 @@ impl Runner<'_> {
             files.push(file);
         }
         let (next, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let reports = Mutex::new(vec![]);
+        let found = Mutex::new(vec![]);
         let workers = thread::available_parallelism().map_or(1, usize::from).min(checks.len());
         thread::scope(|scope| {
             for _ in 0..workers {
@@ -266,22 +331,22 @@ impl Runner<'_> {
                         let Some((check, file)) = checks.get(index).zip(files.get(index)) else {
                             break;
                         };
-                        let report = self.one(check, file);
-                        if let Ok(mut reports) = reports.lock() {
-                            reports.push((index, report));
+                        let one = self.one(check, file);
+                        if let Ok(mut found) = found.lock() {
+                            found.push((index, one));
                         }
                         done(finished.fetch_add(1, Ordering::Relaxed) + 1);
                     }
                 });
             }
         });
-        let mut reports =
-            reports.into_inner().map_err(|_| anyhow::anyhow!("a check could not be run"))?;
-        reports.sort_by_key(|(index, _)| *index);
-        Ok(by_intent(checks, reports.into_iter().map(|(_, report)| report).collect()))
+        let mut found =
+            found.into_inner().map_err(|_| anyhow::anyhow!("a check could not be run"))?;
+        found.sort_by_key(|(index, _)| *index);
+        Ok(by_intent(checks, found.into_iter().map(|(_, one)| one).collect()))
     }
 
-    fn one(&self, check: &Check, settings: &Path) -> Report {
+    fn one(&self, check: &Check, settings: &Path) -> Found {
         let report = |verdict| Report {
             intent: check.intent.clone(),
             answers: Some(check.answers.clone()),
@@ -294,13 +359,16 @@ impl Runner<'_> {
         let answer =
             self.answer(check, settings).and_then(|answer| Ok((answer.verdict()?, answer)));
         match answer {
-            Ok((verdict, answer)) => Report {
-                evidence: answer.evidence,
-                signals: answer.signals,
-                locations: answer.locations,
-                ..report(verdict)
-            },
-            Err(reason) => report(Verdict::NoVerdict(reason)),
+            Ok((verdict, answer)) => Found::new(
+                Report {
+                    evidence: answer.evidence,
+                    signals: answer.signals,
+                    locations: answer.locations,
+                    ..report(verdict)
+                },
+                answer.to_judge,
+            ),
+            Err(reason) => Found::new(report(Verdict::NoVerdict(reason)), vec![]),
         }
     }
 
@@ -363,7 +431,7 @@ impl Runner<'_> {
         let garbage =
             |error: serde_json::Error| format!("The check did not print a verdict: {error}");
         let mut answer: Value = serde_json::from_slice(&output).map_err(garbage)?;
-        self.place_from_root(&mut answer, &workspace);
+        place_from_root(&mut answer, &workspace, self.codebase);
         every_text(&mut answer, &plain);
         serde_json::from_value(answer).map_err(garbage)
     }
@@ -372,28 +440,6 @@ impl Runner<'_> {
     fn workspace(&self, project: &Project) -> PathBuf {
         // Joining an empty path would add a separator at the end.
         self.codebase.iter().chain(&project.folder).collect()
-    }
-
-    /// Make the places in an answer relative to the root of the codebase. They
-    /// are the paths of its locations and the `where` of its signal items,
-    /// which are read as places. A path inside a sentence is left as it is.
-    fn place_from_root(&self, answer: &mut Value, workspace: &Path) {
-        let of_list = |list: &mut Value, field: &str| {
-            for item in list.as_array_mut().into_iter().flatten() {
-                if let Some(Value::String(place)) = item.get_mut(field)
-                    && let Ok(inside) = workspace.join(&*place).strip_prefix(self.codebase)
-                {
-                    *place = inside.to_string_lossy().into_owned();
-                }
-            }
-        };
-        if let Some(locations) = answer.get_mut("locations") {
-            of_list(locations, "path");
-        }
-        let signals = answer.get_mut("signals").and_then(Value::as_object_mut);
-        for signal in signals.into_iter().flat_map(Map::values_mut) {
-            of_list(signal, WHERE);
-        }
     }
 
     /// Text without the full paths of this computer. What a check says is
@@ -508,6 +554,70 @@ mod tests {
             ),
         ] {
             assert_eq!(verdict(answer), expected, "{answer}");
+        }
+    }
+
+    #[test]
+    fn places_to_judge_are_told_from_the_root_of_the_codebase() {
+        let mut answer = serde_json::json!({
+            "to_judge": [
+                {"text": "See src/a.rs", "locations": [
+                    {"path": "src/a.rs", "line": 3},
+                    {"path": "/code/apps/price/src/b.rs"},
+                ]},
+                {"text": "No place"},
+            ],
+        });
+        place_from_root(&mut answer, Path::new("/code/apps/price"), Path::new("/code"));
+        assert_eq!(
+            answer["to_judge"],
+            serde_json::json!([
+                {"text": "See src/a.rs", "locations": [
+                    {"path": "apps/price/src/a.rs", "line": 3},
+                    {"path": "apps/price/src/b.rs"},
+                ]},
+                {"text": "No place"},
+            ])
+        );
+    }
+
+    #[test]
+    fn an_answer_need_not_leave_anything_to_judge() {
+        let answer: Answer =
+            serde_json::from_str(r#"{"applicable": true, "followed": null}"#).unwrap();
+        assert_eq!(answer.to_judge, []);
+    }
+
+    #[test]
+    fn what_is_to_judge_is_kept_only_while_no_fault_is_found() {
+        let found = |verdict, text: &str| {
+            let report = Report {
+                intent: NamedNode::new("urn:test:intent").unwrap(),
+                answers: None,
+                required: None,
+                verdict,
+                evidence: vec![],
+                signals: Map::new(),
+                locations: vec![],
+            };
+            let to_judge = ToJudge {
+                text: text.into(),
+                locations: vec![],
+            };
+            Found::new(report, vec![to_judge])
+        };
+        let texts = |found: Found| -> Vec<String> {
+            found.to_judge.into_iter().map(|item| item.text).collect()
+        };
+        let no_fault = |text| found(Verdict::FoundNoFault, text);
+        assert_eq!(texts(no_fault("a").and(no_fault("b"))), ["a", "b"]);
+        for other in [Verdict::Held, Verdict::DoesNotApply] {
+            assert!(texts(found(other.clone(), "b")).is_empty(), "{other:?}");
+            assert_eq!(texts(found(other.clone(), "b").and(no_fault("a"))), ["a"], "{other:?}");
+        }
+        // Like the evidence, it goes when the other check decides.
+        for other in [Verdict::NotHeld, Verdict::NoVerdict("It failed".into())] {
+            assert!(texts(no_fault("a").and(found(other.clone(), "b"))).is_empty(), "{other:?}");
         }
     }
 

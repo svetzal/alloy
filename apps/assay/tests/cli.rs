@@ -263,8 +263,19 @@ fn a_run_shows_first_what_was_adopted_and_is_not_held() {
 
     let text = said(&world.run(&["check"]).stdout);
     let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("no {words} in {text}"));
-    assert!(at("Adopted, and not held (1)") < at("Adopted, and the check could not tell (1)"));
-    assert!(at("nobody looked (1)\n  Have no check") < at("Not decided, and held"));
+    assert!(at("Adopted, and not held (1)") < at("Adopted, and the check gave no verdict (1)"));
+    assert!(
+        at("nobody looked (1)\n  Have no check")
+            < at("Not decided, and the check gave no verdict (2)")
+    );
+    assert!(
+        at("Not decided, and the check gave no verdict (2)")
+            < at(
+                "\n\n1 other adopted intent is held.\n2 other undecided intents are held. To see which, run `assay check --json`.\n1 intent does not apply here.\n\n"
+            )
+    );
+    // What is held is only counted.
+    assert!(!text.contains("team/rust/passes"), "{text}");
     assert!(text.contains("The catalogue has no check for it."));
     assert!(text.contains("src/main.rs:3  print macro: println"));
 }
@@ -318,7 +329,7 @@ fn a_check_that_finds_no_fault_could_not_tell_and_does_not_fail_the_run() {
     let text = world.ok(&["check", "no-fault"]);
     assert!(
         text.contains(&format!(
-            "Adopted, and the check could not tell (1)\n  The team/rust/no-fault intent\n    team/rust/no-fault\n    {note}\n    Counted files read: 12.\n"
+            "Adopted, and nothing was found wrong (1)\n  The team/rust/no-fault intent\n    team/rust/no-fault\n    {note}\n    Counted files read: 12.\n"
         )),
         "{text}"
     );
@@ -336,6 +347,66 @@ fn a_check_that_finds_no_fault_could_not_tell_and_does_not_fail_the_run() {
     assert_eq!(entry(&report, "team/rust/crashes")["gave_verdict"], false);
     let text = said(&world.run(&["check"]).stdout);
     assert!(text.contains("    No verdict. KeyError: no pattern"), "{text}");
+    assert!(
+        text.contains("\nNothing was found wrong in 1 other adopted intent. A check can look for faults in it but cannot show that it is held.\n"),
+        "{text}"
+    );
+    assert!(!text.contains("team/rust/no-fault"), "{text}");
+}
+
+#[test]
+fn what_a_person_has_to_judge_is_shown_with_its_places_and_not_recorded() {
+    let world = World::described();
+    world.move_to(&["apps/price"]);
+    world.teach_script(
+        "asks",
+        r#"cat <<VERDICT
+{
+  "applicable": true, "followed": null, "evidence": ["No fault was found"],
+  "to_judge": [{ "text": "Is this input bounded?", "locations": [
+    { "path": "$2/src/a.rs", "line": 1 }, { "path": "src/a.rs", "line": 2 },
+    { "path": "src/a.rs", "line": 3 }, { "path": "src/a.rs", "line": 4 },
+    { "path": "src/a.rs", "line": 5 }, { "path": "src/b.rs" }
+  ]}]
+}
+VERDICT"#,
+    );
+    let (_, report) = world.json(&["check", "--apply"]);
+    let place = |path: &str, line: Option<u32>| serde_json::json!({"path": path, "line": line});
+    let mut places: Vec<Value> =
+        (1..=5).map(|line| place("apps/price/src/a.rs", Some(line))).collect();
+    places.push(place("apps/price/src/b.rs", None));
+    assert_eq!(
+        entry(&report, "team/rust/asks")["to_judge"],
+        serde_json::json!([{"text": "Is this input bounded?", "locations": places}])
+    );
+    assert_eq!(entry(&report, "team/rust/passes")["to_judge"], serde_json::json!([]));
+    assert!(!world.records().contains("Is this input bounded?"));
+
+    let text = world.ok(&["check"]);
+    assert!(
+        text.contains(
+            "
+For a person to judge (1)
+  The team/rust/asks intent
+    team/rust/asks
+    Is this input bounded?
+      apps/price/src/a.rs:1
+      apps/price/src/a.rs:2
+      apps/price/src/a.rs:3
+      apps/price/src/a.rs:4
+      apps/price/src/a.rs:5
+      and 1 more. To see all of them, run `assay check team/rust/asks`.
+
+"
+        ),
+        "{text}"
+    );
+    let text = world.ok(&["check", "team/rust/asks"]);
+    assert!(
+        text.contains("      apps/price/src/a.rs:5\n      apps/price/src/b.rs\n"),
+        "{text}"
+    );
 }
 
 #[test]
