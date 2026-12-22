@@ -1230,6 +1230,74 @@ fn rules_of_credo_are_looked_for_in_the_files_that_credo_puts_together() {
 }
 
 #[test]
+fn rules_of_biome_are_looked_for_in_its_settings_and_in_the_scripts_of_a_package() {
+    let world = World::described();
+    let ecosystems = world.catalogue().join("ecosystems.toml");
+    let known = fs::read_to_string(&ecosystems).unwrap();
+    let typescript = "\n[typescript]\nsignatures = [{ file = \"tsconfig.json\" }]\n";
+    fs::write(&ecosystems, known + typescript).unwrap();
+    let rule = "suspicious/noExplicitAny";
+    let evidence = format!(
+        "evidence = [{{ type = \"lint\", language = \"typescript\", tool = \"biome\", rules = [\"{rule}\"] }}]"
+    );
+    world.teach(&[("team/typescript/any", &evidence)]);
+    world.write("web/tsconfig.json", "{}");
+    world.write("web/package.json", "{\"scripts\": {\"lint\": \"biome check .\"}}");
+    let look = |expected: &str| {
+        let (_, report) = world.json(&["check", "any", "--apply"]);
+        let any = entry(&report, "team/typescript/any").clone();
+        assert_eq!(any["observation"]["found"], expected);
+        any
+    };
+    let any = look("not_held");
+    assert_eq!(
+        any["observation"]["findings"],
+        serde_json::json!([{"kind": "missing dependency", "value": "@biomejs/biome", "path": "web/package.json", "line": null, "detail": null}])
+    );
+
+    // The file it extends has a name of its own, and a folder that is hidden.
+    let level = |level: &str| {
+        format!(
+            "{{\"linter\": {{\"rules\": {{\"suspicious\": {{\"noExplicitAny\": \"{level}\"}}}}}}}}"
+        )
+    };
+    world.write("web/biome.jsonc", "{\"extends\": [\"../.config/shared.json\"]} // ours\n");
+    world.write(".config/shared.json", &level("off"));
+    let any = look("not_held");
+    assert_eq!(
+        any["observation"]["findings"],
+        serde_json::json!([{"kind": "disabled rule", "value": rule, "path": ".config/shared.json", "line": null, "detail": null}])
+    );
+
+    world.write(".config/shared.json", &level("warn"));
+    world.write(".github/workflows/ci.yml", "steps:\n  - run: bun run lint\n");
+    let any = look("could_not_tell");
+    assert_eq!(any["gave_verdict"], true);
+    assert_eq!(any["to_judge"].as_array().unwrap().len(), 1);
+    assert!(
+        any["to_judge"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Does a warning from Biome")
+    );
+    assert_eq!(
+        any["to_judge"][0]["locations"],
+        serde_json::json!([{"path": ".github/workflows/ci.yml", "line": 2}])
+    );
+
+    world.write(".config/shared.json", &level("error"));
+    assert_eq!(look("could_not_tell")["to_judge"], serde_json::json!([]));
+
+    world.write("web/biome.jsonc", "{\"extends\": [\"@acme/lint/biome\"]}");
+    let any = look("could_not_tell");
+    assert_eq!(any["gave_verdict"], false);
+    assert_eq!(
+        any["observation"]["note"],
+        "In web: web/biome.jsonc cannot be used: it extends '@acme/lint/biome', which is no file of the codebase. What is in a package cannot be read."
+    );
+}
+
+#[test]
 fn a_linter_that_assay_cannot_read_gives_no_verdict() {
     let world = World::described();
     teach_rules(&world, "lint", "rubocop", &["Lint/Debugger"]);
@@ -1237,7 +1305,7 @@ fn a_linter_that_assay_cannot_read_gives_no_verdict() {
     assert_eq!(entry(&report, "team/rust/lint")["gave_verdict"], false);
     assert_eq!(
         note(&report, "team/rust/lint"),
-        "assay cannot read the settings of 'rubocop'. It can read those of: clippy, credo."
+        "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo."
     );
 }
 

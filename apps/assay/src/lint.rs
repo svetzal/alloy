@@ -4,8 +4,9 @@
 //! the rules on, and it leaves to a person what settings cannot show. It reads
 //! the files, and hands their texts to the module of the linter, which decides.
 //!
-//! To read the settings of another linter, add a module beside [`clippy`] and
-//! [`credo`], and an arm to [`Linters::look`].
+//! To read the settings of another linter, add a module beside [`biome`],
+//! [`clippy`] and [`credo`], and an arm to [`Linters::look`].
+mod biome;
 mod clippy;
 mod credo;
 
@@ -21,7 +22,7 @@ use std::{
 };
 
 /// The linters whose settings can be read, by the names that intents use.
-const KNOWN: [&str; 2] = [clippy::NAME, credo::NAME];
+const KNOWN: [&str; 3] = [biome::NAME, clippy::NAME, credo::NAME];
 
 /// The folder of the workflows of GitHub Actions.
 const WORKFLOWS: &str = ".github/workflows";
@@ -98,12 +99,15 @@ fn commands(files: &[File]) -> impl Iterator<Item = (Location, &str)> {
         .filter(|(_, line)| !line.starts_with('#'))
 }
 
-/// Files of one name, read when they are first asked for.
+/// Files of some names, read when they are first asked for.
 type Texts = OnceLock<Result<Vec<File>, String>>;
 
 /// Reads the settings of linters in one codebase, each file once.
 pub struct Linters<'a> {
     codebase: &'a Path,
+    biome_settings: Texts,
+    biome_extended: OnceLock<Vec<File>>,
+    packages: Texts,
     manifests: Texts,
     credo_settings: Texts,
     mix_projects: Texts,
@@ -115,6 +119,9 @@ impl<'a> Linters<'a> {
     pub fn of(codebase: &'a Path) -> Self {
         Self {
             codebase,
+            biome_settings: Texts::new(),
+            biome_extended: OnceLock::new(),
+            packages: Texts::new(),
             manifests: Texts::new(),
             credo_settings: Texts::new(),
             mix_projects: Texts::new(),
@@ -134,13 +141,23 @@ impl<'a> Linters<'a> {
             return Err(format!("The catalogue names a rule of {tool} that has no name"));
         }
         match tool {
+            biome::NAME => {
+                let settings = self.every(&self.biome_settings, &biome::SETTINGS)?;
+                let packages = self.every(&self.packages, &[biome::PACKAGE])?;
+                // These can have any name, so they are read by their paths.
+                let extended = self.biome_extended.get_or_init(|| {
+                    let paths = biome::extended(settings).into_iter();
+                    paths.map(|path| File::read(self.codebase, path)).collect()
+                });
+                biome::look(rules, &project.folder, settings, extended, packages, self.gates())
+            }
             clippy::NAME => {
-                let manifests = self.every(&self.manifests, clippy::MANIFEST)?;
+                let manifests = self.every(&self.manifests, &[clippy::MANIFEST])?;
                 clippy::look(rules, &project.folder, manifests, self.gates())
             }
             credo::NAME => {
-                let settings = self.every(&self.credo_settings, credo::SETTINGS)?;
-                let mixes = self.every(&self.mix_projects, credo::PROJECT)?;
+                let settings = self.every(&self.credo_settings, &[credo::SETTINGS])?;
+                let mixes = self.every(&self.mix_projects, &[credo::PROJECT])?;
                 credo::look(rules, &project.folder, settings, mixes, self.gates())
             }
             other => Err(format!(
@@ -150,13 +167,17 @@ impl<'a> Linters<'a> {
         }
     }
 
-    /// Every file of this name in the codebase.
-    fn every<'t>(&self, texts: &'t Texts, name: &str) -> Result<&'t [File], String> {
+    /// Every file with one of these names in the codebase.
+    fn every<'t>(&self, texts: &'t Texts, names: &[&str]) -> Result<&'t [File], String> {
         texts
             .get_or_init(|| {
-                let paths = ecosystems::files_named(self.codebase, name)
-                    .map_err(|_| "The folders of the codebase cannot be read".to_owned())?;
-                Ok(paths.into_iter().map(|path| File::read(self.codebase, path)).collect())
+                let mut files = vec![];
+                for name in names {
+                    let paths = ecosystems::files_named(self.codebase, name)
+                        .map_err(|_| "The folders of the codebase cannot be read".to_owned())?;
+                    files.extend(paths.into_iter().map(|path| File::read(self.codebase, path)));
+                }
+                Ok(files)
             })
             .as_deref()
             .map_err(Clone::clone)
@@ -194,7 +215,7 @@ mod tests {
     fn a_linter_that_cannot_be_read_is_named_beside_those_that_can() {
         assert_eq!(
             reason("rubocop", "Lint/Debugger"),
-            "assay cannot read the settings of 'rubocop'. It can read those of: clippy, credo"
+            "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo"
         );
     }
 

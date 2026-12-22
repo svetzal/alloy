@@ -40,7 +40,8 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 | `src/cli.rs` | Commands, options and help |
 | `src/checks.rs` | Which checks run, and what their answers mean |
 | `src/lint.rs` | Reads the files with the settings of a linter, and hands their texts on |
-| `src/lint/clippy.rs` | What the settings of Clippy say about a rule, from texts alone |
+| `src/lint/biome.rs` | What the settings of Biome and the scripts of a `package.json` say about a rule, from texts alone |
+| `src/lint/clippy.rs` | The same for the settings of Clippy |
 | `src/lint/credo.rs` | The same for Credo, whose settings are Elixir code that is parsed and never run |
 | `src/process.rs` | One program, its time limit and its output |
 | `src/commands/` | One module for each command, or for a few of one kind |
@@ -63,7 +64,8 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 - **A rule counts as on only when a file names it.** Which rules a group of Clippy
   holds, and which checks Credo has on by default, change with their versions. A group
   is not read, so a rule that only a group sets is a fault. A check that is left to the
-  defaults of Credo is not a fault, and a person is asked to name it.
+  defaults of Credo, or to a preset or a group of Biome, is not a fault, and a person is
+  asked to name it.
 - **What would need code to run gives no verdict.** `.credo.exs` is Elixir. Read only
   what is written out in full, with the parser, and say which line cannot be read.
 - **Another linter is one module in `src/lint/` and one arm in `Linters::look`.** The

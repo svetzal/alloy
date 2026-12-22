@@ -177,8 +177,8 @@ An entry is such a check when it has `tool` and `rules`. Its `type` can be any w
 
 `assay` reads the settings of the codebase to see whether they switch the rules on. It
 never runs the linter and never builds the code. It can read the settings of
-[`clippy`](#clippy) and [`credo`](#credo). Any other `tool` gives no verdict, and the
-report says which tools it can read.
+[`biome`](#biome), [`clippy`](#clippy) and [`credo`](#credo). Any other `tool` gives no
+verdict, and the report says which tools it can read.
 
 With the settings of a linter, `assay` never says "held". They do not show whether the
 code passes, or where the code switches a rule off. The best answer is that nothing was
@@ -190,6 +190,69 @@ codebase. It reads one line at a time, so it does not see a flag on the line aft
 it does not count a comment. When it finds no such line, it asks a person whether
 something runs the linter. That is never a fault, because the gate can be somewhere that
 `assay` does not look.
+
+#### Biome
+
+```toml
+evidence = [
+  { type = "lint", language = "typescript", tool = "biome", rules = ["suspicious/noExplicitAny"], description = "No type is any.", required = true },
+]
+```
+
+A rule is `group/rule`, as in the settings of Biome. A name in another form gives no
+verdict, and the reason says so.
+
+For `biome`, `assay` looks at the settings nearest to the folder of the project, in it or
+above it, and at those in every folder below it, but not in the folders that are
+[not looked in](#projects). It puts them together as Biome 2.5 does:
+
+- The settings are in `biome.json`, `biome.jsonc`, `.biome.json` or `.biome.jsonc`. When
+  a folder has more than one, the first of these counts.
+- Settings in a folder below others start from the defaults of Biome. With
+  `"extends": "//"` they start from the nearest settings above them.
+- `extends` with a list puts those files first, in order, and the file itself last. What
+  such a file extends itself does not count.
+- One word for a group, such as `"suspicious": "off"`, takes the place of all that an
+  earlier file said in that group.
+
+A rule is on when settings name it with a level other than `off`, as `"warn"` or as
+`{ "level": "warn" }`. A preset, `recommended`, a group or a domain can switch it on too.
+Which rules those hold changes with the version of Biome, so `assay` asks a person to
+name the rule.
+
+| What it sees | What it says |
+| --- | --- |
+| The linter, the rule or its group is off, or `recommended` is `false` or `preset` is `"none"` and nothing switches the rule on | Not held. The note names the file, and what to add |
+| There are no settings, and no `package.json` in the project or around it lists `@biomejs/biome` | Not held. The note says which `package.json` |
+| No settings name a rule, and nothing switches it off | Nothing was found wrong. Biome decides, so it asks a person to name the rule |
+| Every rule is named and on | Nothing was found wrong |
+| An override switches a rule off, or is the only place that switches it on | Nothing was found wrong. It asks a person about the files of the override, which it names |
+| Settings extend a package, or a file that is not in the codebase | No verdict. The reason names both |
+| A file has a mistake in it, or a level that Biome does not have | No verdict. The reason names the file |
+| A file that ends in `.json` has a comment | No verdict. Biome 2.5 can ignore the whole file and say nothing. Take the comment out, or call the file `biome.jsonc` |
+| A file has `root: false`, and nothing above it is the root | No verdict. Biome ignores the file when it runs in that folder |
+
+These are not read: which files `files.includes` and `linter.includes` leave out, options
+on a command line such as `--only`, `--skip` and `--config-path`, settings above the
+codebase, and comments in the source that switch a rule off.
+
+A line that runs Biome has `biome check`, `biome ci` or `biome lint` in it.
+`biome format` does not count, nor does the name of a step. `assay` also follows a script,
+such as `bun run lint`, `npm test` or `yarn lint`, into the `scripts` of the
+`package.json` in the folder of the project and in the folders above it, and on into the
+scripts that those call. It does not know in which folder a line runs, and it does not
+see what a runner of many packages, such as Turborepo, starts. `bun test` is no script.
+
+`assay` also asks a person:
+
+- whether a warning stops a change, when a rule is at `warn` or `on` and no line that runs
+  Biome has `--error-on-warnings`. Biome passes in spite of a warning. The level that `on`
+  gives is for Biome to say, and it is a warning for many rules
+- whether a finding stops a change, when a rule is at `info`. Biome passes in spite of it,
+  also with `--error-on-warnings`
+- whether a rule is in a domain that is set to `none`, because that switches off a rule
+  that is named too
+- whether a rule is for another language, when `javascript.linter` is off
 
 #### Clippy
 
