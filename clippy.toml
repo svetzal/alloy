@@ -1,0 +1,3 @@
+# A test stops when something goes wrong, and says so by failing.
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true

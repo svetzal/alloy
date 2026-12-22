@@ -3,6 +3,11 @@
 //! old words was checked against what it asks now, so it does not read as
 //! changed. That holds for the two texts as they stood then, and for nothing
 //! else.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

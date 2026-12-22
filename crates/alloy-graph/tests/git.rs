@@ -1,4 +1,5 @@
 //! The git gateway against real temporary repositories.
+#![expect(clippy::unwrap_used, reason = "a helper of a test stops it by failing")]
 use alloy_graph::{
     Revision, Scope, env::RevisionGateway, git::GitRevision, repository::FOLDER,
     revision::fingerprint,

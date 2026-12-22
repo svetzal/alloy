@@ -1,6 +1,11 @@
 //! What `assay` does, run as a person runs it: against a small catalogue whose
 //! checks are shell scripts, and a codebase in a git repository of its own.
 #![cfg(unix)]
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 use serde_json::Value;
 use std::{
     fs,

@@ -1,5 +1,10 @@
 //! How the app starts: what it opens for the folder it was started in, and what
 //! it says when it cannot start.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_desktop::opener;

@@ -1,6 +1,11 @@
 //! The claims of a catalogue that have a file of their own: what the files
 //! say, what is wrong with them, and what each edit does to them. Every
 //! catalogue here is a copy in a temporary folder.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

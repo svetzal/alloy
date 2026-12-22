@@ -1,6 +1,11 @@
 //! A repository's own records: reading them, how each intent stands in the
 //! codebase, the commands that change them, where each edit is written, and
 //! recording what checks found.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

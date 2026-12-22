@@ -1,6 +1,11 @@
 //! Edits to the shared catalogue: what each of them does to the file of the
 //! record, what is refused, and that the files then say what was shown before
 //! the save. Every catalogue here is a copy in a temporary folder.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

@@ -1,5 +1,10 @@
 //! The projects of a codebase: what the catalogue recognizes in its folders, and
 //! what a person said about them.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{Error, GraphStore, Inputs, ecosystems};

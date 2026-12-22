@@ -1,6 +1,11 @@
 //! What `assay validate` finds in a catalogue, run as the person who edits one
 //! runs it: in a temporary folder, with no codebase.
 #![cfg(unix)]
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 use serde_json::{Value, json};
 use std::{
     fs,

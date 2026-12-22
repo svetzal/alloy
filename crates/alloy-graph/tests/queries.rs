@@ -1,4 +1,9 @@
 //! Asking the store with SPARQL, and writing it out. The tests look into it so.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 use alloy_graph::{
     Error,

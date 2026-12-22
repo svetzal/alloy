@@ -1,4 +1,9 @@
 //! The intents for a codebase that nothing is recorded about.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

@@ -2,6 +2,11 @@
 //! met it has a new target to reach: it has not been checked against the
 //! intent as it is now. These tests change a real atlas record on disk, or
 //! save an edit, and read how each intent then stands in the codebase.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

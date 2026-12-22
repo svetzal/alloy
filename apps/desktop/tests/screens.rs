@@ -8,6 +8,11 @@
 //! The files go to `target/screens/`. The fixtures are always rendered. Name a
 //! catalogue in `ALLOY_SCREENS_CATALOGUE` and a codebase in `ALLOY_SCREENS_REPO`
 //! to render those too. Nothing is saved to either.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_desktop::{Opener, opener};

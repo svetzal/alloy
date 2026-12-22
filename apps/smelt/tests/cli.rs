@@ -1,6 +1,11 @@
 //! What `smelt` does, run as a person runs it: against a small catalogue, and a
 //! codebase in a git repository of its own whose decisions are in its records.
 #![cfg(unix)]
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 use alloy_graph::{
     domain::{Decision, Outcome, commands::Command as Change},
     model::NamedNode,

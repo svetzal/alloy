@@ -1,5 +1,10 @@
 //! The domain layer: the read model, the implications, the commands and the
 //! sentences that describe a change.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

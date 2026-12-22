@@ -1,4 +1,9 @@
 //! What a codebase decided, as guidance for whoever changes its code.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

@@ -1,4 +1,9 @@
 //! The TOML to RDF projection, seen through the store and its SPARQL queries.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 use alloy_graph::{
     Error, GraphStore,

@@ -1,5 +1,10 @@
 //! Threats that are cases of broader threats: marking them, and what their
 //! pages show.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use alloy_graph::{

@@ -1,5 +1,10 @@
 //! The window, used as a person uses it. What it did is looked for on screen and
 //! in the codebase's record files.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a helper of a test stops it by failing"
+)]
 mod common;
 
 use common::{AUTHOR, Window, World, commit, repository};
