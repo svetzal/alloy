@@ -256,6 +256,10 @@ fn write_once(parent: &Path, name: &str, files: &Files) -> Result<PathBuf> {
         }
         write(&path, *sort, content).with_context(problem)?;
     }
+    // Another run can have put it there since, and be using it.
+    if holds(&folder, files) {
+        return Ok(folder);
+    }
     if folder.exists() {
         fs::remove_dir_all(&folder).with_context(problem)?;
     }
