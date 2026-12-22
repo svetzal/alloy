@@ -53,7 +53,9 @@ Return Result<T, E> for recoverable failures and do not stop the process for the
 - What it gives: Library callers can handle expected failure modes without process termination.
 - What it costs: Fallible APIs require propagation and handling code at call sites.
 - How it is judged: Outside test code, nothing stops the process for a failure the caller could handle, and every stated reason why code cannot fail is true.
-- How it is judged: Public functions that can fail return Result. Outside test code there is no unwrap, panic, todo or unimplemented, and the message of every expect and unreachable is written in place and says why the code cannot fail, not only what went wrong.
+- How it is judged: Public functions that can fail return Result. Outside test code, the message of every expect and unreachable is written in place and says why the code cannot fail, not only what went wrong.
+- How it is judged: Clippy refuses unwrap, panic, todo and unimplemented outside test code.
+- Rules of clippy that carry it: `panic`, `todo`, `unimplemented`, `unwrap_used`.
 - In the catalogue: `craftsperson/rust/use-results-for-recoverable-library-errors`
 
 ## Testing
