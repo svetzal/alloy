@@ -18,13 +18,10 @@ and whether its code holds them.
 
 Teams using agents to build and evolve software. Primary user is the **senior
 developer / technical lead** who knows why the code is shaped the way it is but
-holds most of it tacitly. Secondary users: **engineering managers / directors**
-wanting consistency and visibility into what teams are protecting without
-imposing one architecture; **agent / workflow designers** building reusable
-Foundry formations without hard-coding domain judgement; and **product owners
-using Epilogue Tracker** who want product work implemented sustainably without
-engineering concerns polluting the backlog. (These roles become the actors of
-the intent model.)
+holds most of it tacitly. Secondary users: **agent / workflow designers**
+building reusable Foundry formations without hard-coding domain judgement; and
+**product owners using Epilogue Tracker** who want product work implemented
+sustainably without engineering concerns polluting the backlog.
 
 ## Problem Space
 
