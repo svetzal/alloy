@@ -255,6 +255,10 @@ fn files_of_a_name_are_found_in_the_folders_that_are_entered() {
             // This keeps projects from being looked for, and hides no file.
             (ecosystems::SETTINGS, "leave_out = ['prototypes']"),
             ("prototypes/Cargo.toml", ""),
+            // A file can be hidden, and a hidden folder is not entered.
+            (".credo.exs", ""),
+            ("config/.credo.exs", ""),
+            (".cache/.credo.exs", ""),
         ],
     );
     let found = ecosystems::files_named(root.path(), "Cargo.toml").unwrap();
@@ -265,6 +269,8 @@ fn files_of_a_name_are_found_in_the_folders_that_are_entered() {
         "prototypes/Cargo.toml",
     ];
     assert_eq!(found, expected.map(std::path::PathBuf::from));
+    let found = ecosystems::files_named(root.path(), ".credo.exs").unwrap();
+    assert_eq!(found, [".credo.exs", "config/.credo.exs"].map(std::path::PathBuf::from));
     assert!(matches!(
         ecosystems::files_named(&root.path().join("nowhere"), "x"),
         Err(Error::Io { .. })

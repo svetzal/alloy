@@ -4,12 +4,16 @@
 //! the rules on, and it leaves to a person what settings cannot show. It reads
 //! the files, and hands their texts to the module of the linter, which decides.
 //!
-//! To read the settings of another linter, add a module beside [`clippy`] and an
-//! arm to [`Linters::look`].
+//! To read the settings of another linter, add a module beside [`clippy`] and
+//! [`credo`], and an arm to [`Linters::look`].
 mod clippy;
+mod credo;
 
 use crate::checks::Answered;
-use alloy_graph::ecosystems::{self, Project};
+use alloy_graph::{
+    domain::check::Location,
+    ecosystems::{self, Project},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -17,12 +21,17 @@ use std::{
 };
 
 /// The linters whose settings can be read, by the names that intents use.
-const KNOWN: [&str; 1] = [clippy::NAME];
+const KNOWN: [&str; 2] = [clippy::NAME, credo::NAME];
 
 /// The folder of the workflows of GitHub Actions.
 const WORKFLOWS: &str = ".github/workflows";
 /// The file with the gates of a maintenance run.
 const GATES: &str = ".hone-gates.json";
+
+/// What every answer that finds no fault says about itself.
+const LIMITS: &str = "Only settings were read, so this cannot tell whether the code passes, or where the code switches a rule off.";
+/// How many files a sentence names. The places name them all.
+const NAMED: usize = 5;
 
 /// A file of the codebase, by its path from the root.
 struct File {
@@ -54,10 +63,50 @@ fn listed(names: &[String], word: &str) -> String {
     }
 }
 
+/// The files in a sentence that is true of them all. When there are many, it
+/// names the first few and counts the rest.
+fn few(mut paths: Vec<String>) -> String {
+    if paths.len() > NAMED {
+        let more = paths.len() - NAMED;
+        paths.truncate(NAMED);
+        paths.push(format!("{more} more"));
+    }
+    listed(&paths, "and")
+}
+
+/// Why there is no telling, when a file is there and is no use.
+fn cannot_be_used(path: &Path, why: &str) -> String {
+    format!("{} cannot be used: {}", shown(path), why.trim().replace('\n', ", "))
+}
+
+/// The lines of the files that say what runs on every change, without what is a
+/// comment. A file that is not there, or cannot be read, has none.
+fn commands(files: &[File]) -> impl Iterator<Item = (Location, &str)> {
+    files
+        .iter()
+        .filter_map(|file| Some((file, file.text.as_ref().ok()?)))
+        .flat_map(|(file, text)| {
+            text.lines().enumerate().map(|(index, line)| {
+                let line = line.trim_start();
+                let place = Location {
+                    path: shown(&file.path),
+                    line: Some(index as u64 + 1),
+                };
+                (place, line.split(" #").next().unwrap_or(line))
+            })
+        })
+        .filter(|(_, line)| !line.starts_with('#'))
+}
+
+/// Files of one name, read when they are first asked for.
+type Texts = OnceLock<Result<Vec<File>, String>>;
+
 /// Reads the settings of linters in one codebase, each file once.
 pub struct Linters<'a> {
     codebase: &'a Path,
-    manifests: OnceLock<Result<Vec<File>, String>>,
+    manifests: Texts,
+    credo_settings: Texts,
+    mix_projects: Texts,
     gates: OnceLock<Vec<File>>,
 }
 
@@ -66,7 +115,9 @@ impl<'a> Linters<'a> {
     pub fn of(codebase: &'a Path) -> Self {
         Self {
             codebase,
-            manifests: OnceLock::new(),
+            manifests: Texts::new(),
+            credo_settings: Texts::new(),
+            mix_projects: Texts::new(),
             gates: OnceLock::new(),
         }
     }
@@ -84,12 +135,13 @@ impl<'a> Linters<'a> {
         }
         match tool {
             clippy::NAME => {
-                let manifests = self
-                    .manifests
-                    .get_or_init(|| self.every(clippy::MANIFEST))
-                    .as_ref()
-                    .map_err(Clone::clone)?;
+                let manifests = self.every(&self.manifests, clippy::MANIFEST)?;
                 clippy::look(rules, &project.folder, manifests, self.gates())
+            }
+            credo::NAME => {
+                let settings = self.every(&self.credo_settings, credo::SETTINGS)?;
+                let mixes = self.every(&self.mix_projects, credo::PROJECT)?;
+                credo::look(rules, &project.folder, settings, mixes, self.gates())
             }
             other => Err(format!(
                 "assay cannot read the settings of '{other}'. It can read those of: {}",
@@ -99,10 +151,15 @@ impl<'a> Linters<'a> {
     }
 
     /// Every file of this name in the codebase.
-    fn every(&self, name: &str) -> Result<Vec<File>, String> {
-        let paths = ecosystems::files_named(self.codebase, name)
-            .map_err(|_| "The folders of the codebase cannot be read".to_owned())?;
-        Ok(paths.into_iter().map(|path| File::read(self.codebase, path)).collect())
+    fn every<'t>(&self, texts: &'t Texts, name: &str) -> Result<&'t [File], String> {
+        texts
+            .get_or_init(|| {
+                let paths = ecosystems::files_named(self.codebase, name)
+                    .map_err(|_| "The folders of the codebase cannot be read".to_owned())?;
+                Ok(paths.into_iter().map(|path| File::read(self.codebase, path)).collect())
+            })
+            .as_deref()
+            .map_err(Clone::clone)
     }
 
     /// The files that say what runs on every change.
@@ -136,8 +193,8 @@ mod tests {
     #[test]
     fn a_linter_that_cannot_be_read_is_named_beside_those_that_can() {
         assert_eq!(
-            reason("credo", "Credo.Check.Warning.IoInspect"),
-            "assay cannot read the settings of 'credo'. It can read those of: clippy"
+            reason("rubocop", "Lint/Debugger"),
+            "assay cannot read the settings of 'rubocop'. It can read those of: clippy, credo"
         );
     }
 

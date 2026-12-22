@@ -13,3 +13,6 @@ signatures = [{ file = "go.mod" }]
 
 [ruby]
 signatures = [{ file = "Gemfile" }]
+
+[elixir]
+signatures = [{ file = "mix.exs" }]

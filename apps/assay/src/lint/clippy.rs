@@ -7,7 +7,7 @@
 //! with `_`, and so can a manifest.
 //!
 //! Everything here works on texts.
-use super::{File, listed, shown};
+use super::{File, LIMITS, cannot_be_used, commands, few, listed, shown};
 use crate::checks::{Answered, ToJudge};
 use alloy_graph::domain::check::{Location, Verdict, WHERE};
 use serde::{Deserialize, de::IgnoredAny};
@@ -22,9 +22,6 @@ use toml::Spanned;
 pub const NAME: &str = "clippy";
 /// The file that holds its settings.
 pub const MANIFEST: &str = "Cargo.toml";
-
-/// How many manifests a sentence names. The places name them all.
-const NAMED: usize = 5;
 
 /// The levels that a manifest gives rules, by the names it writes.
 type Levels = BTreeMap<String, Spanned<Setting>>;
@@ -94,10 +91,6 @@ struct Source<'a> {
 
 fn same_name(rule: &str) -> String {
     rule.replace('-', "_")
-}
-
-fn cannot_be_used(path: &Path, why: &str) -> String {
-    format!("{} cannot be used: {}", shown(path), why.trim().replace('\n', ", "))
 }
 
 impl<'a> Read<'a> {
@@ -236,16 +229,11 @@ impl Faults {
                 lacking.entry((not_set, fix)).or_default().push(path);
             }
         }
-        for ((rules, fix), mut paths) in lacking {
+        for ((rules, fix), paths) in lacking {
             let does = if paths.len() == 1 { "does" } else { "do" };
-            if paths.len() > NAMED {
-                let more = paths.len() - NAMED;
-                paths.truncate(NAMED);
-                paths.push(format!("{more} more"));
-            }
             faults.sentences.push(format!(
                 "{} {does} not set {}. {fix}",
-                listed(&paths, "and"),
+                few(paths),
                 listed(&rules, "or")
             ));
         }
@@ -259,29 +247,17 @@ struct Gate {
     fails_on_warnings: bool,
 }
 
-/// The lines that run Clippy in the files that say what runs on every change. A
-/// file that is not there, or cannot be read, has none.
+/// The lines that run Clippy in the files that say what runs on every change.
 fn gates(files: &[File]) -> Vec<Gate> {
-    let mut gates = vec![];
-    for (file, text) in files.iter().filter_map(|file| Some((file, file.text.as_ref().ok()?))) {
-        for (index, line) in text.lines().enumerate() {
-            let line = line.trim_start();
-            let line = line.split(" #").next().unwrap_or(line);
-            if line.starts_with('#') || !line.contains("cargo clippy") {
-                continue;
-            }
-            gates.push(Gate {
-                place: Location {
-                    path: shown(&file.path),
-                    line: Some(index as u64 + 1),
-                },
-                fails_on_warnings: ["-D warnings", "-Dwarnings", "--deny warnings"]
-                    .iter()
-                    .any(|flag| line.contains(flag)),
-            });
-        }
-    }
-    gates
+    commands(files)
+        .filter(|(_, line)| line.contains("cargo clippy"))
+        .map(|(place, line)| Gate {
+            place,
+            fails_on_warnings: ["-D warnings", "-Dwarnings", "--deny warnings"]
+                .iter()
+                .any(|flag| line.contains(flag)),
+        })
+        .collect()
 }
 
 /// What settings cannot show about where Clippy runs. It is never a fault,
@@ -370,7 +346,7 @@ pub fn look(
     Ok(Answered {
         evidence: vec![
             format!("The settings of every package switch on {} of Clippy.", listed(&names, "and")),
-            "Only settings were read, so this cannot tell whether the code passes, or where the code switches a rule off.".into(),
+            LIMITS.into(),
         ],
         signals,
         to_judge: to_judge(&only_warn, gates(gate_files)).into_iter().collect(),

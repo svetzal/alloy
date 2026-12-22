@@ -138,8 +138,22 @@ evidence = [
 An entry is such a check when it has `tool` and `rules`. Its `type` can be any word.
 
 `assay` reads the settings of the codebase to see whether they switch the rules on. It
-never runs the linter and never builds the code. It can read the settings of `clippy`.
-Any other `tool` gives no verdict, and the report says which tools it can read.
+never runs the linter and never builds the code. It can read the settings of
+[`clippy`](#clippy) and [`credo`](#credo). Any other `tool` gives no verdict, and the
+report says which tools it can read.
+
+With the settings of a linter, `assay` never says "held". They do not show whether the
+code passes, or where the code switches a rule off. The best answer is that nothing was
+found wrong.
+
+Rules that are on do little when nothing runs the linter. So `assay` looks for a line
+that runs it in `.github/workflows/` and `.hone-gates.json`, at the root of the
+codebase. It reads one line at a time, so it does not see a flag on the line after, and
+it does not count a comment. When it finds no such line, it asks a person whether
+something runs the linter. That is never a fault, because the gate can be somewhere that
+`assay` does not look.
+
+#### Clippy
 
 For `clippy`, it looks at every `Cargo.toml` with a `[package]`, in the folder of the
 project and below it, but not in the folders that are [not looked in](#projects). The
@@ -158,17 +172,63 @@ name can have `-` or `_`. These are not read:
 | What it sees | What it says |
 | --- | --- |
 | A package sets a rule to `allow`, or does not set it | Not held. The note says which rule in which `Cargo.toml`, and what to add |
-| Every package has every rule on | Nothing was found wrong. It never says "held", because settings do not show whether the code passes, or where the code switches a rule off |
+| Every package has every rule on | Nothing was found wrong |
 | There is no package | Does not apply |
 | A `Cargo.toml` cannot be read | No verdict. The reason names the file |
 
-Rules that are on do little when nothing runs the linter. So `assay` looks for a line
-with `cargo clippy` in `.github/workflows/` and `.hone-gates.json`, at the root of the
-codebase. It does not count a comment. When there is no such line, it asks a person
-whether something runs Clippy. When a rule is only at `warn`, and no such line has
-`-D warnings`, `-Dwarnings` or `--deny warnings`, it asks whether a warning stops a
-change. It reads one line at a time, so it does not see a flag on the line after. None
-of this is a fault, because the gate can be somewhere that `assay` does not look.
+A line that runs Clippy has `cargo clippy` in it. When a rule is only at `warn`, and no
+such line has `-D warnings`, `-Dwarnings` or `--deny warnings`, `assay` asks whether a
+warning stops a change.
+
+#### Credo
+
+```toml
+evidence = [
+  { type = "lint", language = "elixir", tool = "credo", rules = ["Credo.Check.Readability.PredicateFunctionNames"], description = "Names of predicates end in a question mark.", required = true },
+]
+```
+
+A rule is the full name of a check of Credo, written just as in `.credo.exs`.
+
+For `credo`, `assay` looks at every folder with a `mix.exs`, in the folder of the project
+and below it, but not in the folders that are [not looked in](#projects). For each, it
+puts together the `.credo.exs` and `config/.credo.exs` of every folder from the root of
+the codebase down to that one, as Credo 1.7 does. A later file goes over an earlier one.
+Only the configuration with the name `default` counts. The apps of an umbrella that have
+the same files are told about once.
+
+- `checks:` with a list, or `extra:` in a map, adds to what was there.
+- `enabled:` takes the place of everything before it, the defaults of Credo too. Credo
+  does not look at `extra:` beside it.
+- `disabled:`, or `{Check, false}`, switches a check off.
+
+These files are Elixir code, and `assay` does not run it. It reads what is written out in
+full. Code in `files:`, `requires:` or the params of a check does not matter. Code that
+works out the checks themselves gives no verdict, and neither does an `alias`, because
+it changes what a name stands for.
+
+| What it sees | What it says |
+| --- | --- |
+| A file switches a rule off, or `enabled:` does not have it | Not held. The note names the file, and the entry to add |
+| There is no `.credo.exs`, and no `mix.exs` of the project or around it lists `credo` | Not held. The note says which `mix.exs` |
+| No file names a rule, and none has `enabled:` | Nothing was found wrong. The defaults of Credo decide, and those change with its version, so it asks a person to name the rule |
+| Every rule is named and on | Nothing was found wrong |
+| There is no `mix.exs` | Does not apply |
+| A file has a syntax error, or code where a value is needed | No verdict. The reason names the file and the line of the code |
+
+These are not read: what a plugin of Credo sets, a `.credo.exs` above the codebase, flags
+such as `--checks` or `--config-name`, and comments in the source that switch a check off.
+
+A line that runs Credo has `credo` right after `mix`, or after a program with a name that
+ends in `mix`, such as `scripts/recovery-mix`. `mix do` counts too. The name of a step
+does not, nor does a command that checks nothing, such as `mix credo gen.config`. An
+alias of Mix that runs Credo is not seen. `assay` also asks a person:
+
+- whether findings of low priority are reported, when no such line has `--strict`,
+  `--all-priorities` or `-A`, and the settings do not have `strict: true`
+- whether a finding stops a change, when the entry of a rule has `exit_status: 0`
+
+#### Together with a program
 
 An intent can have both kinds of check. They are put together like any two checks of
 one intent, so with rules of a linter the best answer is that nothing was found wrong.

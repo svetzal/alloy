@@ -1177,14 +1177,54 @@ fn a_codebase_with_no_package_has_no_settings_to_look_at() {
 }
 
 #[test]
+fn rules_of_credo_are_looked_for_in_the_files_that_credo_puts_together() {
+    let world = World::described();
+    world.teach(&[(
+        "team/elixir/names",
+        "evidence = [{ type = \"lint\", language = \"elixir\", tool = \"credo\", rules = [\"Credo.Check.Readability.PredicateFunctionNames\"] }]",
+    )]);
+    world.write("mix.exs", "defmodule Rates do\n  defp deps, do: []\nend\n");
+    let look = |expected: &str| {
+        let (_, report) = world.json(&["check", "names", "--apply"]);
+        let names = entry(&report, "team/elixir/names").clone();
+        assert_eq!(names["observation"]["found"], expected);
+        names
+    };
+    let names = look("not_held");
+    assert_eq!(
+        names["observation"]["findings"],
+        serde_json::json!([{"kind": "missing dependency", "value": "credo", "path": "mix.exs", "line": null, "detail": null}])
+    );
+
+    let settings = |checks: &str| {
+        format!("%{{\n  configs: [\n    %{{name: \"default\", checks: {checks}}}\n  ]\n}}\n")
+    };
+    let rule = "Credo.Check.Readability.PredicateFunctionNames";
+    world.write(".credo.exs", &settings(&format!("%{{enabled: [{{{rule}, []}}]}}")));
+    world.write(".github/workflows/ci.yml", "steps:\n  - run: mix credo --strict\n");
+    let names = look("could_not_tell");
+    assert_eq!(
+        (&names["gave_verdict"], &names["to_judge"]),
+        (&true.into(), &serde_json::json!([]))
+    );
+
+    world.write("config/.credo.exs", &settings(&format!("[{{{rule}, false}}]")));
+    let names = look("not_held");
+    assert_eq!(
+        names["observation"]["findings"],
+        serde_json::json!([{"kind": "disabled rule", "value": rule, "path": "config/.credo.exs", "line": 3, "detail": null}])
+    );
+}
+
+#[test]
 fn a_linter_that_assay_cannot_read_gives_no_verdict() {
     let world = World::described();
-    teach_rules(&world, "lint", "credo", &["IoInspect"]);
+    teach_rules(&world, "lint", "rubocop", &["Lint/Debugger"]);
     let (_, report) = world.json(&["check", "lint"]);
     assert_eq!(entry(&report, "team/rust/lint")["gave_verdict"], false);
     assert_eq!(
         note(&report, "team/rust/lint"),
-        "assay cannot read the settings of 'credo'. It can read those of: clippy."
+        "assay cannot read the settings of 'rubocop'. It can read those of: clippy, credo."
     );
 }
 

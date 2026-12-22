@@ -37,7 +37,7 @@ libraries behind them and a docs site:
 
 ## Quick start
 
-You need a Rust toolchain, and a git checkout of a catalogue of intents.
+You need a Rust toolchain, a C compiler, and a git checkout of a catalogue of intents.
 
 ```bash
 cargo install --locked --path apps/assay
