@@ -449,7 +449,8 @@ fn new_intent(ui: &mut Ui, form: &mut NewIntentForm, context: &Context) -> Optio
                 atoms::muted(
                     ui,
                     &format!(
-                        "The file is intents/{key}.toml, and the id is {}.",
+                        "The file is {}, and the id is {}.",
+                        model.record_path(&key),
                         model.proposed_id(&key)
                     ),
                     p,

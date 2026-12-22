@@ -19,7 +19,8 @@ use alloy_graph::{
 };
 use chrono::{TimeZone, Utc};
 use common::{
-    CountingIds, FixedRevision, ask, build_from, evidence, project, repo_with, sentences,
+    CountingIds, FixedRevision, ask, build_from, evidence, new_intent, project, repo_with,
+    sentences,
 };
 use std::{fs, path::PathBuf};
 
@@ -46,7 +47,7 @@ const RUST_PACK: &str = r#"# How Rust is checked.
 [[checks]]
 intent = "team/say-why"
 type = "static-check"
-run = "checks/rust/say-why.sh"
+run = "packs/rust/checks/say-why.sh"
 description = "Each public item says why."
 required = true
 
@@ -62,7 +63,7 @@ const PHOENIX_PACK: &str = r#"
 [[checks]]
 intent = "team/say-why"
 type = "static-check"
-run = "checks/phoenix/say-why.sh"
+run = "packs/phoenix/checks/say-why.sh"
 description = "Each component says why."
 "#;
 
@@ -82,7 +83,7 @@ fn intent(key: &str) -> NamedNode {
 /// The files of the catalogue's check code at three commits: with no pack, with
 /// one, and with another text in it. The words beside a pack are not code.
 fn history() -> Vec<(&'static str, &'static str, Vec<TreeEntry>)> {
-    let check = || TreeEntry::new("checks/rust/say-why.sh", "c4ec");
+    let check = || TreeEntry::new("packs/rust/checks/say-why.sh", "c4ec");
     let pack = |text| TreeEntry::new("packs/rust/pack.toml", text);
     let beside = || {
         [
@@ -188,6 +189,28 @@ impl World {
     }
 }
 
+/// A sound record of an intent for one ecosystem.
+fn specific(key: &str) -> String {
+    let (_, name) = key.rsplit_once('/').unwrap();
+    GENERAL_TEXT
+        .replace("id = \"say-why\"", &format!("id = \"{name}\""))
+        .replace("title = \"Say why\"", &format!("title = \"{name}\""))
+}
+
+/// The path of a record in a pack.
+fn in_pack(pack: &str, key: &str) -> String {
+    format!("packs/{pack}/intents/{key}.toml")
+}
+
+/// The entries of a catalogue with a record and a check in a pack.
+fn pack_entries(record: &str, check: &str) -> Vec<TreeEntry> {
+    vec![
+        TreeEntry::new("intents/team/say-why.toml", "9e4e4a1"),
+        TreeEntry::new("packs/rust/intents/team/rust/no-panic.toml", record),
+        TreeEntry::new("packs/rust/checks/adherence/src/intents/no_panic.rs", check),
+    ]
+}
+
 fn record(key: &str) -> String {
     format!("intents/{key}.toml")
 }
@@ -260,7 +283,7 @@ fn the_checks_of_a_pack_are_evidence_of_the_intent_and_say_where_they_are_from()
     );
     let of_rust = of_pack(&world, "rust");
     assert_eq!(of_rust.from_pack().as_deref(), Some("from the rust pack"));
-    assert_eq!(of_rust.run.as_deref(), Some("checks/rust/say-why.sh"));
+    assert_eq!(of_rust.run.as_deref(), Some("packs/rust/checks/say-why.sh"));
     assert_eq!(of_rust.required, Some(true));
     let lint = &world.evidence(GENERAL)[4];
     assert_eq!(lint.tool.as_deref(), Some("clippy"));
@@ -517,4 +540,183 @@ fn no_intent_can_have_the_folder_of_the_packs_as_its_first() {
     // Another folder of that name is no clash.
     world.write("intents/team/packs/rust.toml", "title = \"No clash\"\n");
     assert_eq!(world.store().report().parse_failures.len(), 1);
+}
+
+#[test]
+fn a_record_that_moves_to_a_pack_is_the_record_of_the_same_intent() {
+    let world = World::new();
+    world.write(&record(RUST), &specific(RUST));
+    world.save(&[adopt(RUST), seen_held(RUST), adopt(GENERAL)]);
+    let seen = |world: &World| {
+        let model = world.model();
+        let standing = model.standing(&intent(RUST)).unwrap();
+        let asked = model.intent_fingerprint(&intent(RUST)).unwrap();
+        (standing.kind, standing.stale, asked, said(&world.evidence(RUST)))
+    };
+    // Where the record comes from is the one thing that differs.
+    let but_for_the_path = |world: &World| -> Vec<String> {
+        let lines = exported(&world.store());
+        lines.into_iter().filter(|line| !line.contains("sourcePath")).collect()
+    };
+    let (before, all) = (seen(&world), but_for_the_path(&world));
+    assert_eq!((before.0, before.1), (StandingKind::Held, false));
+
+    world.write(&in_pack("rust", RUST), &specific(RUST));
+    fs::remove_file(world.catalogue().join(record(RUST))).unwrap();
+    assert_eq!(seen(&world), before);
+    assert_eq!(but_for_the_path(&world), all);
+    assert!(
+        exported(&world.store())
+            .iter()
+            .any(|line| line.contains(&in_pack("rust", RUST)))
+    );
+    assert_eq!(world.model().record_path(RUST), in_pack("rust", RUST));
+    assert_eq!(world.model().record_path(GENERAL), record(GENERAL));
+    // A pack needs no list of checks.
+    assert_eq!((world.store().report().records, world.store().report().packs), (3, 0));
+}
+
+#[test]
+fn a_record_in_a_pack_is_edited_where_it_is() {
+    let world = World::with_packs();
+    let path = in_pack("rust", RUST);
+    fs::remove_file(world.catalogue().join(record(RUST))).unwrap();
+    world.write(&path, &specific(RUST));
+    let mut store = world.store();
+    let commands = [
+        Command::SetIntentText {
+            intent: intent(RUST),
+            field: IntentField::Title,
+            text: "Never panic".into(),
+        },
+        Command::RemoveEvidence {
+            intent: intent(RUST),
+            evidence: vocab::instance(Kind::Evidence, &[RUST, "1"]),
+        },
+    ];
+    let draft = world.draft(&store, &commands);
+    assert_eq!(store.would_write(&draft).unwrap().catalogue, std::slice::from_ref(&path));
+    assert_eq!(store.commit(&draft).unwrap().catalogue, std::slice::from_ref(&path));
+    let text = world.text(&path);
+    assert!(text.contains("title = \"Never panic\"") && !text.contains("A person reads it."));
+    assert!(!world.catalogue().join(record(RUST)).exists());
+
+    // What is refused names the same file.
+    let last = Command::RemoveEvidence {
+        intent: intent(RUST),
+        evidence: world.evidence(RUST)[0].iri.clone(),
+    };
+    let draft = world.draft(&store, &[last]);
+    let refused = store.commit(&draft).unwrap_err().to_string();
+    assert_eq!(
+        refused,
+        format!(
+            "Nothing was saved, because {path} would have no evidence, and a record needs that. Say it, or leave that change out."
+        )
+    );
+    world.write(&path, &text.replace("Never panic", "Do not panic"));
+    let again = Command::SetIntentText {
+        intent: intent(RUST),
+        field: IntentField::Title,
+        text: "Keep calm".into(),
+    };
+    let draft = world.draft(&store, &[again]);
+    let refused = store.commit(&draft).unwrap_err().to_string();
+    assert!(
+        refused.starts_with(&format!("{path} changed on disk since it was read")),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_new_intent_goes_in_the_pack_of_its_ecosystem_when_that_holds_records() {
+    let world = World::with_packs();
+    let create = |world: &World, key: &str| {
+        let mut store = world.store();
+        let shown = store.domain().unwrap().record_path(key);
+        let draft = world.draft(&store, &[Command::CreateIntent(Box::new(new_intent(key, key)))]);
+        let written = store.commit(&draft).unwrap().catalogue;
+        assert_eq!(written, std::slice::from_ref(&shown));
+        assert!(world.catalogue().join(&shown).is_file());
+        assert_eq!(world.model().record_path(key), shown);
+        shown
+    };
+    // The packs have checks and no folder of records.
+    assert_eq!(create(&world, "team/rust/one"), "intents/team/rust/one.toml");
+    fs::create_dir_all(world.catalogue().join("packs/rust/intents")).unwrap();
+    fs::create_dir_all(world.catalogue().join("packs/elixir/intents")).unwrap();
+    assert_eq!(create(&world, "team/rust/two"), in_pack("rust", "team/rust/two"));
+    assert_eq!(
+        create(&world, "team/elixir/phoenix/three"),
+        in_pack("elixir", "team/elixir/phoenix/three")
+    );
+    assert_eq!(create(&world, "team/four"), "intents/team/four.toml");
+    // Its key is taken, wherever its record is.
+    let model = world.model();
+    assert_eq!(
+        model.check_new_key("team/rust/two").unwrap_err().to_string(),
+        "The catalogue has packs/rust/intents/team/rust/two.toml already. Choose another name for the file."
+    );
+}
+
+#[test]
+fn two_records_of_one_intent_are_never_both_read() {
+    let world = World::new();
+    world.write(&in_pack("rust", RUST), "title = \"In the Rust pack\"\n");
+    world.write(&in_pack("elixir", RUST), "title = \"In the Elixir pack\"\n");
+    let title = |world: &World| world.model().intent(&intent(RUST)).unwrap().title.value;
+    let failures = |world: &World| -> Vec<String> {
+        let store = world.store();
+        let failures = &store.report().parse_failures;
+        failures.iter().map(|one| format!("{}: {}", one.path, one.message)).collect()
+    };
+    let unused = |path: &str, used: &str| {
+        format!(
+            "{path}: {used} is the record of the same intent, 'team/rust/no-panic'. That one is used, and this one is not."
+        )
+    };
+    let (rust, elixir) = (in_pack("rust", RUST), in_pack("elixir", RUST));
+    assert_eq!(title(&world), "Do not panic");
+    assert_eq!(failures(&world), [unused(&elixir, &record(RUST)), unused(&rust, &record(RUST))]);
+    assert_eq!(world.store().report().records, 3);
+    // Without the one at the root, it is the first by the name of the pack.
+    fs::remove_file(world.catalogue().join(record(RUST))).unwrap();
+    assert_eq!(title(&world), "In the Elixir pack");
+    assert_eq!(failures(&world), [unused(&rust, &elixir)]);
+}
+
+#[test]
+fn a_record_in_a_pack_that_cannot_be_read_is_named_by_its_own_path() {
+    let world = World::new();
+    world.write(&in_pack("rust", "team/rust/broken"), "title = ");
+    let store = world.store();
+    let failures = &store.report().parse_failures;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].path, in_pack("rust", "team/rust/broken"));
+    assert_eq!(store.report().records, 3);
+}
+
+#[test]
+fn an_edit_of_a_record_in_a_pack_does_not_make_checks_older() {
+    let world = World::new();
+    let at = |commit: &str| FixedRevision {
+        atlas: Some(Revision::At(commit.into())),
+        commits: vec![
+            ("aaa111", "", pack_entries("1111", "c0de")),
+            ("bbb222", "aaa111", pack_entries("2222", "c0de")),
+            ("ccc333", "bbb222", pack_entries("2222", "0ther")),
+        ],
+        ..FixedRevision::at(Some("abc123"))
+    };
+    let mut store = world.store_at(at("aaa111"));
+    let draft = world.draft(&store, &[adopt(GENERAL), seen_held(GENERAL)]);
+    store.commit(&draft).unwrap();
+    let stale = |commit: &str| {
+        let model = world.store_at(at(commit)).domain().unwrap();
+        model.standing(&intent(GENERAL)).unwrap().stale
+    };
+    assert!(!stale("aaa111"));
+    assert!(!stale("bbb222"));
+    // A folder called intents in the code of a check is code.
+    assert!(stale("ccc333"));
 }

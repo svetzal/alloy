@@ -14,6 +14,7 @@ use crate::{
     ecosystems,
     error::Error,
     pack_files::{self, Known},
+    record_homes::RecordHomes,
     vocab::{self, Kind},
 };
 use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
@@ -22,7 +23,7 @@ use serde::{
     de::{Error as _, MapAccess, Visitor},
 };
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -206,30 +207,48 @@ pub struct ParseFailure {
 
 /// A file of the catalogue that states something, by what it is and its key:
 /// its path under its folder, without `.toml`. The key of a pack is its folder.
+/// They are in the order in which they are read.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CatalogueFile {
     /// A claim that has a file of its own, under `claims/`.
     Claim(String),
-    /// The record of an intent, under `intents/`.
-    Intent(String),
+    /// The record of an intent.
+    Intent {
+        /// The language pack whose `intents/` it is under. `None` for the
+        /// `intents/` at the root.
+        pack: Option<String>,
+        /// The key of the intent, which is the same in either place.
+        key: String,
+    },
     /// The checks that a language has of general intents, in a folder of
     /// `packs/`.
     Pack(String),
 }
 
 impl CatalogueFile {
-    /// The folder of the catalogue that holds files of this sort.
-    pub(crate) fn folder(&self) -> &'static str {
+    /// The record of an intent under the `intents/` at the root.
+    fn at_root(key: &str) -> Self {
+        Self::Intent {
+            pack: None,
+            key: key.to_owned(),
+        }
+    }
+
+    /// The folder of the catalogue that the key is a path in.
+    pub(crate) fn folder(&self) -> String {
         match self {
-            Self::Claim(_) => CLAIMS,
-            Self::Intent(_) => INTENTS,
-            Self::Pack(_) => PACKS,
+            Self::Claim(_) => CLAIMS.into(),
+            Self::Intent { pack: None, .. } => INTENTS.into(),
+            Self::Intent {
+                pack: Some(pack), ..
+            } => format!("{PACKS}/{pack}/{INTENTS}"),
+            Self::Pack(_) => PACKS.into(),
         }
     }
 
     pub(crate) fn key(&self) -> &str {
         match self {
-            Self::Claim(key) | Self::Intent(key) | Self::Pack(key) => key,
+            Self::Claim(key) | Self::Intent { key, .. } | Self::Pack(key) => key,
         }
     }
 
@@ -237,7 +256,7 @@ impl CatalogueFile {
     pub fn path(&self) -> String {
         match self {
             Self::Pack(pack) => format!("{PACKS}/{pack}/{PACK_FILE}"),
-            Self::Claim(key) | Self::Intent(key) => format!("{}/{key}.toml", self.folder()),
+            Self::Claim(key) | Self::Intent { key, .. } => format!("{}/{key}.toml", self.folder()),
         }
     }
 
@@ -246,7 +265,7 @@ impl CatalogueFile {
     pub(crate) fn iri(&self) -> Result<NamedNode, Error> {
         match self {
             Self::Claim(key) => vocab::shared_claim(key),
-            Self::Intent(key) => intent_iri(key),
+            Self::Intent { key, .. } => intent_iri(key),
             Self::Pack(pack) => Err(pack_files::written_by_hand(pack)),
         }
     }
@@ -255,7 +274,7 @@ impl CatalogueFile {
     pub(crate) fn graph(&self) -> NamedNode {
         match self {
             Self::Claim(key) => vocab::claim_graph(key),
-            Self::Intent(key) => vocab::import_graph(key),
+            Self::Intent { key, .. } => vocab::import_graph(key),
             Self::Pack(pack) => vocab::pack_graph(pack),
         }
     }
@@ -265,7 +284,7 @@ impl CatalogueFile {
     pub(crate) fn project(&self, text: &str, known: &Known) -> Result<ProjectedRecord, String> {
         match self {
             Self::Claim(key) => claim_files::project_claim(key, text),
-            Self::Intent(key) => project_record(key, text),
+            Self::Intent { key, .. } => project_text(key, &self.path(), text),
             Self::Pack(pack) => pack_files::project_pack(pack, text, known),
         }
     }
@@ -297,6 +316,8 @@ pub struct AtlasProjection {
     pub warnings: Vec<String>,
     /// Skipped parts of language packs that did parse. Each says why.
     pub pack_warnings: Vec<String>,
+    /// Which file each record is in, and where a new one goes.
+    pub(crate) homes: RecordHomes,
     /// The text of each file as it was read, or why it was not.
     pub texts: BTreeMap<CatalogueFile, Result<String, String>>,
 }
@@ -309,7 +330,7 @@ pub(crate) const SPECIALIZES: &str = "specializes";
 
 /// How to name the target of a relation.
 pub(crate) const TARGET: &str =
-    "Name an intent by the path of its file under intents, without .toml.";
+    "Name an intent by the path of its file under the intents folder it is in, without .toml.";
 
 /// How to name a claim that has a file of its own.
 pub(crate) const CLAIM_TARGET: &str =
@@ -430,11 +451,18 @@ impl Emitter {
     }
 }
 
-/// Project one record. `key` is the path under `intents/` without `.toml`.
-/// Fails with the parser message when the text is not a readable record.
+/// Project one record under the `intents/` at the root. `key` is its path there
+/// without `.toml`. Fails with the parser message when the text is not a
+/// readable record.
 pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> {
+    project_text(key, &CatalogueFile::at_root(key).path(), text)
+}
+
+/// Project the text of the record in the file at this path. Only where the
+/// record comes from depends on the path.
+fn project_text(key: &str, path: &str, text: &str) -> Result<ProjectedRecord, String> {
     let record: Record = toml::from_str(text).map_err(|e| e.to_string())?;
-    project(key, &record).or_refused(key)
+    project(key, path, &record).or_refused(key)
 }
 
 /// A record as quads, with everything that is wrong with the names in it.
@@ -500,7 +528,7 @@ pub(crate) fn evidence_requirement(out: &mut Emitter, node: &NamedNode, evidence
 }
 
 /// Project a record that was read. It goes on after a fault, to find them all.
-pub(crate) fn project(key: &str, record: &Record) -> Projected {
+pub(crate) fn project(key: &str, path: &str, record: &Record) -> Projected {
     let (mut refused, mut skipped) = (vec![], vec![]);
     let refuse = |field: Option<String>, error: &Error, fix: &str| Fault {
         field,
@@ -667,18 +695,13 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
         out.add(&intent, vocab::i("hasExample"), node);
     }
 
-    out.provenance(&graph, record_path(key));
+    out.provenance(&graph, path.to_owned());
 
     Projected {
         quads: out.quads,
         refused,
         skipped,
     }
-}
-
-/// Path of a record's file relative to the atlas root.
-pub(crate) fn record_path(key: &str) -> String {
-    CatalogueFile::Intent(key.into()).path()
 }
 
 fn collect_records(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
@@ -734,44 +757,101 @@ pub(crate) fn pack_folders(atlas_root: &Path) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
-/// Every claim file, then every record and then every pack under the atlas
-/// root, each in order of key. A catalogue need not have claims or packs.
-pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Vec<(CatalogueFile, PathBuf)>, Error> {
+/// The files of a catalogue.
+pub(crate) struct Files {
+    /// Every claim file, then the records under the `intents/` at the root,
+    /// then those of each pack, and then every `pack.toml`, each in order of
+    /// key. No two are records of one intent.
+    pub(crate) used: Vec<(CatalogueFile, PathBuf)>,
+    /// The records that are not used, because an earlier one is of the same
+    /// intent.
+    pub(crate) unused: Vec<(CatalogueFile, Fault)>,
+    /// Which file each record is in, and where a new one goes.
+    pub(crate) homes: RecordHomes,
+    /// The name of every folder for a pack.
+    pub(crate) packs: Vec<String>,
+}
+
+/// The files under the atlas root. A catalogue need not have claims or packs,
+/// and a pack need not have records or a `pack.toml`.
+pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Files, Error> {
     let claims = atlas_root.join(CLAIMS);
-    let mut files = if claims.is_dir() {
+    let mut used = if claims.is_dir() {
         files_in(&claims, CatalogueFile::Claim)?
     } else {
         vec![]
     };
-    files.extend(files_in(&atlas_root.join(INTENTS), CatalogueFile::Intent)?);
-    for pack in pack_folders(atlas_root)? {
-        let path = atlas_root.join(PACKS).join(&pack).join(PACK_FILE);
-        // A link that leads nowhere is there too, and cannot be read.
-        if path.symlink_metadata().is_ok() {
-            files.push((CatalogueFile::Pack(pack), path));
+    let mut records =
+        files_in(&atlas_root.join(INTENTS), |key| CatalogueFile::Intent { pack: None, key })?;
+    let packs = pack_folders(atlas_root)?;
+    let mut with_records = BTreeSet::new();
+    for pack in &packs {
+        let folder = atlas_root.join(PACKS).join(pack).join(INTENTS);
+        if folder.is_dir() {
+            with_records.insert(pack.clone());
+            records.extend(files_in(&folder, |key| CatalogueFile::Intent {
+                pack: Some(pack.clone()),
+                key,
+            })?);
         }
     }
-    Ok(files)
+    let mut homes = RecordHomes::new(with_records);
+    let mut unused = vec![];
+    for (file, path) in records {
+        match homes.take(&file) {
+            Ok(()) => used.push((file, path)),
+            Err(fault) => unused.push((file, fault)),
+        }
+    }
+    for pack in &packs {
+        let path = atlas_root.join(PACKS).join(pack).join(PACK_FILE);
+        // A link that leads nowhere is there too, and cannot be read.
+        if path.symlink_metadata().is_ok() {
+            used.push((CatalogueFile::Pack(pack.clone()), path));
+        }
+    }
+    Ok(Files {
+        used,
+        unused,
+        homes,
+        packs,
+    })
 }
 
-/// Project every `intents/**/*.toml` record, every `claims/**/*.toml` file and
-/// every `packs/*/pack.toml` under the atlas root, in sorted key order. A file that fails to parse is
-/// reported and skipped. A missing `intents` directory is an error.
+/// True when a folder has a folder of records.
+pub(crate) fn has_records(folder: &Path) -> bool {
+    folder.join(INTENTS).is_dir()
+}
+
+/// True when a folder is that of a language pack.
+pub(crate) fn is_pack(folder: &Path) -> bool {
+    folder
+        .parent()
+        .filter(|packs| packs.ends_with(PACKS))
+        .and_then(Path::parent)
+        .is_some_and(has_records)
+}
+
+/// Project every record, every claim file and every `pack.toml` under the atlas
+/// root. A file that fails to parse is reported and skipped, and so is a record
+/// of an intent that has one already. A missing `intents` directory is an error.
 pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
     let mut projection = AtlasProjection::default();
     let files = catalogue_files(atlas_root)?;
+    projection
+        .failures
+        .extend(files.unused.into_iter().map(|(file, fault)| ParseFailure {
+            path: file.path(),
+            message: fault.what,
+        }));
     let known = Known {
-        intents: files
-            .iter()
-            .filter(|(file, _)| matches!(file, CatalogueFile::Intent(_)))
-            .map(|(file, _)| file.key().to_owned())
-            .collect(),
+        homes: files.homes,
         ecosystems: catalogue::declaration(atlas_root)
             .and_then(Result::ok)
             .and_then(|text| ecosystems::examine(&text).ok())
             .map(|(declared, _)| declared.names),
     };
-    for (file, path) in files {
+    for (file, path) in files.used {
         let text = fs::read_to_string(&path).map_err(|e| e.to_string());
         let outcome =
             text.as_ref().map_err(Clone::clone).and_then(|text| file.project(text, &known));
@@ -779,7 +859,9 @@ pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
             Ok(projected) => {
                 let (count, warnings) = match file {
                     CatalogueFile::Claim(_) => (&mut projection.claims, &mut projection.warnings),
-                    CatalogueFile::Intent(_) => (&mut projection.records, &mut projection.warnings),
+                    CatalogueFile::Intent { .. } => {
+                        (&mut projection.records, &mut projection.warnings)
+                    }
                     CatalogueFile::Pack(_) => {
                         (&mut projection.packs, &mut projection.pack_warnings)
                     }
@@ -796,6 +878,7 @@ pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
         projection.texts.insert(file, text);
     }
     projection.warnings.extend(reasons_not_there(&projection.quads));
+    projection.homes = known.homes;
     Ok(projection)
 }
 

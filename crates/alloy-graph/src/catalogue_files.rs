@@ -344,7 +344,7 @@ fn plan_file(
     kinds: &Kinds,
 ) -> Result<Edited, Error> {
     let path = file.path();
-    if let CatalogueFile::Intent(key) = file
+    if let CatalogueFile::Intent { key, .. } = file
         && let Some(refused) = change.adds.iter().find_map(|s| refusal(s, change, key))
     {
         return Err(refused);
@@ -388,7 +388,7 @@ fn plan_file(
             let (before, after) = (claim_content(&claim, &held), claim_content(&claim, &wanted));
             record_text::edited_claim(text, &before, &after)
         }
-        CatalogueFile::Intent(key) => {
+        CatalogueFile::Intent { key, .. } => {
             let (before, after) = (content(key, &held, kinds)?, content(key, &wanted, kinds)?);
             let evidence =
                 |number: usize| vocab::instance(Kind::Evidence, &[key, &number.to_string()]);
@@ -414,7 +414,7 @@ fn plan_file(
     })?;
     let (says, wanted_set) = (as_set(&says), as_set(&wanted));
     if says != wanted_set {
-        if let CatalogueFile::Intent(key) = file {
+        if let CatalogueFile::Intent { key, .. } = file {
             let given = reasons(key, &wanted, kinds);
             if ClaimKind::ALL
                 .iter()
@@ -424,7 +424,7 @@ fn plan_file(
             }
         }
         let unlinked = wanted.iter().any(|statement| {
-            matches!(file, CatalogueFile::Intent(_))
+            matches!(file, CatalogueFile::Intent { .. })
                 && statement.predicate == T.statement
                 && !wanted.iter().any(|s| s.object == Term::from(statement.subject.clone()))
         });
@@ -496,10 +496,10 @@ pub(crate) fn plan(root: &Path, read: &Texts, changes: &Changes) -> Result<Plan,
     // The rules for a sound catalogue are the ones that `assay validate` has.
     if let Some(problem) = catalogue::new_problems(root, read, &after)?.into_iter().next() {
         let file = &problem.file;
-        let who = if file.starts_with("intents/") {
-            "a record"
-        } else {
+        let who = if file.starts_with("claims/") {
             "a claim"
+        } else {
+            "a record"
         };
         return Err(Error::Command(match problem.field {
             // The fix for a person with the file open is a line of it. This one

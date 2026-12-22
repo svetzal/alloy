@@ -694,7 +694,7 @@ fn a_run_records_where_the_codebase_and_the_catalogue_stood() {
 #[test]
 fn the_catalogue_is_read_from_its_commit_unless_its_files_are_asked_for() {
     let world = World::described();
-    let check = world.catalogue().join("checks/pass.sh");
+    let check = world.catalogue().join("packs/rust/checks/passes.sh");
     let first = git(&world.catalogue(), &["rev-parse", "HEAD"]);
     fs::copy(world.catalogue().join("checks/fail.sh"), &check).unwrap();
 
@@ -769,7 +769,7 @@ fn a_damaged_copy_in_the_cache_is_written_again() {
     world.ok(&["check"]);
     let copies = world.folder.path().join("cache/assay/catalogues");
     let copy = fs::read_dir(copies).unwrap().next().unwrap().unwrap().path();
-    fs::write(copy.join("checks/pass.sh"), "#!/bin/sh\nexit 1\n").unwrap();
+    fs::write(copy.join("packs/rust/checks/passes.sh"), "#!/bin/sh\nexit 1\n").unwrap();
     fs::write(copy.join("intents/planted.toml"), "title = \"Planted\"\n").unwrap();
     let (_, report) = world.json(&["check", "rust/passes"]);
     assert_eq!(entry(&report, "team/rust/passes")["group"], "undecided_held");

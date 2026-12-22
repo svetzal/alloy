@@ -15,6 +15,7 @@ use crate::{
         self, CLAIM, CLAIM_TARGET, CatalogueFile, Evidence, Reason, Record, SPECIALIZES, TARGET,
         THREAT_CASE_OF,
     },
+    record_homes::RecordHomes,
     vocab,
 };
 use serde::de::DeserializeOwned;
@@ -46,7 +47,7 @@ pub struct Examined {
     pub records: usize,
     /// The number of files that hold a claim of their own.
     pub claims: usize,
-    /// The number of language packs.
+    /// The number of language packs with a `pack.toml` or a folder of records.
     pub packs: usize,
     /// The number of checks that the records and the packs name.
     pub checks: usize,
@@ -150,7 +151,7 @@ fn check_fault(catalogue: &Path, run: &str) -> Option<(String, String)> {
     match check_program(catalogue, run) {
         Err(why) => Some((
             plain(&why),
-            "Name a file of the catalogue by its path from the root, such as checks/rust/name.sh."
+            "Name a file of the catalogue by its path from the root, such as packs/rust/checks/name.sh."
                 .into(),
         )),
         Ok(program) if !is_executable(&program) => Some((
@@ -173,6 +174,12 @@ fn is_executable(_: &Path) -> bool {
     true
 }
 
+/// True when the folder is the root of a catalogue. That of a language pack has
+/// records too, and is a part of one.
+pub fn is_root(folder: &Path) -> bool {
+    projection::has_records(folder) && !projection::is_pack(folder)
+}
+
 /// Look at a whole catalogue. Fails when there is none, when a folder of it
 /// cannot be read and when it has no record.
 pub fn examine(root: &Path) -> Result<Examined, Error> {
@@ -183,22 +190,29 @@ pub fn examine(root: &Path) -> Result<Examined, Error> {
             root.display()
         )));
     }
-    let files: Texts = projection::catalogue_files(&root)?
+    let files = projection::catalogue_files(&root)?;
+    let texts: Texts = files
+        .used
         .into_iter()
         .map(|(file, path)| (file, fs::read_to_string(path).map_err(|error| error.to_string())))
         .collect();
-    if !files.keys().any(|file| matches!(file, CatalogueFile::Intent(_))) {
+    if !texts.keys().any(|file| matches!(file, CatalogueFile::Intent { .. })) {
         return Err(Error::Reading(format!(
-            "the catalogue in {} has no records. They are the TOML files in its intents folder",
+            "the catalogue in {} has no records. They are the TOML files in its intents folder and in those of its packs",
             root.display()
         )));
     }
-    // Those with a pack are among the files.
-    let bare: Vec<String> = projection::pack_folders(&root)?
-        .into_iter()
-        .filter(|pack| !files.contains_key(&CatalogueFile::Pack(pack.clone())))
-        .collect();
-    Ok(look_at(&files, &bare, declaration(&root), &|run| check_fault(&root, run)))
+    let layout = Layout {
+        // Those with a pack are among the files.
+        bare_packs: files
+            .packs
+            .into_iter()
+            .filter(|pack| !texts.contains_key(&CatalogueFile::Pack(pack.clone())))
+            .collect(),
+        record_packs: files.homes.packs().cloned().collect(),
+        unused: files.unused,
+    };
+    Ok(look_at(&texts, layout, declaration(&root), &|run| check_fault(&root, run)))
 }
 
 /// The declaration of ecosystems as it is on disk, when there is one.
@@ -221,7 +235,7 @@ pub(crate) fn new_problems(
     let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
     let declared = declaration(&root);
     let problems = |files: &Texts| {
-        look_at(files, &[], declared.clone(), &|run| check_fault(&root, run)).problems
+        look_at(files, Layout::default(), declared.clone(), &|run| check_fault(&root, run)).problems
     };
     let same = |one: &Problem, other: &Problem| {
         let unnumbered = |problem: &Problem| {
@@ -259,23 +273,47 @@ fn unreadable(why: &str) -> Fault {
     )
 }
 
-/// What is wrong with these files and this declaration of ecosystems.
-/// `bare_packs` are the folders for a pack that have none in them.
+/// What is known of the folders of a catalogue, beside its files.
+#[derive(Default)]
+struct Layout {
+    /// The folders for a pack that have no `pack.toml`.
+    bare_packs: Vec<String>,
+    /// The packs with a folder of records.
+    record_packs: BTreeSet<String>,
+    /// The records that are not used, with the reason.
+    unused: Vec<(CatalogueFile, Fault)>,
+}
+
+/// What is wrong with these files, in these folders and with this declaration
+/// of ecosystems.
 fn look_at(
     files: &Texts,
-    bare_packs: &[String],
+    layout: Layout,
     ecosystems: Option<Text>,
     check_fault: &dyn Fn(&str) -> Option<(String, String)>,
 ) -> Examined {
-    let mut found: Vec<(String, Fault)> = vec![];
+    let Layout {
+        bare_packs,
+        record_packs,
+        unused,
+    } = layout;
+    let mut found: Vec<(String, Fault)> =
+        unused.into_iter().map(|(file, fault)| (file.path(), fault)).collect();
     let mut read: Vec<(&str, Record)> = vec![];
+    let mut homes = RecordHomes::new(record_packs);
+    for file in files.keys().filter(|file| matches!(file, CatalogueFile::Intent { .. })) {
+        // No two of these have one key.
+        found.extend(homes.take(file).err().map(|fault| (file.path(), fault)));
+    }
+    let path_of = |key: &str| homes.file(key).path();
     let mut claims = Claims::default();
     let mut packs: BTreeMap<&str, Vec<PackCheck>> = BTreeMap::new();
     let mut keys: BTreeSet<&str> = BTreeSet::new();
     for (file, text) in files {
         let faults = match file {
-            CatalogueFile::Intent(key) => {
+            CatalogueFile::Intent { key, .. } => {
                 keys.insert(key);
+                found.extend(homes.fault(file).map(|fault| (file.path(), fault)));
                 let (record, faults) = match text {
                     Ok(text) => read_record(text),
                     Err(why) => (None, vec![unreadable(why)]),
@@ -329,14 +367,14 @@ fn look_at(
     if let Some(declared) = &declared {
         for key in &keys {
             let faults = undeclared_folders(key, declared);
-            found.extend(faults.map(|fault| (projection::record_path(key), fault)));
+            found.extend(faults.map(|fault| (path_of(key), fault)));
         }
         let undeclared = bare_packs.iter().filter(|pack| !declared.names.contains(*pack));
         found
             .extend(undeclared.map(|pack| (format!("packs/{pack}"), pack_files::undeclared(pack))));
     }
     let known = Known {
-        intents: keys.iter().map(|key| (*key).to_owned()).collect(),
+        homes: homes.clone(),
         ecosystems: declared.as_ref().map(|declared| declared.names.clone()),
     };
     for (pack, checks) in &packs {
@@ -359,9 +397,9 @@ fn look_at(
         let path = CatalogueFile::Claim((*key).into()).path();
         found.extend(faults.map(|fault| (path.clone(), fault)));
     }
-    let all = Together::of(&keys, &read);
+    let all = Together::of(&keys, &homes, &read);
     for (key, record) in &read {
-        let projected = projection::project(key, record);
+        let projected = projection::project(key, &path_of(key), record);
         let faults = projected
             .refused
             .into_iter()
@@ -371,7 +409,7 @@ fn look_at(
             .chain(status_fault(record))
             .chain(evidence_faults(key, record, declared.as_ref(), check_fault))
             .chain(declared.iter().flat_map(|declared| example_faults(record, declared)));
-        found.extend(faults.map(|fault| (projection::record_path(key), fault)));
+        found.extend(faults.map(|fault| (path_of(key), fault)));
     }
 
     // Stable, so the problems of one file stay in the order they were found.
@@ -379,7 +417,12 @@ fn look_at(
     Examined {
         records: keys.len(),
         claims: claims.files.len(),
-        packs: packs.len(),
+        packs: packs
+            .keys()
+            .copied()
+            .chain(homes.packs().map(String::as_str))
+            .collect::<BTreeSet<_>>()
+            .len(),
         checks: read
             .iter()
             .flat_map(|(_, record)| &record.evidence)
@@ -611,7 +654,7 @@ fn evidence_faults(
             _ => faults.push(Fault::in_field(
                 field("run"),
                 "The entry has a language and names no check to run.",
-                "Add run = \"checks/LANGUAGE/NAME\", or add tool = \"LINTER\" and rules = [\"RULE\"], or take the language out.",
+                "Add run = \"packs/LANGUAGE/checks/NAME\", or add tool = \"LINTER\" and rules = [\"RULE\"], or take the language out.",
             )),
         }
         match (language, declared) {
@@ -860,6 +903,7 @@ fn faults_of_rewording(
 /// What only all the records together can tell.
 struct Together<'a> {
     keys: &'a BTreeSet<&'a str>,
+    homes: &'a RecordHomes,
     /// The intents that each record specializes.
     broader: BTreeMap<&'a str, Vec<String>>,
     /// The records with an id, by the folder they are in.
@@ -871,7 +915,11 @@ fn folder_of(key: &str) -> &str {
 }
 
 impl<'a> Together<'a> {
-    fn of(keys: &'a BTreeSet<&'a str>, records: &'a [(&'a str, Record)]) -> Self {
+    fn of(
+        keys: &'a BTreeSet<&'a str>,
+        homes: &'a RecordHomes,
+        records: &'a [(&'a str, Record)],
+    ) -> Self {
         let mut ids: BTreeMap<_, Vec<&str>> = BTreeMap::new();
         for (key, record) in records {
             if let Some(id) = record.id.as_deref().filter(|id| !id.trim().is_empty()) {
@@ -890,7 +938,12 @@ impl<'a> Together<'a> {
                 (*key, targets)
             })
             .collect();
-        Self { keys, broader, ids }
+        Self {
+            keys,
+            homes,
+            broader,
+            ids,
+        }
     }
 
     fn faults(&self, key: &str, record: &Record) -> Vec<Fault> {
@@ -902,7 +955,7 @@ impl<'a> Together<'a> {
             .into_iter()
             .flatten()
             .filter(|other| **other != key)
-            .map(|other| projection::record_path(other))
+            .map(|other| self.homes.file(other).path())
             .collect();
         if !same.is_empty() {
             faults.push(Fault::in_field(

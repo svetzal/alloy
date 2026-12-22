@@ -56,6 +56,11 @@ tradeoff = 'It takes longer to write.'
     )
 }
 
+/// The path of a record in a pack.
+fn in_pack(pack: &str, key: &str) -> String {
+    format!("packs/{pack}/intents/{key}.toml")
+}
+
 fn isolated(program: &str) -> Command {
     let mut command = Command::new(program);
     command
@@ -120,6 +125,13 @@ impl Catalogue {
         let text = fs::read_to_string(self.root().join(path)).unwrap();
         assert!(text.contains(from), "{path} has no {from}");
         self.write(path, &text.replace(from, to));
+    }
+
+    /// Move a record from the root to a pack. Its key stays the same.
+    fn move_to_pack(&self, pack: &str, key: &str) {
+        let from = self.root().join(format!("intents/{key}.toml"));
+        self.write(&in_pack(pack, key), &fs::read_to_string(&from).unwrap());
+        fs::remove_file(from).unwrap();
     }
 
     fn git(&self, arguments: &[&str]) -> String {
@@ -695,7 +707,7 @@ intents/team/general.toml
 
 intents/team/rust/checked.toml
   evidence[2].run: The catalogue has no file checks/gone.sh.
-    Name a file of the catalogue by its path from the root, such as checks/rust/name.sh.
+    Name a file of the catalogue by its path from the root, such as packs/rust/checks/name.sh.
 
 Found 3 problems in 3 files. Looked at 4 records, 1 check and 3 ecosystems.
 "
@@ -760,6 +772,10 @@ fn the_catalogue_is_the_one_named_or_the_one_around_the_current_folder() {
     let (here, other) = (Catalogue::new(), Catalogue::new());
     here.edit("intents/team/general.toml", "'proposed'", "'done'");
     let inside = here.root().join("intents/team/rust");
+    assert_eq!(here.run_in(&inside, &[]).status.code(), Some(1));
+    // The folder of a pack has records too, and is no catalogue of its own.
+    here.move_to_pack("rust", "team/rust/checked");
+    let inside = here.root().join("packs/rust");
     assert_eq!(here.run_in(&inside, &[]).status.code(), Some(1));
     let named = other.root();
     let named = named.to_str().unwrap();
@@ -1020,4 +1036,104 @@ fn a_general_intent_leaves_the_languages_to_the_packs() {
     let catalogue = Catalogue::new();
     catalogue.write(RUST_PACK, &entry("team/general", "run = 'checks/fine.sh'"));
     assert!(catalogue.problems().is_empty());
+}
+
+#[test]
+fn records_in_packs_are_looked_at_like_any_other() {
+    let catalogue = Catalogue::new();
+    catalogue.move_to_pack("rust", "team/rust/checked");
+    // Phoenix is in the pack of Elixir, and what others name keeps its name.
+    catalogue.move_to_pack("elixir", "team/elixir/lists");
+    catalogue.move_to_pack("elixir", "team/elixir/phoenix/streams");
+    let report = catalogue.report(&[]);
+    assert_eq!(listed(&report), Vec::<String>::new());
+    // A pack with records alone is a pack.
+    assert_eq!(
+        report["examined"],
+        json!({"records": 4, "packs": 2, "checks": 1, "ecosystems": 3})
+    );
+    // What is wrong in one is said at its own path.
+    let checked = in_pack("rust", "team/rust/checked");
+    catalogue.edit(&checked, "'proposed'", "'done'");
+    catalogue
+        .write(&in_pack("elixir", "team/elixir/maps"), &record("team/elixir/lists", REVIEW, ""));
+    let lists = in_pack("elixir", "team/elixir/lists");
+    let maps = in_pack("elixir", "team/elixir/maps");
+    assert_eq!(
+        catalogue.problems(),
+        [
+            format!("{lists} id: 'team/elixir/lists' is also the id of {maps}."),
+            format!("{maps} id: 'team/elixir/lists' is also the id of {lists}."),
+            format!("{checked} status: 'done' is not a status."),
+        ]
+    );
+    // The place for a check of an intent in a pack is the record there.
+    let catalogue = Catalogue::new();
+    catalogue.move_to_pack("rust", "team/rust/checked");
+    catalogue.write(RUST_PACK, &entry("team/rust/checked", "run = 'checks/fine.sh'"));
+    assert_eq!(
+        catalogue.report(&[])["problems"][0]["fix"],
+        format!("Put the check in the evidence of {checked}, with its language.")
+    );
+}
+
+#[test]
+fn a_record_is_in_the_folder_where_it_belongs() {
+    let catalogue = Catalogue::new();
+    let told = |catalogue: &Catalogue| -> Vec<(String, String)> {
+        let report = catalogue.report(&[]);
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        report["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|problem| (text(&problem["file"]), text(&problem["fix"])))
+            .collect()
+    };
+    let (lists, streams) = ("team/elixir/lists", "team/elixir/phoenix/streams");
+    let move_it =
+        |from: String, to: String| (from, format!("Move it to {to}. Its key stays the same."));
+    // A pack with checks and no folder of records asks for nothing.
+    catalogue.write("packs/elixir/pack.toml", "");
+    assert!(told(&catalogue).is_empty());
+    // An empty one does, for what is nested in it too.
+    fs::create_dir(catalogue.root().join("packs/elixir/intents")).unwrap();
+    assert_eq!(
+        told(&catalogue),
+        [lists, streams].map(|key| move_it(format!("intents/{key}.toml"), in_pack("elixir", key)))
+    );
+    assert_eq!(
+        catalogue.problems()[0],
+        "intents/team/elixir/lists.toml -: It is under intents, and the elixir pack has a folder for its records."
+    );
+    catalogue.move_to_pack("elixir", lists);
+    catalogue.move_to_pack("elixir", streams);
+    assert!(told(&catalogue).is_empty());
+
+    // A record in a pack is of that pack.
+    catalogue.move_to_pack("elixir", "team/general");
+    catalogue.move_to_pack("elixir", "team/rust/checked");
+    assert_eq!(
+        told(&catalogue),
+        ["team/general", "team/rust/checked"]
+            .map(|key| move_it(in_pack("elixir", key), format!("intents/{key}.toml")))
+    );
+    assert_eq!(
+        catalogue.problems()[0],
+        "packs/elixir/intents/team/general.toml -: It is in the pack 'elixir', and 'team/general' is not in a folder of that name, so it is not of that pack."
+    );
+}
+
+#[test]
+fn a_second_record_of_an_intent_is_reported_and_not_looked_at() {
+    let problems = after(|catalogue| {
+        catalogue.write(&in_pack("rust", "team/rust/checked"), "not toml");
+    });
+    assert_eq!(
+        problems,
+        [
+            "intents/team/rust/checked.toml -: It is under intents, and the rust pack has a folder for its records.",
+            "packs/rust/intents/team/rust/checked.toml -: intents/team/rust/checked.toml is the record of the same intent, 'team/rust/checked'. That one is used, and this one is not.",
+        ]
+    );
 }

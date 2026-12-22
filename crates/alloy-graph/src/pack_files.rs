@@ -12,6 +12,7 @@ use crate::{
     ecosystems,
     error::Error,
     projection::{self, CatalogueFile, Emitter, Evidence, Projected, ProjectedRecord},
+    record_homes::RecordHomes,
     vocab,
 };
 use serde::Deserialize;
@@ -66,8 +67,8 @@ impl PackCheck {
 /// What a pack is read beside. An entry is left out when it does not fit it.
 #[derive(Default)]
 pub(crate) struct Known {
-    /// The key of every record of the catalogue.
-    pub(crate) intents: BTreeSet<String>,
+    /// The file of every record of the catalogue.
+    pub(crate) homes: RecordHomes,
     /// The ecosystems that the catalogue declares. `None` when it has no
     /// declaration that can be read.
     pub(crate) ecosystems: Option<BTreeSet<String>>,
@@ -164,7 +165,7 @@ fn intent_fault(field: String, intent: Option<&String>, known: &Known) -> Option
             projection::TARGET,
         ));
     }
-    if !known.intents.contains(key) {
+    if !known.homes.has(key) {
         return Some(Fault::in_field(
             field,
             format!("The catalogue has no intent '{key}'."),
@@ -179,7 +180,7 @@ fn intent_fault(field: String, intent: Option<&String>, known: &Known) -> Option
         ),
         format!(
             "Put the check in the evidence of {}, with its language.",
-            projection::record_path(key)
+            known.homes.file(key).path()
         ),
     ))
 }
@@ -203,7 +204,7 @@ fn faults_of(check: &PackCheck, known: &Known) -> Vec<Fault> {
             faults.push(Fault::in_field(
                 check.field("run"),
                 "The entry names no check.",
-                "Add run = \"checks/LANGUAGE/NAME\", or add tool = \"LINTER\" and rules = [\"RULE\"].",
+                "Add run = \"packs/LANGUAGE/checks/NAME\", or add tool = \"LINTER\" and rules = [\"RULE\"].",
             ));
         }
     }
@@ -271,8 +272,16 @@ mod tests {
     use oxigraph::model::{NamedOrBlankNode, Quad, Term};
 
     fn known() -> Known {
+        let mut homes = RecordHomes::default();
+        for key in ["team/a", "team/b", "team/rust/c"] {
+            let file = CatalogueFile::Intent {
+                pack: None,
+                key: key.into(),
+            };
+            assert!(homes.take(&file).is_ok());
+        }
         Known {
-            intents: ["team/a", "team/b", "team/rust/c"].map(str::to_owned).into(),
+            homes,
             ecosystems: Some(["rust".to_owned()].into()),
         }
     }

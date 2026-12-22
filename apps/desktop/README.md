@@ -82,8 +82,8 @@ In the catalogue, you can:
 - say that a threat is a case of a broader one
 - share the words of an intent, and have another intent use them.
 
-An edit changes the intent's own file in the catalogue's `intents/` folder, or a
-claim's own file in `claims/`, and only the lines it is about. Comments and layout stay. It is the same file that you edit by
+An edit changes the intent's own file, in the catalogue's `intents/` folder or in that of a
+language pack, or a claim's own file in `claims/`, and only the lines it is about. Comments and layout stay. It is the same file that you edit by
 hand.
 
 **Review and save** names each file that will be written, those of the catalogue and

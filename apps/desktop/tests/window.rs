@@ -1449,6 +1449,22 @@ tradeoff = \"There are more files.\"
     }
 
     #[test]
+    fn a_new_intent_for_a_pack_with_records_gets_its_file_there() {
+        let world = World::new();
+        std::fs::create_dir_all(world.catalogue().join("packs/rust/intents")).unwrap();
+        let mut window = world.window_on_the_catalogue();
+        window.go_to("Intents");
+        window.click("New intent");
+        window.fill(Role::TextInput, "Title", "Keep modules small");
+        window.expect_part("The file is intents/craftsperson/keep-modules-small.toml");
+        window.click("Ecosystem");
+        window.click("rust");
+        window.expect_part(
+            "The file is packs/rust/intents/craftsperson/rust/keep-modules-small.toml, and the id is ",
+        );
+    }
+
+    #[test]
     fn a_new_intent_is_dropped_with_the_changes_and_its_name_must_be_free() {
         let world = World::new();
         // The fixtures have no second collection. With one, it is asked for.

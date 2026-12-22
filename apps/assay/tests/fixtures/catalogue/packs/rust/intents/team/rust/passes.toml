@@ -7,5 +7,5 @@ expectation = "People will read the report."
 strategy = "Say it plainly."
 evidence = [
   { type = "review", description = "A person reads it.", required = true },
-  { type = "static-check", language = "rust", run = "checks/pass.sh", description = "The code passes.", required = true },
+  { type = "static-check", language = "rust", run = "packs/rust/checks/passes.sh", description = "The code passes.", required = true },
 ]

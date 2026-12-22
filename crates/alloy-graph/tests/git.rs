@@ -88,7 +88,10 @@ fn a_tree_is_at_a_commit_until_a_file_in_scope_changes() {
 
 #[test]
 fn editing_what_is_written_about_the_checks_does_not_change_the_check_code() {
-    const CHECK_CODE: Scope<'static> = Scope::OnlyCode(&["checks", "packs"]);
+    const CHECK_CODE: Scope<'static> = Scope::OnlyCode {
+        under: &["checks", "packs"],
+        except: &["packs/*/intents"],
+    };
     let dir = tempfile::tempdir().unwrap();
     let (root, _) = committed_repo(dir.path());
     write(&root, "checks/rust/a-check.py", "print(1)\n");
@@ -112,7 +115,21 @@ fn editing_what_is_written_about_the_checks_does_not_change_the_check_code() {
     let changed = commit(&root, "Change the check");
     assert_ne!(code(&changed), code(&documented));
     write(&root, "packs/rust/pack.toml", "checks = []\n");
-    assert_ne!(code(&commit(&root, "Add a pack")), code(&changed));
+    let packed = commit(&root, "Add a pack");
+    assert_ne!(code(&packed), code(&changed));
+
+    // The records in a pack are not code. What the code of a check calls
+    // intents is.
+    write(&root, "packs/rust/intents/team/rust/a.toml", "title = 'A'\n");
+    assert_eq!(GitRevision.revision(&root, CHECK_CODE), Some(Revision::At(packed.clone())));
+    let recorded = commit(&root, "Add a record");
+    assert_eq!(code(&recorded), code(&packed));
+    write(&root, "packs/rust/checks/adherence/src/intents/a.rs", "fn main() {}\n");
+    assert_eq!(
+        GitRevision.revision(&root, CHECK_CODE),
+        Some(Revision::NextAfter(recorded.clone()))
+    );
+    assert_ne!(code(&commit(&root, "Add code")), code(&recorded));
 }
 
 #[test]

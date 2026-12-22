@@ -133,7 +133,7 @@ it. `assay show INTENT` lists every check of an intent, and says which pack it i
 
 ```text
   Each public item says why.
-    Required. Checked by checks/rust/say-why.sh, for rust, from the rust pack. It runs here.
+    Required. Checked by packs/rust/checks/say-why.sh, for rust, from the rust pack. It runs here.
 ```
 
 ### Rules of a linter
@@ -400,7 +400,7 @@ intents/team/general.toml
 
 intents/team/rust/checked.toml
   evidence[2].run: The catalogue has no file checks/gone.sh.
-    Name a file of the catalogue by its path from the root, such as checks/rust/name.sh.
+    Name a file of the catalogue by its path from the root, such as packs/rust/checks/name.sh.
 
 Found 3 problems in 3 files. Looked at 4 records, 1 check and 3 ecosystems.
 ```
@@ -428,6 +428,9 @@ list is 1. These are problems:
 | | A general intent has an entry with a `language`. Its place is the [pack](#language-packs) of that language. `assay` still runs the check |
 | `packs/` | A `pack.toml` is not TOML, or an entry has the wrong shape or a field that a pack does not have |
 | | The folder is not an ecosystem that `ecosystems.toml` declares |
+| | A record in the pack is not of that pack: its key has no folder with the name of the pack |
+| | A record is still under `intents/` at the root, and the pack of its ecosystem has an `intents/` folder |
+| | Two files have one key. `assay` uses the one at the root, or else the first, and leaves the other out |
 | | An entry has no `intent`, or names one that is not there or is in the folder of an ecosystem |
 | | An entry has a `language`, names no check, or has no `type` or `description` |
 | | What is a problem for the check of a record: `run`, `tool` and `rules` follow the same rules |
@@ -481,7 +484,7 @@ is written.
 
 A general intent says what to do in every language. How one language is checked for it is
 in the pack of that language, so you add a language without a change to the intent. A pack
-is one file, `packs/<ecosystem>/pack.toml`, beside `intents/`. Its folder is the name of an
+is `packs/<ecosystem>/pack.toml`, beside `intents/`. Its folder is the name of an
 ecosystem in `ecosystems.toml`:
 
 ```toml
@@ -489,7 +492,7 @@ ecosystem in `ecosystems.toml`:
 [[checks]]
 intent = "craftsperson/say-why"
 type = "static-check"
-run = "checks/rust/say-why.sh"
+run = "packs/rust/checks/say-why.sh"
 description = "Each public item says why."
 required = true
 
@@ -506,13 +509,30 @@ without `language`. Several entries can be for one intent. They are put together
 checks of one intent. An intent in the folder of an ecosystem keeps its checks in its own
 record.
 
-A pack does not change what an intent asks, so an intent never stands as changed because
-of one. A pack is a part of the check code: after a change to a `pack.toml`, earlier
-checks are out of date, as after a change under `checks/`.
+The folder of a pack can also hold the records of its language, their checks and the samples
+that the checks are tried on:
+
+```text
+packs/rust/pack.toml
+packs/rust/intents/craftsperson/rust/no-panic.toml   # the intent craftsperson/rust/no-panic
+packs/rust/checks/no-panic.sh                        # run = "packs/rust/checks/no-panic.sh"
+packs/rust/fixtures/
+```
+
+Each of these is optional. The key of an intent is the path under the `intents/` it is in, so
+you can move a record from the `intents/` at the root to a pack: the intent keeps its key, its
+decisions and its observations. Records of other languages can stay at the root. When a pack
+has an `intents/` folder, `validate` asks you to move the records of its language there. A
+nested ecosystem goes with the one around it: `craftsperson/elixir/phoenix/x` is in the Elixir
+pack. The folder `intents/` at the root has to be there in any case.
+
+A `pack.toml` does not change what an intent asks, so an intent never stands as changed
+because of one. It is a part of the check code, like the other files of a pack: after a
+change to them, earlier checks are out of date, as after a change under `checks/`. That
+does not hold for the records, the `.md` files and `fixtures` in a pack.
 
 A pack or an entry that cannot be used is left out, and the commands say which on standard
-error. Everything else still runs. A catalogue needs no packs, and `assay` reads no other
-file in the folder of a pack.
+error. Everything else still runs. A catalogue needs no packs.
 
 ### Exit codes of `validate`
 

@@ -6,7 +6,7 @@ use super::Answer;
 use crate::{json, words::count};
 use alloy_graph::{
     Revision,
-    catalogue::{Examined, Problem, examine},
+    catalogue::{self, Examined, Problem, examine},
 };
 use alloy_workbench::{
     Common,
@@ -69,11 +69,11 @@ pub fn run(common: &Common) -> Result<Answer> {
     Ok(answer)
 }
 
-/// The nearest folder around this one that holds a folder of intents. It does
-/// not look outside the repository that this folder is in.
+/// The nearest catalogue around this folder. It does not look outside the
+/// repository that this folder is in.
 fn around(here: &Path) -> Option<PathBuf> {
     for folder in here.ancestors() {
-        if folder.join("intents").is_dir() {
+        if catalogue::is_root(folder) {
             return Some(folder.to_owned());
         }
         if folder.join(".git").exists() {

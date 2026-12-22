@@ -23,9 +23,9 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   its local intents, its observations with their measures and findings, and its
   agents are written to the open repository's `.intent/codebase.ttl`,
   `.intent/intents.ttl` and `.intent/observations.ttl`. Statements about a shared
-  intent are written to its record in the catalogue, `intents/<key>.toml`, and those
-  about a claim that stands on its own to its file, `claims/<key>.toml`. An edit
-  that neither has a place for is refused, and so is one of a
+  intent are written to its record in the catalogue, [wherever that is](#where-a-record-is),
+  and those about a claim that stands on its own to its file, `claims/<key>.toml`. An edit
+  that neither has a place for is refused, and so is one of the `pack.toml` of a
   [language pack](#language-packs), which people write by hand. There is no third home. Git is the history
   of both: do not add a journal, a list of saved edits or an undo of a saved edit.
 - `GraphStore::commit` is the one way to save. It works out every file first, and
@@ -59,7 +59,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   `catalogue::examine`. Do not write a second set. A problem that was there before does
   not stop an edit of something else.
 - Only a catalogue that was opened as working files can be changed (`Inputs::editable`).
-  Only `.toml` files below the catalogue's `intents/` and `claims/` are written or
+  Only `.toml` files below the catalogue's `intents/`, the `intents/` of its packs and
+  `claims/` are written or
   removed, and never through a link that leads out of them. A claim file is the one
   kind of file that can be removed.
 - An intent has one threat, one expectation and one tradeoff: its own, or one that
@@ -134,15 +135,24 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
 
 Stacey Vetzal decided on 2026-12-22 that a language pack declares which general intents
 it checks, so that adding a language never means an edit of a shared intent. That
-licenses the file below and no other field.
+licenses the file below and no other field. The decision of the same
+day is that a pack also holds the intent records of its language.
 
-A pack is `packs/<ecosystem>/pack.toml` in the catalogue, beside `intents/`:
+```text
+packs/rust/pack.toml                     # which general intents it checks, and how
+packs/rust/intents/team/rust/x.toml      # the record of team/rust/x
+packs/rust/checks/x.sh                   # named as run = "packs/rust/checks/x.sh"
+packs/rust/fixtures/                     # what the checks are tried on
+```
+
+The folder under `packs/` is an ecosystem. Each part is optional: a pack can have records
+and no `pack.toml`. This is a `pack.toml`:
 
 ```toml
 [[checks]]
 intent = "team/say-why" # a general intent, by key
 type = "static-check"
-run = "checks/rust/say-why.sh" # or tool and rules
+run = "packs/rust/checks/say-why.sh" # or tool and rules
 description = "Each public item says why."
 required = true
 ```
@@ -166,8 +176,9 @@ required = true
   has of that intent: `evidence:packs.rust.team.say-why.1`. An entry for another intent
   gives it no new name. To keep these names apart from the evidence of a record, no
   intent can have `packs` as its first folder.
-- **People write packs by hand.** An edit, a removal or a renumbering of a check of a pack
-  is refused, and the message names the file. Offer no control for one.
+- **People write `pack.toml` by hand.** An edit, a removal or a renumbering of a check of a pack
+  is refused, and the message names the file. Offer no control for one. The records in a
+  pack are edited like any other.
 - A pack checks general intents only. The check of an intent in the folder of an
   ecosystem goes in the evidence of its own record.
 - A general record can still name a `language` in its own evidence. It is read and used,
@@ -176,7 +187,30 @@ required = true
 - Entries are read one by one. One at fault is left out with a warning in
   `BuildReport::pack_warnings`, which people are shown, and everything else loads. A
   pack for a folder that `ecosystems.toml` does not declare is left out whole.
-- A catalogue needs no `packs/`. Only `pack.toml` is read in the folder of a pack.
+- A catalogue needs no `packs/`. Only `pack.toml` and the records in `intents/` are read in
+  the folder of a pack.
+
+### Where a record is
+
+Records are under the `intents/` at the root, which has to be there, and under
+`packs/<ecosystem>/intents/`. `record_homes.rs` is the one place that says which file a
+record is in and where one belongs. Do not build the path of a record from its key
+anywhere else. `DomainModel::record_path` gives it to a front end.
+
+- **The key is the path under the `intents/` that the record is in**, whichever that is. So a
+  record that moves keeps its key, its identifier, what it asks and how it stands. Only
+  the path that is kept as its source changes.
+- An edit is written to the file where the record is.
+- A record belongs in the pack of the outermost ecosystem in its key that has a pack with an
+  `intents/` folder, or else in the `intents/` at the root. A new record goes there. With
+  a pack for `elixir` and none for `phoenix`, `team/elixir/phoenix/x` is in the Elixir pack.
+- `catalogue::examine` reports a record at the root that belongs in a pack, and a record in
+  a pack whose key has no folder with the name of that pack. Both are still read and used,
+  because older commits of catalogues have records at the root.
+- Two files with one key are two records of one intent. The one at the root is used, or
+  else the one in the first pack by name. The other is never loaded, and is reported.
+- The folder of a pack is no catalogue, although it has an `intents/`. `catalogue::is_root`
+  tells them apart.
 
 ### Names
 
@@ -199,8 +233,9 @@ required = true
   over. `GraphStore::resolve_draft` turns a pointer into "at" only when exactly
   one later commit has the same fingerprint, and otherwise leaves it. A
   codebase's fingerprint leaves out its `.intent` folder. The catalogue's covers
-  only the check code: what is in `checks` and `packs`, without documentation (`.md`)
-  and `fixtures`, which cannot change a verdict. Each scope is one constant in `store.rs`.
+  only the check code: what is in `checks` and `packs`, without the records in
+  `packs/*/intents`, and without documentation (`.md`) and `fixtures`, which cannot
+  change a verdict. A folder called `intents` deeper in the code of a check is code. Each scope is one constant in `store.rs`.
 - Git is read, never written. The gateway in `git.rs` runs git with
   `--no-optional-locks`, uses `hash-object` without `-w`, and never stashes,
   writes a tree or uses a temporary index. This holds for the open repository
@@ -244,8 +279,8 @@ required = true
   intents. A claim that a hundred intents use has a hundred of them, and they say
   nothing about this one.
 - An edit to one intent changes how that intent stands and no other. An
-  observation is stale only when the check code changed (`checks/` or `packs/`), never
-  because an intent record did. Do not put intent records back into a
+  observation is stale only when the check code changed (`checks/`, or `packs/` without
+  its records), never because an intent record did. Do not put intent records back into a
   fingerprint of the whole catalogue.
 - `o:heldBefore` carries over only from an observation of the intent as it is
   asked now (`DomainModel::held_as_asked`). A check that fails after the intent
@@ -385,6 +420,7 @@ required = true
   records), `catalogue_files` (what an edit makes of the catalogue's records),
   `claim_files` (what a claim file says, and TOML to RDF for it),
   `pack_files` (the same for a language pack),
+  `record_homes` (which file each record is in, and where one belongs),
   `record_text` (changing a field of a file and nothing else), `disk` (replacing a
   file whole),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway

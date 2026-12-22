@@ -15,6 +15,7 @@ pub mod error;
 pub mod git;
 mod pack_files;
 pub mod projection;
+mod record_homes;
 mod record_text;
 pub mod repository;
 pub mod revision;

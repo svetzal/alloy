@@ -188,7 +188,13 @@ impl Desk {
     }
 
     fn path(&self, key: &str) -> PathBuf {
-        self.inputs.atlas.join(format!("intents/{key}.toml"))
+        let root = &self.inputs.atlas;
+        let in_a_pack = std::fs::read_dir(root.join("packs")).ok().and_then(|packs| {
+            packs
+                .map(|pack| pack.unwrap().path().join(format!("intents/{key}.toml")))
+                .find(|path| path.is_file())
+        });
+        in_a_pack.unwrap_or_else(|| root.join(format!("intents/{key}.toml")))
     }
 
     fn text(&self, key: &str) -> String {
@@ -1364,6 +1370,19 @@ fn nothing_is_written_through_a_link_that_leads_out() {
     let create = Command::CreateIntent(Box::new(new_intent(key, "Keep modules small")));
     assert_eq!(desk.refuses(&[create]), refused(key));
 
+    // A pack whose folder of records is.
+    std::fs::create_dir_all(desk.inputs.atlas.join("packs/rust")).unwrap();
+    symlink(&outside, desk.inputs.atlas.join("packs/rust/intents")).unwrap();
+    desk.reopen();
+    let key = "craftsperson/rust/keep-modules-small";
+    let create = Command::CreateIntent(Box::new(new_intent(key, "Keep modules small")));
+    assert_eq!(
+        desk.refuses(&[create]),
+        format!(
+            "packs/rust/intents/{key}.toml is not a file in the catalogue's packs/rust/intents folder, so nothing was saved."
+        )
+    );
+
     // A link to nothing is not a place for a new file.
     let key = "craftsperson/nowhere";
     symlink(outside.join("new.toml"), desk.path(key)).unwrap();
@@ -1537,7 +1556,7 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
                 held.push((*key, edit));
             }
             let written = desk.store.commit(&draft).unwrap();
-            let records = written.catalogue.iter().filter(|path| path.starts_with("intents/"));
+            let records = written.catalogue.iter().filter(|path| !path.starts_with("claims/"));
             assert_eq!(records.count(), held.len());
             let shown = model.with_draft(&draft);
             assert_eq!(facts(&desk.model()), facts(&shown));

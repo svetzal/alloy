@@ -66,13 +66,18 @@ pub struct GitRevision;
 impl RevisionGateway for GitRevision {
     fn revision(&self, tree: &Path, scope: Scope<'_>) -> Option<Revision> {
         let commit = String::from_utf8(read(tree, &["rev-parse", "HEAD"], b"")?).ok()?;
-        let outside;
+        let (outside, excluded);
         let mut arguments = vec!["status", "--porcelain", "--"];
         match scope {
             Scope::Whole => arguments.push("."),
             Scope::Only(paths) => arguments.extend(paths),
-            Scope::OnlyCode(paths) => {
-                arguments.extend(paths);
+            Scope::OnlyCode { under, except } => {
+                arguments.extend(under);
+                excluded = except
+                    .iter()
+                    .map(|folder| format!(":(exclude,glob){folder}/**"))
+                    .collect::<Vec<_>>();
+                arguments.extend(excluded.iter().map(String::as_str));
                 arguments.extend([":(exclude,glob)**/*.md", ":(exclude,glob)**/fixtures/**"]);
             }
             Scope::Without(path) => {

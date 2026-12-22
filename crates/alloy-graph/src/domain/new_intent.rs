@@ -26,7 +26,7 @@ pub struct EvidenceInput {
 /// Everything a sound record has.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewIntent {
-    /// The path of its file under `intents/`, without `.toml`.
+    /// The path of its file under the `intents/` it is in, without `.toml`.
     pub key: String,
     /// Its id.
     pub id: String,
@@ -75,7 +75,14 @@ impl DomainModel {
             .filter_map(|row| Some((&row.iri, vocab::key(&row.iri, Kind::Intent)?)))
     }
 
-    /// The collections of the catalogue: the folders right under `intents/`
+    /// The path in the catalogue of the record with this key: where it is, or
+    /// where a new one goes. That is in a language pack when the ecosystem of
+    /// the key has one with a folder of records.
+    pub fn record_path(&self, key: &str) -> String {
+        self.context.record_homes.file(key).path()
+    }
+
+    /// The collections of the catalogue: the folders right under an `intents/`
     /// that hold an intent.
     pub fn collections(&self) -> Vec<String> {
         let found: BTreeSet<String> = self
@@ -144,7 +151,7 @@ impl DomainModel {
         if self.is_intent(&intent) {
             return Err(Error::Command(format!(
                 "The catalogue has {} already. Choose another name for the file.",
-                projection::record_path(key)
+                self.record_path(key)
             )));
         }
         Ok(intent)

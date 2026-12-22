@@ -32,10 +32,10 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
   `crates/alloy-graph/`, so that every tool gives the same answers.
 - **Write to the catalogue only by saving an edit, and only to its working files.**
   `Session::save` is the one way. It hands the edit to `GraphStore::commit`, which
-  writes files below `intents/` and `claims/` and nothing else. A catalogue read at a commit is a
+  writes records of intents, at the root or in a pack, and files below `claims/`, and nothing else. A catalogue read at a commit is a
   copy in the cache, and a save that would change it is refused: whether a catalogue
   is its working files is `Catalogue::is_working_files`. Never write its
-  `ecosystems.toml`, its `packs/` or its checks, and never run a git command that writes there. Read
+  `ecosystems.toml`, a `pack.toml` or its checks, and never run a git command that writes there. Read
   its git with `alloy_graph::git::read`, which takes no locks and ignores what a git
   hook sets.
 - The options, `assay.toml` and the folder in the cache are relied on by people

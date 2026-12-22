@@ -22,6 +22,7 @@ mod without_record;
 use crate::{
     Revision,
     edit::Draft,
+    record_homes::RecordHomes,
     vocab::{self, Kind},
 };
 pub use cases::{CaseView, StandingCounts, ThreatView};
@@ -230,6 +231,8 @@ pub enum Origin {
 /// What the model knows about where it was built.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Context {
+    /// Which file of the atlas each record is in, and where a new one goes.
+    pub(crate) record_homes: RecordHomes,
     /// Where the atlas that was loaded stands, when it has a history.
     pub atlas_revision: Option<Revision>,
     /// The fingerprint of the atlas's check code as it is on disk, when the

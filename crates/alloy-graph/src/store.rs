@@ -15,6 +15,7 @@ use crate::{
     env::Environment,
     error::Error,
     projection::{self, CatalogueFile, ParseFailure},
+    record_homes::RecordHomes,
     repository::{self, RecordFile},
     revision::{self, Revision, Scope},
     statement::Statement,
@@ -194,6 +195,7 @@ pub struct GraphStore {
     inputs: Inputs,
     env: Arc<Environment>,
     texts: Texts,
+    record_homes: RecordHomes,
     report: BuildReport,
     atlas_revision: Option<Revision>,
     atlas_fingerprint: Option<String>,
@@ -211,10 +213,13 @@ const CODE: Scope<'static> = Scope::Without(repository::FOLDER);
 /// fingerprint of the atlas covers these and nothing else, so a commit that
 /// changes only other files still matches what was checked. What is written
 /// about the checks and the samples they are tried on do not count. The intent
-/// records are not here: what an intent asked when it was checked is kept on
+/// records are not here, nor are those in a pack: what an intent asked when it was checked is kept on
 /// the observation, one intent at a time, so that a change to one intent says
 /// nothing about a check of another.
-const CHECKED: Scope<'static> = Scope::OnlyCode(&["checks", "packs"]);
+const CHECKED: Scope<'static> = Scope::OnlyCode {
+    under: &["checks", "packs"],
+    except: &["packs/*/intents"],
+};
 
 /// The fingerprint of a checkout as it is on disk, taken only when it is on
 /// the next commit after the one it names.
@@ -364,6 +369,7 @@ impl GraphStore {
             inputs: inputs.clone(),
             env,
             texts: projection.texts,
+            record_homes: projection.homes,
             report: BuildReport {
                 records: projection.records,
                 claims: projection.claims,
@@ -507,11 +513,11 @@ impl GraphStore {
                     // intent, and is not the home of that claim.
                     GraphName::NamedNode(graph) => files
                         .get(graph)
-                        .filter(|file| matches!(file, CatalogueFile::Intent(_)))
+                        .filter(|file| matches!(file, CatalogueFile::Intent { .. }))
                         .cloned(),
                     _ => None,
                 })
-                .or_else(|| new_keys.get(subject).cloned().map(CatalogueFile::Intent))
+                .or_else(|| new_keys.get(subject).map(|key| self.record_homes.file(key)))
         };
         // The claim file that a statement belongs in: that of the claim it is
         // about, or the one that keeps the words it is about.
@@ -1109,6 +1115,7 @@ impl GraphStore {
             }
         }
         let context = domain::Context {
+            record_homes: self.record_homes.clone(),
             atlas_revision: self.atlas_revision.clone(),
             atlas_fingerprint: self.atlas_fingerprint.clone(),
             atlas_checks: self.atlas_checks.clone(),

@@ -78,10 +78,25 @@ pub enum Scope<'a> {
     Without(&'a str),
     /// Only the files and folders at these paths.
     Only(&'a [&'a str]),
-    /// Only the code under these paths: not what is written about it (`.md`
-    /// files), and not the samples it is tried on (folders named `fixtures`).
-    /// Neither can change what the code finds.
-    OnlyCode(&'a [&'a str]),
+    /// Only code: not what is written about it (`.md` files), and not the
+    /// samples it is tried on (folders named `fixtures`). Neither can change
+    /// what the code finds.
+    OnlyCode {
+        /// The folders with the code.
+        under: &'a [&'a str],
+        /// The folders among those that hold something else. A part `*` stands
+        /// for any one name.
+        except: &'a [&'a str],
+    },
+}
+
+/// True when the path is this folder or in it. A part `*` of the folder stands
+/// for any one name.
+fn is_in(path: &str, folder: &str) -> bool {
+    let mut parts = path.split('/');
+    folder
+        .split('/')
+        .all(|wanted| parts.next().is_some_and(|part| wanted == "*" || wanted == part))
 }
 
 impl Scope<'_> {
@@ -95,8 +110,12 @@ impl Scope<'_> {
             Self::Whole => true,
             Self::Without(folder) => !under(folder),
             Self::Only(folders) => folders.iter().any(|folder| under(folder)),
-            Self::OnlyCode(folders) => {
+            Self::OnlyCode {
+                under: folders,
+                except,
+            } => {
                 folders.iter().any(|folder| under(folder))
+                    && !except.iter().any(|folder| is_in(path, folder))
                     && !path.ends_with(".md")
                     && !path.split('/').any(|part| part == "fixtures")
             }
@@ -189,11 +208,20 @@ mod tests {
 
     #[test]
     fn documentation_and_samples_are_not_check_code() {
-        let scope = Scope::OnlyCode(&["checks"]);
+        let scope = Scope::OnlyCode {
+            under: &["checks", "packs"],
+            except: &["packs/*/intents"],
+        };
         for code in [
             "checks/rust/a-check.py",
             "checks/lib/facts.py",
             "checks/rustfacts/Cargo.lock",
+            "packs/rust/pack.toml",
+            "packs/rust/checks/a-check.sh",
+            // Code that is about intents is code.
+            "packs/rust/checks/adherence/src/intents/mod.rs",
+            "packs/rust/checks/intents/a.toml",
+            "packs/intents/pack.toml",
         ] {
             assert!(scope.holds(code), "{code}");
         }
@@ -203,6 +231,9 @@ mod tests {
             "checks/rustfacts/tests/fixtures/a.rs",
             "intents/a.toml",
             "checks-old/a.py",
+            "packs/rust/intents/team/rust/a.toml",
+            "packs/rust/fixtures/a/src/lib.rs",
+            "packs/rust/checks/README.md",
         ] {
             assert!(!scope.holds(other), "{other}");
         }
