@@ -695,7 +695,7 @@ intents/team/general.toml
 
 intents/team/rust/checked.toml
   evidence[2].run: The catalogue has no file checks/gone.sh.
-    Name a file of the catalogue by its path from the root, such as checks/rust/name.py.
+    Name a file of the catalogue by its path from the root, such as checks/rust/name.sh.
 
 Found 3 problems in 3 files. Looked at 4 records, 1 check and 3 ecosystems.
 "

@@ -146,7 +146,7 @@ fn check_fault(catalogue: &Path, run: &str) -> Option<(String, String)> {
     match check_program(catalogue, run) {
         Err(why) => Some((
             plain(&why),
-            "Name a file of the catalogue by its path from the root, such as checks/rust/name.py."
+            "Name a file of the catalogue by its path from the root, such as checks/rust/name.sh."
                 .into(),
         )),
         Ok(program) if !is_executable(&program) => Some((
