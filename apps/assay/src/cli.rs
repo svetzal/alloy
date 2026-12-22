@@ -21,6 +21,7 @@ Examples:
   assay status                        how each intent stands, without running anything
   assay validate                      whether the catalogue you are editing can be used
   assay adopt prefer-fakes --apply    decide that this codebase adopts an intent
+  assay adopt --all                   see every intent for this codebase that you could adopt
 
 Exit codes:
   0  done; for check, no adopted intent was found not held, and each check of one gave a verdict
@@ -73,10 +74,18 @@ Examples:
         intent: String,
     },
     /// Record that this codebase adopts intents [writes with --apply]
-    #[command(after_help = "Examples:
+    #[command(
+        after_help = "To start a project on every intent for it, see the list with --all, add
+--apply, and then decline the few that do not fit. When the catalogue has
+grown, --all shows and adopts only what is new.
+
+Examples:
   assay adopt prefer-fakes-at-boundaries
   assay adopt prefer-fakes-at-boundaries --reason \"Tests must run offline.\" --apply
-  assay adopt --held --apply")]
+  assay adopt --held --apply
+  assay adopt --all
+  assay adopt --all --apply"
+    )]
     Adopt(AdoptArgs),
     /// Record that this codebase decided against intents [writes with --apply]
     #[command(after_help = "Examples:
@@ -186,11 +195,15 @@ pub struct CheckArgs {
 #[derive(Debug, Args)]
 pub struct AdoptArgs {
     /// The intents: full keys, or last parts that no other intent has
-    #[arg(value_name = "INTENT", required_unless_present = "held")]
+    #[arg(value_name = "INTENT", required_unless_present_any = ["held", "all"])]
     pub intents: Vec<String>,
     /// Adopt every intent that a recorded check found held with no decision
     #[arg(long)]
     pub held: bool,
+    /// Adopt every intent for this codebase that has no decision, whether it
+    /// has a check or not. What was decided stays as it is
+    #[arg(long, conflicts_with_all = ["intents", "held"])]
+    pub all: bool,
     /// Why it matters here. Recorded as something this codebase expects
     #[arg(long, value_name = "TEXT")]
     pub reason: Option<String>,

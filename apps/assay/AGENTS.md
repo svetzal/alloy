@@ -21,6 +21,8 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   by name, and how an answer leaves the program.
 - Which projects and ecosystems a codebase has, and which intents are for it, is for
   `crates/alloy-graph/` to say, because `smelt` needs the same answer.
+- Which intents `adopt --all` takes is `DomainModel::undecided`. The command only shows
+  them and records the decision.
 - What makes a catalogue sound is for `alloy_graph::catalogue` to say. `validate`
   finds the catalogue and prints. It reads the files on disk when no commit is
   named, unlike every other command, because an editor asks before the commit.

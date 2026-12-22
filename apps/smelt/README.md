@@ -54,6 +54,12 @@ each adopted intent, with its title, what to do, and the paths when the codebase
 narrowed it. One more line names what the codebase decided against, so that an
 agent does not bring it back. The last line says when to read the details.
 
+With more than 20 adopted intents, the section has only their titles, by category.
+It tells the agent to read the part of the details about each intent that a change
+touches, before it makes the change. Each title is a heading in the details. An intent
+that the codebase gave its own strategy keeps its words, because the title cannot say
+them. Paths stay too.
+
 The section is between two lines:
 
 ```markdown

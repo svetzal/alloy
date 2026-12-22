@@ -5,7 +5,9 @@
 //! an intent that nothing checks and nobody decided about would not be seen.
 //! It is worked out from the model and the projects of the codebase, and
 //! never stored.
-use super::{DomainModel, EvidenceView, IntentRow, T, intent_key};
+//!
+//! The intents that nobody decided about are here too, whatever was found.
+use super::{DomainModel, EvidenceView, IntentRow, LeftOut, Status, T, intent_key};
 use crate::ecosystems::{self, Project};
 use oxigraph::model::NamedNode;
 use std::collections::{BTreeSet, HashSet};
@@ -30,6 +32,30 @@ pub struct WithoutRecord {
     pub category: Option<String>,
     /// Why nothing is recorded.
     pub why: NoRecordReason,
+}
+
+/// An intent for a codebase that nobody decided about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undecided {
+    /// Identifies the intent. Never shown.
+    pub intent: NamedNode,
+    /// Its title.
+    pub title: String,
+    /// Its category, as the catalogue spells it.
+    pub category: Option<String>,
+    /// True when the catalogue has a check of it for the codebase's ecosystems.
+    pub has_check: bool,
+}
+
+/// What puts an intent in its place in a list: its category, with those that
+/// have none last, and then its title.
+fn place(row: &IntentRow) -> impl Ord + use<> {
+    (
+        row.category.is_none(),
+        row.category.clone(),
+        row.title.to_lowercase(),
+        row.iri.as_str().to_owned(),
+    )
 }
 
 /// The folders between a record's collection and its file, outermost first.
@@ -67,11 +93,27 @@ impl DomainModel {
         folders_of_key(&key).iter().all(|folder| project.ecosystems.contains(*folder))
     }
 
+    /// True when the status of an intent does not say that it should no longer
+    /// guide work.
+    fn guides_work(&self, intent: &NamedNode) -> bool {
+        let status = self.string(intent, &T.status).and_then(|word| Status::from_word(&word));
+        status.is_none_or(Status::guides_work)
+    }
+
+    /// True when the catalogue has a check of an intent for one of these
+    /// ecosystems.
+    fn has_check(&self, intent: &NamedNode, ecosystems: &BTreeSet<String>) -> bool {
+        self.evidence(intent).iter().any(|evidence| evidence.runs_in(ecosystems))
+    }
+
     /// The shared intents for a codebase with these projects: those for any of
     /// them. For one project, they are the general intents and those of its
     /// ecosystems. A general intent that one of those specializes is left out,
     /// because that one stands for it there. Nothing stands for it in a project
     /// of another ecosystem, so there it is listed.
+    ///
+    /// An intent whose status says that it should no longer guide work is for
+    /// no codebase, and stands for nothing.
     pub fn intents_for(&self, projects: &[Project]) -> Vec<&IntentRow> {
         let mut found: HashSet<&NamedNode> = HashSet::new();
         for project in projects {
@@ -79,7 +121,7 @@ impl DomainModel {
                 .intent_rows
                 .iter()
                 .map(|row| &row.iri)
-                .filter(|intent| self.is_for(intent, project))
+                .filter(|intent| self.is_for(intent, project) && self.guides_work(intent))
                 .partition(|intent| {
                     folders_of_key(&intent_key(intent).unwrap_or_default()).is_empty()
                 });
@@ -104,39 +146,73 @@ impl DomainModel {
             .collect();
         let for_it: HashSet<&NamedNode> =
             self.intents_for(projects).into_iter().map(|row| &row.iri).collect();
-        let mut found: Vec<WithoutRecord> = self
+        let mut found: Vec<(&IntentRow, NoRecordReason)> = self
             .intent_rows
             .iter()
             .filter(|row| !recorded.contains(&row.iri))
             .filter_map(|row| {
-                let checked =
-                    self.evidence(&row.iri).iter().any(|evidence| evidence.runs_in(&ecosystems));
-                let why = if checked {
+                let why = if self.has_check(&row.iri, &ecosystems) {
                     NoRecordReason::NoResult
                 } else if for_it.contains(&row.iri) {
                     NoRecordReason::NoCheck
                 } else {
                     return None;
                 };
-                Some(WithoutRecord {
-                    intent: row.iri.clone(),
-                    title: row.title.clone(),
-                    category: row.category.clone(),
-                    why,
-                })
+                Some((row, why))
             })
             .collect();
-        // Those with no category come last.
-        found.sort_by_cached_key(|one| {
-            (
-                one.why,
-                one.category.is_none(),
-                one.category.clone(),
-                one.title.to_lowercase(),
-                one.intent.as_str().to_owned(),
-            )
-        });
+        found.sort_by_cached_key(|(row, why)| (*why, place(row)));
         found
+            .into_iter()
+            .map(|(row, why)| WithoutRecord {
+                intent: row.iri.clone(),
+                title: row.title.clone(),
+                category: row.category.clone(),
+                why,
+            })
+            .collect()
+    }
+
+    /// Every intent for a codebase with these projects that nobody decided
+    /// about, by category and then title. What a check found is not a decision,
+    /// so an intent is here whatever a check found. One that a person said does
+    /// not apply here is not.
+    ///
+    /// A general intent with a check for one of the ecosystems is here even when
+    /// another stands for it, as in [`Self::without_record`]: that check runs, and
+    /// what it finds waits for a decision.
+    pub fn undecided(&self, projects: &[Project]) -> Vec<Undecided> {
+        let ecosystems = ecosystems::of_all(projects);
+        let settled: HashSet<&NamedNode> = self
+            .codebase()
+            .into_iter()
+            .flat_map(|codebase| &codebase.standings)
+            .filter(|standing| {
+                standing.stance.is_some() || standing.left_out() == Some(LeftOut::DoesNotApply)
+            })
+            .map(|standing| &standing.intent)
+            .collect();
+        let for_it: HashSet<&NamedNode> =
+            self.intents_for(projects).into_iter().map(|row| &row.iri).collect();
+        let mut found: Vec<(&IntentRow, bool)> = self
+            .intent_rows
+            .iter()
+            .filter(|row| !settled.contains(&row.iri))
+            .map(|row| (row, self.has_check(&row.iri, &ecosystems)))
+            .filter(|(row, has_check)| {
+                for_it.contains(&row.iri) || (*has_check && self.guides_work(&row.iri))
+            })
+            .collect();
+        found.sort_by_cached_key(|(row, _)| place(row));
+        found
+            .into_iter()
+            .map(|(row, has_check)| Undecided {
+                intent: row.iri.clone(),
+                title: row.title.clone(),
+                category: row.category.clone(),
+                has_check,
+            })
+            .collect()
     }
 }
 

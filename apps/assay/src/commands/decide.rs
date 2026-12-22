@@ -3,13 +3,25 @@
 use super::Answer;
 use crate::{
     json,
-    words::{self, line},
+    words::{self, count, line},
 };
-use alloy_graph::domain::{Decision, Standing, StandingKind, commands::Command};
+use alloy_graph::{
+    Error,
+    domain::{Decision, Standing, StandingKind, Undecided, commands::Command, humanise},
+    ecosystems::Project,
+};
 use alloy_workbench::{Common, Edit, Names, Session, author, key};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+/// What to do once every intent is adopted.
+const NEXT: &str = "
+Next:
+  assay check    see which of them the code holds
+  smelt write    see the guidance for coding agents
+";
 
 /// A decision to record.
 pub struct Request<'a> {
@@ -17,6 +29,8 @@ pub struct Request<'a> {
     pub intents: &'a [String],
     /// Also every intent that was found held and is not decided about.
     pub held: bool,
+    /// Also every intent for this codebase that is not decided about.
+    pub all: bool,
     pub reason: Option<&'a str>,
     pub apply: bool,
 }
@@ -34,6 +48,17 @@ pub fn run(common: &Common, request: &Request<'_>) -> Result<Answer> {
             }
         }
     }
+    let mut notices = session.notices();
+    let mut recognized = true;
+    let undecided = if request.all {
+        let (projects, notice) = projects(&session)?;
+        recognized = notice.is_none();
+        notices.extend(notice);
+        session.model.undecided(&projects)
+    } else {
+        vec![]
+    };
+    intents.extend(undecided.iter().map(|one| one.intent.clone()));
     let by = author(session.root()?)?;
     let at = Utc::now();
     let mut edit = Edit::new(&session.model);
@@ -73,9 +98,82 @@ pub fn run(common: &Common, request: &Request<'_>) -> Result<Answer> {
             "files": files,
         }),
     );
-    let text = text(request, &by, &changed, &unchanged, &files);
-    Ok(Answer::new(common.json, text, &json, session.notices())
-        .planned(!files.is_empty(), request.apply))
+    let text = if request.all {
+        let mut text = text_of_all(request, &by, &undecided, &files);
+        // Neither can say anything before the language is known.
+        if request.apply && recognized && !undecided.is_empty() {
+            text.push_str(NEXT);
+        }
+        text
+    } else {
+        text(request, &by, &changed, &unchanged, &files)
+    };
+    Ok(Answer::new(common.json, text, &json, notices).planned(!files.is_empty(), request.apply))
+}
+
+/// The projects of the codebase. When nothing says what it is written in, it is
+/// one project with no ecosystem, which only the general intents are for, and
+/// there is something to tell the person.
+fn projects(session: &Session) -> Result<(Vec<Project>, Option<String>)> {
+    session.projects().map(|projects| (projects, None)).or_else(|error| {
+        match error.downcast_ref::<Error>() {
+            Some(Error::NotRecognized(why)) => Ok((
+                vec![Project::at_root(BTreeSet::new())],
+                Some(format!(
+                    "Only the general intents are here: {why}. When there is no code yet, add the file that starts it, such as Cargo.toml or mix.exs, and run this again for the intents of its language."
+                )),
+            )),
+            _ => Err(error),
+        }
+    })
+}
+
+/// What is said about every intent that was not decided about. There can be more
+/// than a hundred, so each has only its title and its key.
+fn text_of_all(
+    request: &Request<'_>,
+    by: &str,
+    undecided: &[Undecided],
+    files: &[String],
+) -> String {
+    let total = count(undecided.len(), "intent", "intents");
+    let checked = match (undecided.len(), undecided.iter().filter(|one| one.has_check).count()) {
+        (0, _) => {
+            return "Nothing is left to adopt. Each intent for this codebase has a decision, or a person said that it does not apply.\n".into();
+        }
+        (1, 0) => "It has no check here.".into(),
+        (1, _) => "It has a check here.".into(),
+        (_, 0) => "None has a check here.".into(),
+        (_, 1) => "1 has a check here.".into(),
+        (_, checked) => format!("{checked} have a check here."),
+    };
+    let mut text = format!(
+        "{} {total}, as decided by {by}. {checked}\n",
+        if request.apply {
+            "Adopted"
+        } else {
+            "Would adopt"
+        }
+    );
+    if let Some(reason) = request.reason {
+        text.push_str(&format!("Reason for each: {}\n", reason.trim()));
+    }
+    if !request.apply {
+        for category in undecided.chunk_by(|a, b| a.category == b.category) {
+            let name = category[0].category.as_deref().map_or("No category".into(), humanise);
+            text.push_str(&format!("\n{name} ({})\n", category.len()));
+            for one in category {
+                text.push_str(&format!("  {}\n    {}\n", one.title, key(&one.intent)));
+            }
+        }
+        // The first line is out of sight after a long list.
+        text.push_str(&format!("\n{total} in all.\n"));
+    }
+    text.push_str(
+        "To turn one down, now or later: assay decline KEY --reason \"Why it does not fit\" --apply\n",
+    );
+    text.push_str(&words::files(files, request.apply));
+    text
 }
 
 fn text(

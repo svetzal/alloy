@@ -1482,6 +1482,198 @@ fn a_decision_is_recorded_with_its_reason_and_who_made_it() {
     assert!(world.refused(&["decline", "crashes"]).contains("--reason"));
 }
 
+/// The keys that a decision changes, or would change, sorted.
+fn changed(report: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = report["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["key"].as_str().unwrap())
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// The intents of the small catalogue that are for a codebase in Rust.
+const FOR_RUST: [&str; 9] = [
+    "team/general",
+    "team/rust/crashes",
+    "team/rust/fails",
+    "team/rust/leaves-the-catalogue",
+    "team/rust/never-applies",
+    "team/rust/passes",
+    "team/rust/prints-garbage",
+    "team/rust/shows-settings",
+    "team/unchecked",
+];
+
+#[test]
+fn a_new_project_sees_every_intent_for_it_and_then_adopts_them_all() {
+    let world = World::described();
+    let before = world.records();
+    let output = world.run(&["adopt", "--all"]);
+    assert_eq!(output.status.code(), Some(0));
+    let plan = said(&output.stdout);
+    assert!(
+        plan.starts_with(
+            "Would adopt 9 intents, as decided by Robin Example. 8 have a check here.\n\n"
+        ),
+        "{plan}"
+    );
+    for key in FOR_RUST {
+        assert_eq!(plan.matches(&format!("\n    {key}\n")).count(), 1, "{key}: {plan}");
+    }
+    assert!(
+        plan.ends_with(
+            "\n9 intents in all.\nTo turn one down, now or later: assay decline KEY --reason \"Why it does not fit\" --apply\nWould write .intent/codebase.ttl, .intent/intents.ttl.\n"
+        ),
+        "{plan}"
+    );
+    assert!(!plan.contains("Before:"), "{plan}");
+    assert_eq!(
+        said(&output.stderr),
+        "Nothing was written. To write this, run it again with --apply.\n"
+    );
+    assert_eq!(world.records(), before);
+
+    assert_eq!(
+        world.ok(&["adopt", "--all", "--apply"]),
+        "Adopted 9 intents, as decided by Robin Example. 8 have a check here.\nTo turn one down, now or later: assay decline KEY --reason \"Why it does not fit\" --apply\nWrote .intent/codebase.ttl, .intent/intents.ttl.\n\nNext:\n  assay check    see which of them the code holds\n  smelt write    see the guidance for coding agents\n"
+    );
+    let (_, status) = world.json(&["status"]);
+    for key in FOR_RUST {
+        assert_eq!(entry(&status, key)["decision"]["choice"], "adopted", "{key}");
+    }
+    assert_eq!(no_record(&status), [""; 0]);
+}
+
+#[test]
+fn a_plan_for_every_intent_has_them_by_category() {
+    let world = World::described();
+    world.teach(&[
+        ("team/late", "category = \"code_review\""),
+        ("team/early", "category = \"architecture\""),
+        ("team/later", "category = \"code_review\""),
+    ]);
+    let plan = world.ok(&["adopt", "--all"]);
+    assert!(
+        plan.contains(
+            "\n\nArchitecture (1)\n  The team/early intent\n    team/early\n\nCode review (2)\n  The team/late intent\n    team/late\n  The team/later intent\n    team/later\n\nTesting (9)\n"
+        ),
+        "{plan}"
+    );
+}
+
+#[test]
+fn adopting_all_leaves_every_decision_as_it_was() {
+    let world = World::adopting(&["general"]);
+    world.ok(&[
+        "decline",
+        "fails",
+        "--reason",
+        "It is run by hand.",
+        "--apply",
+    ]);
+    world.ok(&[
+        "defer",
+        "crashes",
+        "--reason",
+        "After the release.",
+        "--apply",
+    ]);
+    world.ok(&["check", "--apply"]);
+    let decided = ["team/general", "team/rust/fails", "team/rust/crashes"];
+    let kept = |world: &World| {
+        let (_, status) = world.json(&["status"]);
+        decided.map(|key| {
+            let one = entry(&status, key);
+            (one["decision"].clone(), one["expectations"].clone())
+        })
+    };
+    let before = kept(&world);
+
+    let (code, report) = world.json(&["adopt", "--all", "--reason", "Our standard.", "--apply"]);
+
+    assert_eq!(code, 0);
+    let expected: Vec<&str> = FOR_RUST.into_iter().filter(|key| !decided.contains(key)).collect();
+    assert_eq!(changed(&report), expected);
+    assert_eq!((&report["report"], &report["applied"]), (&"adopted".into(), &true.into()));
+    assert_eq!(report["unchanged"], serde_json::json!([]));
+    assert_eq!(kept(&world), before);
+    // A check that has nothing to say about the code decided nothing.
+    let (_, status) = world.json(&["status"]);
+    let never = entry(&status, "team/rust/never-applies");
+    assert_eq!(never["decision"]["choice"], "adopted");
+    assert_eq!(never["expectations"], serde_json::json!(["Our standard."]));
+}
+
+#[test]
+fn a_catalogue_that_grew_adds_only_what_is_new() {
+    let world = World::described();
+    world.ok(&["adopt", "--all", "--apply"]);
+    let before = world.records();
+    for arguments in [&["adopt", "--all"][..], &["adopt", "--all", "--apply"]] {
+        let output = world.run(arguments);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(
+            said(&output.stdout),
+            "Nothing is left to adopt. Each intent for this codebase has a decision, or a person said that it does not apply.\n"
+        );
+        assert_eq!(said(&output.stderr), "");
+    }
+    assert_eq!(world.records(), before);
+    world.teach(&[("team/rust/new", "")]);
+    let (_, report) = world.json(&["adopt", "--all"]);
+    assert_eq!(changed(&report), ["team/rust/new"]);
+    assert!(
+        world.ok(&["adopt", "--all"]).starts_with(
+            "Would adopt 1 intent, as decided by Robin Example. It has no check here.\n"
+        )
+    );
+}
+
+#[test]
+fn a_project_with_no_code_yet_gets_the_general_intents_and_is_told() {
+    let world = World::described();
+    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    let output = world.run(&["adopt", "--all", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(changed(&report), ["team/general", "team/unchecked"]);
+    let told = said(&output.stderr);
+    assert!(
+        told.starts_with(
+            "Only the general intents are here: the catalogue does not recognize what this codebase is written in"
+        ) && told.contains("Cargo.toml or mix.exs")
+            && told.contains("run this again"),
+        "{told}"
+    );
+    // No other command can run yet, so none is named.
+    assert!(!world.ok(&["adopt", "--all", "--apply"]).contains("Next:"));
+    // With code there, the intents of its language are what is new.
+    world.write("Cargo.toml", "[package]\n");
+    let (_, report) = world.json(&["adopt", "--all"]);
+    let language: Vec<&str> =
+        FOR_RUST.into_iter().filter(|key| key.starts_with("team/rust/")).collect();
+    assert_eq!(changed(&report), language);
+    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    // Settings that cannot be used are a mistake to correct, not an empty project.
+    world.write("assay.toml", "ecosystems = [\"rusty\"]\n");
+    assert!(world.refused(&["adopt", "--all"]).contains("rusty"));
+}
+
+#[test]
+fn adopting_all_goes_with_no_names_and_not_with_held() {
+    let world = World::described();
+    for others in [&["passes"][..], &["--held"]] {
+        let error = world.refused(&[&["adopt", "--all"], others].concat());
+        assert!(error.contains("cannot be used with"), "{error}");
+    }
+    assert!(world.refused(&["adopt"]).contains("required"));
+    // Nothing can be recorded about a codebase that is not described.
+    assert!(World::new().refused(&["adopt", "--all"]).contains("assay init"));
+}
+
 #[test]
 fn a_codebase_states_its_own_terms_for_what_it_decided_about() {
     let world = World::described();

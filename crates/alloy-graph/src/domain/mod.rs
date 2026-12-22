@@ -39,7 +39,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 pub(crate) use without_record::folders_of_key;
-pub use without_record::{NoRecordReason, WithoutRecord};
+pub use without_record::{NoRecordReason, Undecided, WithoutRecord};
 
 /// The terms the domain layer reads and writes, built once.
 pub(crate) struct Terms {
@@ -512,6 +512,11 @@ impl Status {
     /// The status a recorded word names, when it is one of the seven.
     pub fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|status| status.word() == word)
+    }
+
+    /// False for an intent that should no longer guide work.
+    pub fn guides_work(self) -> bool {
+        !matches!(self, Self::Deprecated | Self::Contradicted | Self::Superseded)
     }
 
     /// One word for a list of choices.

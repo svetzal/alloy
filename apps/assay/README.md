@@ -21,11 +21,36 @@ assay adopt --held --apply                # adopt what is held already
 git add .intent && git commit
 ```
 
+To start a project on every intent of the team, see
+[Start a new project](#start-a-new-project).
+
 [`smelt`](../smelt/README.md) turns what you decided into guidance for coding
 agents.
 
 A command that writes shows its plan and stops, until you add `--apply`.
 Commit the `.intent/` folder, and do not edit it by hand.
+
+### Start a new project
+
+```bash
+assay init --name "Rate card" --apply
+assay adopt --all                         # see every intent for this codebase
+assay adopt --all --apply                 # adopt them
+assay decline KEY --reason "Why it does not fit" --apply
+smelt write --apply                       # guidance for coding agents
+```
+
+`--all` takes every intent that is [for this codebase](#what-nothing-checks) and has
+no decision, whether it has a check or not. The plan lists them by category.
+
+- What you adopted, declined or put off stays as it is. So does an intent that a
+  person said does not apply. A check that found that an intent does not apply
+  decided nothing, so that intent is adopted: a new project has no tests yet.
+- You can decline an intent before you adopt the rest, or after.
+- When the catalogue has grown, run it again. It shows and adopts only what is new.
+- Add the first file of your language, such as `Cargo.toml` or `mix.exs`, before you
+  run it. Without one, `assay` cannot tell the language, says so, and takes only the
+  general intents. Run it again when the file is there.
 
 ## Commands
 
@@ -36,6 +61,7 @@ Commit the `.intent/` folder, and do not edit it by hand.
 | `assay show INTENT` | Shows why an intent matters, how it stands here, and what checks it with which settings | No |
 | `assay adopt INTENT... [--reason TEXT]` | Records that this codebase adopts intents | Yes |
 | `assay adopt --held` | Adopts every intent that a recorded check found held, with no decision yet | Yes |
+| `assay adopt --all` | Adopts every intent for this codebase that has no decision, with a check or without | Yes |
 | `assay decline INTENT... --reason TEXT` | Records a decision against intents | Yes |
 | `assay defer INTENT... --reason TEXT` | Puts intents off for later | Yes |
 | `assay specialize INTENT` | Records this codebase's own terms, with `--expectation TEXT`, `--path PATH` (as often as needed) or `--no-paths` | Yes |
@@ -298,7 +324,8 @@ when an intent for one of those ecosystems specializes it, because that one stan
 for it. With a project in Rust and another in Elixir, a general intent that only an
 intent for Rust specializes is still listed, for the one in Elixir. An intent in a
 nested ecosystem, such as `craftsperson/elixir/phoenix/`, needs both ecosystems in
-one project.
+one project. An intent with the status `deprecated`, `contradicted` or `superseded`
+is for no codebase, and stands for nothing. A check of one still runs.
 
 ### Exit codes
 

@@ -27,6 +27,7 @@ pub fn run(cli: &Cli) -> Result<Answer> {
                 decision: Decision::Adopted,
                 intents: &args.intents,
                 held: args.held,
+                all: args.all,
                 reason: args.reason.as_deref(),
                 apply: args.apply.apply,
             },
@@ -53,6 +54,7 @@ fn set_aside(decision: Decision, args: &crate::cli::SetAsideArgs) -> decide::Req
         decision,
         intents: &args.intents,
         held: false,
+        all: false,
         reason: Some(&args.reason),
         apply: args.apply.apply,
     }

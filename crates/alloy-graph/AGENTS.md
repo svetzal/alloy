@@ -330,12 +330,18 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   any of its projects. For a project, they are the general intents and those of its
   ecosystems. A general intent is left out when one for the project specializes it,
   because that one stands for it. An intent in a nested ecosystem needs each
-  ecosystem it is nested in, in one project (`DomainModel::is_for`).
+  ecosystem it is nested in, in one project (`DomainModel::is_for`). An intent whose
+  status says that it should no longer guide work (`Status::guides_work`) is for no
+  codebase, and stands for nothing.
 - `DomainModel::without_record` lists the intents that have neither a decision
   nor an observation: those that nothing checks, and those with a check and no
   recorded result. An intent with a check for the codebase is listed even when
   another stands for it, because a run of every check runs it. The list is
   worked out when it is asked for. Do not store it.
+- `DomainModel::undecided` lists the intents for a codebase that nobody decided
+  about, whatever a check found. It leaves out one that a person said does not apply.
+  `assay adopt --all` adopts these. A general intent that another stands for is
+  among them when it has a check for the codebase, because that check runs.
 
 ### Whether a catalogue can be used
 

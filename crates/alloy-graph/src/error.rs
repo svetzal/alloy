@@ -36,6 +36,10 @@ pub enum Error {
     /// for the person who asked.
     #[error("{0}")]
     Reading(String),
+    /// Nothing says what a codebase is written in. The message is written for
+    /// the person who asked.
+    #[error("{0}")]
+    NotRecognized(String),
     /// The store failed.
     #[error("store: {0}")]
     Store(String),

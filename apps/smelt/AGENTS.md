@@ -32,10 +32,14 @@ writes, exit codes and JSON. Keep it true when you change any of them.
 ## Rules
 
 - **Every line of the section costs context in every agent session.** One line
-  for each intent. What is only needed sometimes goes in the details file. The rules
+  for each intent, and only its title when there are more than `MOST_IN_FULL` in
+  `src/words.rs`. What is only needed sometimes goes in the details file. The rules
   of a linter that an intent names go there too.
 - **Name the details file as a plain path in the section**, never as an `@`
   import, which loads it every time.
+- **A title in the short form is spelled as its heading in the details**, so that an
+  agent can find it. What a title cannot say stays beside it: the codebase's own
+  strategy, and its paths.
 - **The same input gives the same bytes.** No date, version, revision or clock in
   what is written. A change to the words makes the guidance of every codebase out
   of date, so make one only for a reason.

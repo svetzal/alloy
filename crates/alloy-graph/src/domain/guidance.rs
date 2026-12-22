@@ -36,6 +36,8 @@ pub struct Guide {
     pub category: Option<String>,
     /// What to do: the codebase's own strategy, or else the shared one.
     pub strategy: Option<String>,
+    /// True when that strategy is the codebase's own.
+    pub own_strategy: bool,
     /// What goes wrong otherwise.
     pub threats: Vec<String>,
     /// What it gives.
@@ -117,6 +119,7 @@ impl Guide {
             intent: standing.intent.clone(),
             title: standing.title.clone(),
             category: view.category,
+            own_strategy: standing.strategy.is_some(),
             strategy: standing.strategy.clone().or(view.strategy).map(|text| text.value),
             threats,
             capability: view.capability.map(|text| text.value),

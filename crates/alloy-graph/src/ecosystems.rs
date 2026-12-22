@@ -421,7 +421,8 @@ fn left_out(root: &Path, named: &[String]) -> Result<BTreeSet<PathBuf>, Error> {
 /// root with the ecosystems that a person named in its settings, or there are
 /// those that the catalogue recognizes. The model is of the catalogue.
 ///
-/// It fails, with what to do next, when nothing is recognized, when a person
+/// It fails, with what to do next, when nothing is recognized
+/// ([`Error::NotRecognized`]), when a person
 /// named an ecosystem that the catalogue does not have or a folder that cannot
 /// be left out, and when either file cannot be used.
 pub fn of_codebase(
@@ -454,7 +455,7 @@ pub fn of_codebase(
     let left_out = left_out(&root, &settings.leave_out)?;
     let projects = declared.projects(&Files::of(&root, left_out))?;
     if projects.is_empty() {
-        return Err(Error::Reading(format!(
+        return Err(Error::NotRecognized(format!(
             "the catalogue does not recognize what this codebase is written in, at its root or in a folder below it, so there is no telling which intents and checks are for it. To name it, write a line such as ecosystems = [\"rust\"] in {SETTINGS} at the root of the codebase"
         )));
     }
