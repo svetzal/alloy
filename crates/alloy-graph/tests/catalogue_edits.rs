@@ -324,7 +324,7 @@ fn facts(model: &DomainModel) -> String {
                     description,
                     piece.recorded_kind.clone(),
                     piece.required,
-                    piece.language.clone(),
+                    (piece.language.clone(), piece.pack.clone()),
                     piece.run.clone(),
                     (piece.tool.clone(), piece.rules.clone()),
                 )
@@ -859,7 +859,9 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
             new: iri.clone(),
         },
     ));
-    for piece in &view.evidence {
+    // The checks of language packs are not edited.
+    let own: Vec<_> = view.evidence.iter().filter(|piece| piece.pack.is_none()).collect();
+    for piece in &own {
         let was = alloy_graph::domain::new_intent::EvidenceInput {
             kind: piece.recorded_kind.clone().unwrap_or_default(),
             description: piece.description.as_ref().unwrap().value.clone(),
@@ -879,7 +881,7 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
             edit(was),
         ));
     }
-    if view.evidence.is_empty() {
+    if own.is_empty() {
         return out; // The first one could not be taken out again.
     }
     out.push((
@@ -890,7 +892,7 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
         },
         Command::RemoveEvidence {
             intent: iri.clone(),
-            evidence: piece(key, view.evidence.len() + 1),
+            evidence: piece(key, own.len() + 1),
         },
     ));
     out
@@ -1461,7 +1463,7 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     let source = PathBuf::from(std::env::var("ALLOY_EDIT_TRIAL").unwrap());
     let dir = tempfile::tempdir().unwrap();
     let atlas = dir.path().join("catalogue");
-    for name in ["intents", "claims", "checks", "ecosystems.toml"] {
+    for name in ["intents", "claims", "checks", "packs", "ecosystems.toml"] {
         if source.join(name).exists() {
             common::copy(&source.join(name), &atlas.join(name));
         }

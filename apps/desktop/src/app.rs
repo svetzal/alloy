@@ -423,8 +423,8 @@ impl AlloyApp {
         ];
         if !snapshot.notices.is_empty() {
             parts.push(format!(
-                "{} could not be read",
-                count(snapshot.notices.len(), "catalogue record", "catalogue records")
+                "{} left out",
+                count(snapshot.notices.len(), "part of the catalogue", "parts of the catalogue")
             ));
         }
         parts.join(", ")

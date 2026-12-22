@@ -36,7 +36,7 @@ mod reading {
     fn the_overview_counts_what_the_catalogue_holds_and_leads_to_what_needs_a_look() {
         let mut window = World::new().window_on_the_catalogue();
         window.expect("What the catalogue holds, and what needs a look.");
-        window.expect("5 intents, 8 claims, 1 catalogue record could not be read");
+        window.expect("5 intents, 8 claims, 1 part of the catalogue left out");
         window.expect("2 intents have no recorded reasons");
         window.expect("No claim is unused.");
         window.click(SPARSE);
@@ -261,7 +261,7 @@ mod folders {
         let [catalogue, codebase, counts, note] = [
             &folders[0],
             &folders[1],
-            "5 intents, 9 claims, 1 catalogue record could not be read",
+            "5 intents, 9 claims, 1 part of the catalogue left out",
             SAID,
         ]
         .map(|label| window.harness.get_by_label(label).rect());
@@ -1276,6 +1276,34 @@ mod catalogue_edits {
         window.save("Save 1 change");
         let saved = world.intent("another/first");
         assert!(saved.contains(&format!("\"Nothing stops it.\", {rules}")), "{saved}");
+    }
+
+    #[test]
+    fn the_check_of_a_language_pack_is_shown_and_not_offered_for_change() {
+        let world = World::new();
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(GENERAL);
+        let controls = |window: &mut Window| ["Edit", "Remove"].map(|label| window.count(label));
+        let before = controls(&mut window);
+        let folder = world.catalogue().join("packs/rust");
+        std::fs::create_dir_all(&folder).unwrap();
+        let check = "type = \"static-check\"\nrun = \"checks/core.sh\"\ndescription = \"The core reads no files.\"";
+        std::fs::write(
+            folder.join("pack.toml"),
+            format!("[[checks]]\nintent = \"craftsperson/isolate-functional-core\"\n{check}\n"),
+        )
+        .unwrap();
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent(GENERAL);
+        window.expect("The core reads no files.");
+        window.expect("This check is from the rust pack.");
+        assert_eq!(controls(&mut window), before);
+
+        // The rest of the intent is changed as before.
+        retitle(&mut window, "Keep the core pure");
+        window.save("Save 1 change");
+        window.expect("This check is from the rust pack.");
+        assert!(world.intent(GENERAL_FILE).contains("title = \"Keep the core pure\""));
     }
 
     #[test]

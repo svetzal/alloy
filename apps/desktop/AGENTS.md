@@ -38,7 +38,8 @@ egui. `README.md` says what it does for its user. Keep it true when you change t
 - **Never offer what cannot be saved.** A file of the catalogue has no place for some
   things that the model understands: `crates/alloy-graph/AGENTS.md` lists them. They
   are shown where they are recorded, and no control makes one. A section for them is
-  drawn only when it has something in it.
+  drawn only when it has something in it. A check of a language pack is shown with the
+  name of its pack, and with no control, because people write packs by hand.
 - **Say what a shared claim means before it is used.** When an intent takes a claim in
   place of its own words, a person declares that the two texts mean the same. The
   dialog says so, and what it does to earlier checks. The editor of a claim that

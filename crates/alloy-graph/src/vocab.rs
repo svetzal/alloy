@@ -252,10 +252,33 @@ pub fn shared_claim_key(claim: &NamedNode) -> Option<String> {
     Some(name.strip_prefix(SHARED_PART)?.strip_prefix('/')?.to_owned())
 }
 
-/// True when the parts of an intent of this key would have names that are kept
-/// for the claims with a file of their own.
-pub(crate) fn is_kept_for_claims(key: &str) -> bool {
-    key.split('/').next() == Some(SHARED_PART)
+/// The first part of the name of a check that a language pack has of an intent.
+/// The evidence of an intent's own record is named after the intent, so no
+/// intent has a name that starts with it.
+const PACK_PART: &str = "packs";
+
+/// The identifier of a check of a language pack: the place it has among the
+/// checks that the pack has of the intent.
+pub(crate) fn pack_evidence(pack: &str, intent_key: &str, place: usize) -> NamedNode {
+    instance(Kind::Evidence, &[PACK_PART, pack, intent_key, &place.to_string()])
+}
+
+/// The language pack that a piece of evidence is from. `None` when it is from
+/// the record of the intent.
+pub fn pack_of(evidence: &NamedNode) -> Option<String> {
+    let name = key(evidence, Kind::Evidence)?;
+    let (pack, _) = name.strip_prefix(PACK_PART)?.strip_prefix('/')?.split_once('/')?;
+    Some(pack.to_owned())
+}
+
+/// What the parts of an intent of this key would have names that are kept for,
+/// when they would.
+pub(crate) fn kept_for(key: &str) -> Option<&'static str> {
+    match key.split('/').next() {
+        Some(SHARED_PART) => Some("the claims with a file of their own"),
+        Some(PACK_PART) => Some("the checks of language packs"),
+        _ => None,
+    }
 }
 
 fn is_name_char(c: char) -> bool {
@@ -348,6 +371,11 @@ pub fn claim_graph(key: &str) -> NamedNode {
     instance(Kind::Graph, &["claims", key])
 }
 
+/// The named graph of one language pack of the catalogue.
+pub fn pack_graph(pack: &str) -> NamedNode {
+    instance(Kind::Graph, &["packs", pack])
+}
+
 /// The named graph of one Turtle file of the open repository. `stem` is the
 /// path under the repository's `.intent` folder without `.ttl`.
 pub fn repository_graph(stem: &str) -> NamedNode {
@@ -432,7 +460,7 @@ mod tests {
         assert_eq!(shared_claim_key(&claim).unwrap(), "comprehensibility/purpose");
         let of_an_intent = mint(Kind::Claim, &["comprehensibility/purpose", "threat"]).unwrap();
         assert_eq!(shared_claim_key(&of_an_intent), None);
-        assert!(is_kept_for_claims("claims/purpose") && !is_kept_for_claims("claimsmaking/a"));
+        assert!(kept_for("claims/purpose").is_some() && kept_for("claimsmaking/a").is_none());
         let said = |bad: &str| shared_claim(bad).unwrap_err().to_string();
         for bad in ["purpose", ""] {
             assert_eq!(
@@ -448,6 +476,18 @@ mod tests {
                 format!("'{bad}' cannot be an identifier: use letters, digits, '_' and '-' only")
             );
         }
+    }
+
+    #[test]
+    fn a_check_of_a_pack_has_a_name_that_no_evidence_of_an_intent_can_have() {
+        let check = pack_evidence("rust", "team/say-why", 2);
+        assert_eq!(check.as_str(), "https://vetzal.com/id/evidence/packs.rust.team.say-why.2");
+        assert_eq!(pack_of(&check).unwrap(), "rust");
+        for own in ["team/say-why/1", "packsaddle/rust/a/1", "packs"] {
+            assert_eq!(pack_of(&mint(Kind::Evidence, &[own]).unwrap()), None, "{own}");
+        }
+        assert_eq!(pack_of(&mint(Kind::Intent, &["packs/rust/a"]).unwrap()), None);
+        assert!(kept_for("packs/a").is_some() && kept_for("packsaddle/a").is_none());
     }
 
     #[test]

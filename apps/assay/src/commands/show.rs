@@ -62,6 +62,7 @@ pub fn run(common: &Common, intent: &str) -> Result<Answer> {
                 "run": evidence.run,
                 "tool": evidence.tool,
                 "rules": evidence.rules,
+                "pack": evidence.pack,
                 "runs_here": evidence.runs_in(&ecosystems),
             })
         })
@@ -165,7 +166,8 @@ fn text(
         });
         let how = match (by, &item.language) {
             (Some(by), Some(language)) => format!(
-                "Checked by {by}, for {language}. {}",
+                "Checked by {by}, for {language}{}. {}",
+                item.from_pack().map(|pack| format!(", {pack}")).unwrap_or_default(),
                 if ecosystems.is_empty() {
                     "Whether it runs here is not known."
                 } else if item.runs_in(ecosystems) {

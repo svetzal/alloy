@@ -42,8 +42,9 @@ const OBSERVATION_TTL: &str = include_str!("../ontology/observation.ttl");
 /// Where the store reads its inputs.
 #[derive(Debug, Clone)]
 pub struct Inputs {
-    /// Root of the atlas checkout. Records are under `intents/`, and the
-    /// claims with a file of their own under `claims/`.
+    /// Root of the atlas checkout. Records are under `intents/`, the claims
+    /// with a file of their own under `claims/`, and the language packs under
+    /// `packs/`.
     pub atlas: PathBuf,
     /// True when `atlas` holds the files that people edit, so that an edit to
     /// the catalogue is written to them. A copy of what a commit holds is only
@@ -61,10 +62,16 @@ pub struct BuildReport {
     pub records: usize,
     /// Claim files projected.
     pub claims: usize,
+    /// Language packs projected.
+    pub packs: usize,
     /// Files of the atlas that could not be read.
     pub parse_failures: Vec<ParseFailure>,
-    /// Parts of records that were skipped.
+    /// Parts of records and claim files that were skipped.
     pub warnings: Vec<String>,
+    /// Parts of language packs that were skipped, such as a check of an intent
+    /// that is not there. People are told, because a check that is left out
+    /// looks like one that the catalogue does not have.
+    pub pack_warnings: Vec<String>,
     /// The folder name of the open repository, when one is open.
     pub repository: Option<String>,
     /// Record files of the open repository that could not be read.
@@ -199,14 +206,15 @@ pub struct GraphStore {
 /// The files of a repository that are its code: everything but its records.
 const CODE: Scope<'static> = Scope::Without(repository::FOLDER);
 
-/// The files of the atlas that are its check code: the validators. A
+/// The files of the atlas that are its check code: the validators, and the
+/// packs that say which of them check a general intent in a language. A
 /// fingerprint of the atlas covers these and nothing else, so a commit that
 /// changes only other files still matches what was checked. What is written
 /// about the checks and the samples they are tried on do not count. The intent
 /// records are not here: what an intent asked when it was checked is kept on
 /// the observation, one intent at a time, so that a change to one intent says
 /// nothing about a check of another.
-const CHECKED: Scope<'static> = Scope::OnlyCode(&["checks"]);
+const CHECKED: Scope<'static> = Scope::OnlyCode(&["checks", "packs"]);
 
 /// The fingerprint of a checkout as it is on disk, taken only when it is on
 /// the next commit after the one it names.
@@ -359,8 +367,10 @@ impl GraphStore {
             report: BuildReport {
                 records: projection.records,
                 claims: projection.claims,
+                packs: projection.packs,
                 parse_failures: projection.failures,
                 warnings: projection.warnings,
+                pack_warnings: projection.pack_warnings,
                 repository: repository.as_ref().map(|open| open.name.clone()),
                 repository_failures,
             },
@@ -453,6 +463,7 @@ impl GraphStore {
 
     /// Sort the edits of a draft by what holds the thing each is about.
     fn homes(&self, draft: &Draft) -> Result<Homes, Error> {
+        catalogue_files::refuse_packs(draft)?;
         let files = self.files_by_graph();
         let ours: HashSet<NamedNode> = self.repository_graphs().into_iter().cloned().collect();
         let mut homes = Homes::default();

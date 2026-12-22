@@ -1,0 +1,6 @@
+[[checks]]
+intent = "team/general"
+type = "static-check"
+run = "checks/pass.sh"
+description = "In Rust."
+required = true

@@ -222,7 +222,17 @@ shape:EvidenceRequirement a sh:NodeShape ;
     sh:property [ sh:path i:evidenceLanguage ; sh:maxCount 1 ; sh:node shape:Text ] ;
     sh:property [ sh:path i:evidenceRun ; sh:maxCount 1 ; sh:node shape:Text ] ;
     sh:property [ sh:path i:evidenceTool ; sh:maxCount 1 ; sh:node shape:Text ] ;
-    sh:property [ sh:path i:evidenceRule ; sh:node shape:Text ] .
+    sh:property [ sh:path i:evidenceRule ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:evidenceOf ; sh:maxCount 1 ; sh:class i:Intent ] .
+
+# The check of a language pack. The folder of the pack gives the language. The
+# intent does not ask for it, so nothing states both.
+shape:CheckOfAPack a sh:NodeShape ;
+    sh:targetSubjectsOf i:evidenceOf ;
+    sh:property [ sh:path i:evidenceLanguage ; sh:minCount 1 ;
+        sh:message "A check of a pack has the language of the pack." ] ;
+    sh:property [ sh:path [ sh:inversePath i:requiresEvidence ] ; sh:maxCount 0 ;
+        sh:message "A check of a pack is not what an intent asks for." ] .
 
 shape:CheckThatRuns a sh:NodeShape ;
     sh:targetSubjectsOf i:evidenceRun , i:evidenceTool , i:evidenceRule , i:evidenceLanguage ;

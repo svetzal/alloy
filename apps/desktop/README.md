@@ -93,7 +93,9 @@ own repository. `git diff` shows what the app wrote, and git can take it back.
 
 Some things have no place in a file of the catalogue, so the app does not offer them: a
 second threat or cost for one intent, and support for a claim. It shows the ones that
-are recorded. To rename the file of an intent or a claim, use git.
+are recorded. It also shows the checks of language packs, and says which pack each is
+from. To change one, edit the `pack.toml` of that language in the catalogue's `packs/`
+folder. To rename the file of an intent or a claim, use git.
 
 ### Reasons that intents share
 

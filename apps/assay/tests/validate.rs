@@ -787,3 +787,237 @@ fn a_catalogue_that_cannot_be_looked_at_ends_with_2() {
     assert!(refused(&apart, &["--catalogue", empty_folder]).contains("has no records"));
     assert!(refused(&apart, &["--catalogue", "nowhere"]).contains("cannot be read"));
 }
+
+/// An entry of a pack, sound unless `more` makes it something else.
+fn entry(intent: &str, more: &str) -> String {
+    format!(
+        "[[checks]]\nintent = '{intent}'\ntype = 'static-check'\ndescription = 'Run it.'\n{more}\n"
+    )
+}
+
+const RUST_PACK: &str = "packs/rust/pack.toml";
+
+/// The problems of a sound catalogue with this pack for Rust.
+fn with_pack(text: &str) -> Vec<String> {
+    after(|catalogue| catalogue.write(RUST_PACK, text))
+}
+
+#[test]
+fn packs_are_counted_and_their_checks_are_checks() {
+    let catalogue = Catalogue::new();
+    let sound = entry("team/general", "run = 'checks/fine.sh'")
+        + &entry("team/general", "tool = 'clippy'\nrules = ['panic']\nrequired = true");
+    catalogue.write(RUST_PACK, &sound);
+    // Nothing reads the other files of a pack.
+    catalogue.write("packs/rust/notes.toml", "not toml");
+    catalogue.write("packs/README.md", "Words.");
+    let output = catalogue.run(&[]);
+    assert!(
+        text(&output.stdout).ends_with(
+            "The catalogue can be used. It has 4 records, 1 language pack, 3 checks and 3 ecosystems.\n"
+        ),
+        "{output:?}"
+    );
+    assert_eq!(
+        catalogue.report(&[])["examined"],
+        json!({"records": 4, "packs": 1, "checks": 3, "ecosystems": 3})
+    );
+    assert!(!catalogue.root().join("checks/ran").exists());
+}
+
+#[test]
+fn a_pack_that_cannot_be_read_is_reported_and_the_rest_is_looked_at() {
+    let problems = after(|catalogue| {
+        catalogue.write(RUST_PACK, "a = 1\nchecks = what\n");
+        catalogue.write("packs/elixir/pack.toml", "version = 1\nchecks = 'none'\n");
+        fs::create_dir_all(catalogue.root().join("packs/phoenix")).unwrap();
+        fs::write(catalogue.root().join("packs/phoenix/pack.toml"), [0xff, 0xfe]).unwrap();
+        catalogue.edit("intents/team/general.toml", "'proposed'", "'done'");
+    });
+    assert_eq!(problems.len(), 5, "{problems:#?}");
+    assert_eq!(problems[0], "intents/team/general.toml status: 'done' is not a status.");
+    assert_eq!(
+        problems[1..3],
+        [
+            "packs/elixir/pack.toml checks: It is not a list of checks.",
+            "packs/elixir/pack.toml version: A pack has no such field.",
+        ]
+    );
+    assert!(problems[3].starts_with("packs/phoenix/pack.toml -: It cannot be read: "));
+    assert!(problems[4].starts_with("packs/rust/pack.toml -: Line 2 is not valid TOML: "));
+}
+
+#[test]
+fn a_pack_is_for_an_ecosystem_that_is_declared() {
+    let problems = after(|catalogue| {
+        catalogue
+            .write("packs/fortran/pack.toml", &entry("team/general", "run = 'checks/fine.sh'"));
+        // A folder with no pack in it is no better.
+        catalogue.write("packs/cobol/notes.md", "Words.");
+        catalogue.write("packs/elixir/notes.md", "Words.");
+    });
+    let undeclared = |pack: &str| {
+        format!(
+            "The pack is in the folder '{pack}', and ecosystems.toml declares no ecosystem of that name."
+        )
+    };
+    assert_eq!(
+        problems,
+        [
+            format!("packs/cobol -: {}", undeclared("cobol")),
+            format!("packs/fortran/pack.toml -: {}", undeclared("fortran")),
+        ]
+    );
+    // Nothing else names Go, and its pack does.
+    let used = after(|catalogue| {
+        let declared = format!("{ECOSYSTEMS}\n[go]\nsignatures = [{{ file = 'go.mod' }}]\n");
+        catalogue.write("ecosystems.toml", &declared);
+        catalogue.write("packs/go/pack.toml", &entry("team/general", "run = 'checks/fine.sh'"));
+    });
+    assert!(used.is_empty(), "{used:?}");
+}
+
+#[test]
+fn without_a_declaration_a_pack_counts_as_naming_its_language() {
+    let problems = after(|catalogue| {
+        fs::remove_file(catalogue.root().join("ecosystems.toml")).unwrap();
+        catalogue.write("packs/go/pack.toml", &entry("team/general", "run = 'checks/fine.sh'"));
+    });
+    assert_eq!(
+        problems,
+        [
+            "ecosystems.toml -: The catalogue has no such file, and its records and packs name ecosystems: elixir, go, phoenix, rust."
+        ]
+    );
+}
+
+#[test]
+fn each_fault_of_an_entry_of_a_pack_is_reported_at_its_field() {
+    let fine = "run = 'checks/fine.sh'";
+    for (text, problem) in [
+        (
+            format!("[[checks]]\ntype = 'a'\ndescription = 'b'\n{fine}\n"),
+            "intent: It is missing or empty.",
+        ),
+        (entry("team/gone", fine), "intent: The catalogue has no intent 'team/gone'."),
+        (entry("team/a b", fine), "intent: 'team/a b' is not the key of a record."),
+        (
+            entry("team/rust/checked", fine),
+            "intent: 'team/rust/checked' is not general: it is in the folder 'rust'. A pack checks general intents.",
+        ),
+        (
+            entry("team/general", &format!("{fine}\nlanguage = 'rust'")),
+            "language: The folder of the pack says the language.",
+        ),
+        (entry("team/general", ""), "run: The entry names no check."),
+        (entry("team/general", "run = ' '"), "run: The entry names no check."),
+        (
+            entry("team/general", "run = 'checks/gone.sh'"),
+            "run: The catalogue has no file checks/gone.sh.",
+        ),
+        (
+            format!("[[checks]]\nintent = 'team/general'\ndescription = 'b'\n{fine}\n"),
+            "type: It is missing or empty.",
+        ),
+        (
+            format!("[[checks]]\nintent = 'team/general'\ntype = 'a'\n{fine}\n"),
+            "description: It is missing or empty.",
+        ),
+    ] {
+        assert_eq!(with_pack(&text), [format!("{RUST_PACK} checks[1].{problem}")], "{text}");
+    }
+    // The same as in the evidence of a record.
+    for (more, fields) in [
+        ("run = 'checks/plain.sh'", vec!["run"]),
+        ("run = 'checks/fine.sh'\ntool = 'clippy'\nrules = ['panic']", vec!["run"]),
+        ("tool = 'clippy'", vec!["rules"]),
+        ("rules = ['panic']", vec!["tool"]),
+        ("tool = 'clippy'\nrules = ['panic', ' ']", vec!["rules[2]"]),
+    ] {
+        let in_the_pack = after(|catalogue| {
+            catalogue.write("checks/plain.sh", "echo\n");
+            catalogue.write(RUST_PACK, &entry("team/general", more));
+        });
+        let in_the_record = after(|catalogue| {
+            catalogue.write("checks/plain.sh", "echo\n");
+            let more = more.replace('\n', ", ");
+            let from = "language = 'rust', run = 'checks/fine.sh'";
+            catalogue.edit(
+                "intents/team/rust/checked.toml",
+                from,
+                &format!("language = 'rust', {more}"),
+            );
+        });
+        let expected: Vec<String> = in_the_record
+            .iter()
+            .map(|problem| {
+                problem.replace(
+                    "intents/team/rust/checked.toml evidence[2]",
+                    &format!("{RUST_PACK} checks[1]"),
+                )
+            })
+            .collect();
+        assert_eq!(in_the_pack, expected, "{more}");
+        for (problem, field) in in_the_pack.iter().zip(&fields) {
+            assert!(problem.starts_with(&format!("{RUST_PACK} checks[1].{field}: ")), "{problem}");
+        }
+        assert_eq!(in_the_pack.len(), fields.len(), "{in_the_pack:?}");
+    }
+}
+
+#[test]
+fn an_entry_of_the_wrong_shape_does_not_hide_the_next() {
+    let problems = with_pack(
+        &(entry("team/general", "run = 5")
+            + &entry("team/general", "run = 'checks/fine.sh'\nweight = 1")
+            + &entry("team/gone", "run = 'checks/fine.sh'")),
+    );
+    assert_eq!(problems.len(), 3, "{problems:#?}");
+    assert!(problems[0].starts_with(&format!("{RUST_PACK} checks[1]: It cannot be read: ")));
+    assert!(problems[1].starts_with(&format!("{RUST_PACK} checks[2]: It cannot be read: ")));
+    assert!(problems[1].contains("weight"), "{problems:#?}");
+    assert_eq!(
+        problems[2],
+        format!("{RUST_PACK} checks[3].intent: The catalogue has no intent 'team/gone'.")
+    );
+}
+
+#[test]
+fn a_general_intent_leaves_the_languages_to_the_packs() {
+    let checked = |more: &str| {
+        let catalogue = Catalogue::new();
+        catalogue.edit(
+            "intents/team/general.toml",
+            "required = true }]",
+            &format!("required = true }}, {{ type = 'lint', description = 'Run it.', {more} }}]"),
+        );
+        catalogue
+    };
+    let catalogue = checked("language = 'rust', run = 'checks/fine.sh'");
+    let report = catalogue.report(&[]);
+    assert_eq!(
+        report["problems"],
+        json!([{
+            "file": "intents/team/general.toml",
+            "field": "evidence[2].language",
+            "problem": "The intent is general, and how a language is checked for it is said in the pack of that language.",
+            "fix": "Move the entry to packs/rust/pack.toml, under [[checks]], with intent = \"team/general\" and without language.",
+        }])
+    );
+    // A name that is not declared is reported as that and nothing more.
+    let problems = checked("language = 'fortran', run = 'checks/fine.sh'").problems();
+    assert_eq!(
+        problems,
+        [
+            "intents/team/general.toml evidence[2].language: No ecosystem is called 'fortran', so the check never runs."
+        ]
+    );
+    // Without a declaration, nobody can say that there is a pack to move it to.
+    let catalogue = checked("language = 'rust', run = 'checks/fine.sh'");
+    fs::remove_file(catalogue.root().join("ecosystems.toml")).unwrap();
+    assert_eq!(catalogue.problems().len(), 1);
+    // The fix makes the catalogue sound.
+    let catalogue = Catalogue::new();
+    catalogue.write(RUST_PACK, &entry("team/general", "run = 'checks/fine.sh'"));
+    assert!(catalogue.problems().is_empty());
+}

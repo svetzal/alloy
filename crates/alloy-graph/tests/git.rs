@@ -88,7 +88,7 @@ fn a_tree_is_at_a_commit_until_a_file_in_scope_changes() {
 
 #[test]
 fn editing_what_is_written_about_the_checks_does_not_change_the_check_code() {
-    const CHECK_CODE: Scope<'static> = Scope::OnlyCode(&["checks"]);
+    const CHECK_CODE: Scope<'static> = Scope::OnlyCode(&["checks", "packs"]);
     let dir = tempfile::tempdir().unwrap();
     let (root, _) = committed_repo(dir.path());
     write(&root, "checks/rust/a-check.py", "print(1)\n");
@@ -99,6 +99,7 @@ fn editing_what_is_written_about_the_checks_does_not_change_the_check_code() {
 
     write(&root, "checks/README.md", "# How to run the checks\n");
     write(&root, "checks/fixtures/rust/pass/lib.rs", "fn main() {}\n");
+    write(&root, "packs/rust/README.md", "# Rust\n");
     assert_eq!(GitRevision.revision(&root, CHECK_CODE), Some(Revision::At(start.clone())));
     let documented = commit(&root, "Describe the check");
     assert_eq!(code(&documented), code(&start));
@@ -108,7 +109,10 @@ fn editing_what_is_written_about_the_checks_does_not_change_the_check_code() {
         GitRevision.revision(&root, CHECK_CODE),
         Some(Revision::NextAfter(documented.clone()))
     );
-    assert_ne!(code(&commit(&root, "Change the check")), code(&documented));
+    let changed = commit(&root, "Change the check");
+    assert_ne!(code(&changed), code(&documented));
+    write(&root, "packs/rust/pack.toml", "checks = []\n");
+    assert_ne!(code(&commit(&root, "Add a pack")), code(&changed));
 }
 
 #[test]

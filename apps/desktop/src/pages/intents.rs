@@ -324,6 +324,11 @@ fn evidence_card(
             if let Some(language) = &evidence.language {
                 atoms::badge(ui, language, Tone::Neutral, p);
             }
+            // People write a pack by hand, so nothing here changes what it says.
+            if let Some(from) = evidence.from_pack() {
+                atoms::muted(ui, &format!("This check is {from}."), p);
+                return;
+            }
             if let Some(text) = description {
                 origin_mark(ui, &text.origin, p);
             }

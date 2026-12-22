@@ -1,0 +1,6 @@
+[[checks]]
+intent = "team/general"
+type = "static-check"
+run = "checks/fail.sh"
+description = "In Python."
+required = true

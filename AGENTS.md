@@ -44,7 +44,8 @@ context:**
 - **`crates/alloy-graph/`** is the intent graph: the vocabularies, the store
   built from the catalogue and a repository's `.intent/` records, and the read
   model. It also says which projects a codebase has and which intents are for
-  it.
+  it, and reads the catalogue's language packs, which say how each language checks the
+  general intents.
 - **`crates/alloy-workbench/`** is what the front ends that work beside the code
   share: the options that name a catalogue and a codebase, opening both, saving
   edits to the files of both, who is deciding, the settings file and finding an intent

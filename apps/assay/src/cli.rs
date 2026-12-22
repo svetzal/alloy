@@ -109,9 +109,9 @@ Examples:
     Resolve(Apply),
     /// Say whether a catalogue can be used, for people who edit one
     ///
-    /// This looks at every record, at ecosystems.toml and at the checks that the
-    /// records name, and reports every problem. It runs no check and writes
-    /// nothing. It needs no codebase.
+    /// This looks at every record, at every language pack, at ecosystems.toml and
+    /// at the checks that they name, and reports every problem. It runs no check
+    /// and writes nothing. It needs no codebase.
     ///
     /// It reads the files on disk, committed or not. The other commands read a
     /// commit. Name a commit with --catalogue-revision to look at that instead.

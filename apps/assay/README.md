@@ -124,10 +124,22 @@ shown or recorded.
 `check --apply` records what was found in place of what was found before. It
 records nothing when the code or the catalogue changed while the checks ran.
 
+### Checks for each language
+
+An intent for one ecosystem, such as `craftsperson/rust/no-panic`, names its checks in its
+own `evidence`. A general intent, such as `craftsperson/say-why`, does not. The
+[language packs](#language-packs) of the catalogue say how each language is checked for
+it. `assay show INTENT` lists every check of an intent, and says which pack it is from:
+
+```text
+  Each public item says why.
+    Required. Checked by checks/rust/say-why.sh, for rust, from the rust pack. It runs here.
+```
+
 ### Rules of a linter
 
 The evidence of an intent can name a program of the catalogue, with `run`. It can also
-name rules of a standard linter:
+name rules of a standard linter. So can an entry of a language pack:
 
 ```toml
 evidence = [
@@ -355,8 +367,9 @@ git checkout works only with `--working-files`.
 
 ## Editing a catalogue
 
-`assay validate` says whether a catalogue can be used: whether every record and
-`ecosystems.toml` can be read, and whether everything they name exists. Run it
+`assay validate` says whether a catalogue can be used: whether every record, every
+language pack and `ecosystems.toml` can be read, and whether everything they name
+exists. Run it
 before you commit a change to a catalogue. It needs no codebase and no `.intent/`
 folder, runs no check and writes nothing to the catalogue.
 
@@ -412,16 +425,22 @@ list is 1. These are problems:
 | `evidence` | An entry has a `language` and no check, or a check and no `language`. A check is `run`, or `tool` with `rules` |
 | | An entry has `tool` without `rules`, `rules` without `tool`, a rule with no name, or both `run` and `tool` |
 | | `run` is not an executable file inside the catalogue |
+| | A general intent has an entry with a `language`. Its place is the [pack](#language-packs) of that language. `assay` still runs the check |
+| `packs/` | A `pack.toml` is not TOML, or an entry has the wrong shape or a field that a pack does not have |
+| | The folder is not an ecosystem that `ecosystems.toml` declares |
+| | An entry has no `intent`, or names one that is not there or is in the folder of an ecosystem |
+| | An entry has a `language`, names no check, or has no `type` or `description` |
+| | What is a problem for the check of a record: `run`, `tool` and `rules` follow the same rules |
 | `ecosystems.toml` | It is not TOML, or an ecosystem or a signature has the wrong shape. That covers a signature inside `all` too |
 | | An ecosystem implies one that is not declared, or implies itself, directly or through others |
-| | An ecosystem is the name of no folder and of no check's `language` |
+| | An ecosystem is the name of no folder, of no pack and of no check's `language` |
 | | The folder of an ecosystem is inside another's, and it does not imply that one |
 | Both | `ecosystems.toml` does not declare the folder a record is in, the `language` of a check, or the name of an `[examples.NAME]` table |
 
 A claim file that nothing uses is not a problem.
 
 A `category` and the `type` of evidence can be any word. A field that `assay`
-does not know is not reported. When `ecosystems.toml` is missing or is not TOML,
+does not know is not reported in a record or a claim file. In a pack it is. When `ecosystems.toml` is missing or is not TOML,
 that is reported, and what depends on it is not.
 
 ### Claims that stand on their own
@@ -457,6 +476,43 @@ the two texts mean the same, so a check of the intent on its old words still cou
 When the text of the claim changes after that, every intent that uses it has changed
 since it was checked. `assay` shows the text of a reason in the same way, wherever it
 is written.
+
+### Language packs
+
+A general intent says what to do in every language. How one language is checked for it is
+in the pack of that language, so you add a language without a change to the intent. A pack
+is one file, `packs/<ecosystem>/pack.toml`, beside `intents/`. Its folder is the name of an
+ecosystem in `ecosystems.toml`:
+
+```toml
+# packs/rust/pack.toml
+[[checks]]
+intent = "craftsperson/say-why"
+type = "static-check"
+run = "checks/rust/say-why.sh"
+description = "Each public item says why."
+required = true
+
+[[checks]]
+intent = "craftsperson/say-why"
+type = "lint"
+tool = "clippy"
+rules = ["missing_errors_doc"]
+description = "Clippy asks for the errors of a function."
+```
+
+An entry has the fields of an entry of `evidence`, with the key of the `intent`, and
+without `language`. Several entries can be for one intent. They are put together like any
+checks of one intent. An intent in the folder of an ecosystem keeps its checks in its own
+record.
+
+A pack does not change what an intent asks, so an intent never stands as changed because
+of one. A pack is a part of the check code: after a change to a `pack.toml`, earlier
+checks are out of date, as after a change under `checks/`.
+
+A pack or an entry that cannot be used is left out, and the commands say which on standard
+error. Everything else still runs. A catalogue needs no packs, and `assay` reads no other
+file in the folder of a pack.
 
 ### Exit codes of `validate`
 
@@ -540,7 +596,8 @@ is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`.
 known what the codebase is written in.
 `show` gives one `intent` with its reasons, its `evidence` and the `settings` of
 its check. A piece of `evidence` has `description`, `kind`, `required`, `language`,
-`run`, `tool`, `rules` and `runs_here`. `rules` is empty when there are none, and the
+`run`, `tool`, `rules`, `pack` and `runs_here`. `pack` is the language pack that the check
+is from, and `null` when it is from the record of the intent. `rules` is empty when there are none, and the
 other fields are `null` when the record does not have them. `validate` is described below. The commands that write give what changed, with `applied` and
 `files`.
 
@@ -549,7 +606,7 @@ other fields are `null` when the record does not have them. `validate` is descri
 | Field | Holds |
 | --- | --- |
 | `catalogue` | `folder`, `revision` and `working_files` |
-| `examined` | How many `records`, `checks` and `ecosystems` were looked at, and how many `claims` when there are claim files |
+| `examined` | How many `records`, `checks` and `ecosystems` were looked at, how many `claims` when there are claim files, and how many `packs` when there are language packs |
 | `valid` | True when there are no problems |
 | `problems` | Each with `file` (from the root of the catalogue), `field` (`null` when it is about the whole file), `problem` and `fix`. They are sorted by file |
 | `exit_code` | The exit code |

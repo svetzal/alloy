@@ -6,12 +6,14 @@
 //! cannot be part of an identifier is refused, never renamed.
 //!
 //! `claim_files` does the same for the claims that have a file of
-//! their own.
+//! their own, and `pack_files` for the checks of language packs.
 use crate::{
-    catalogue::Fault,
+    catalogue::{self, Fault},
     claim_files,
     domain::{ClaimKind, NamedCheck},
+    ecosystems,
     error::Error,
+    pack_files::{self, Known},
     vocab::{self, Kind},
 };
 use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
@@ -148,7 +150,7 @@ pub(crate) struct Evidence {
     #[serde(rename = "type")]
     pub(crate) kind: Option<String>,
     pub(crate) description: Option<String>,
-    required: Option<bool>,
+    pub(crate) required: Option<bool>,
     pub(crate) language: Option<String>,
     pub(crate) run: Option<String>,
     /// The linter whose rules look for what the entry says.
@@ -203,13 +205,16 @@ pub struct ParseFailure {
 }
 
 /// A file of the catalogue that states something, by what it is and its key:
-/// its path under its folder, without `.toml`.
+/// its path under its folder, without `.toml`. The key of a pack is its folder.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CatalogueFile {
     /// A claim that has a file of its own, under `claims/`.
     Claim(String),
     /// The record of an intent, under `intents/`.
     Intent(String),
+    /// The checks that a language has of general intents, in a folder of
+    /// `packs/`.
+    Pack(String),
 }
 
 impl CatalogueFile {
@@ -218,26 +223,31 @@ impl CatalogueFile {
         match self {
             Self::Claim(_) => CLAIMS,
             Self::Intent(_) => INTENTS,
+            Self::Pack(_) => PACKS,
         }
     }
 
     pub(crate) fn key(&self) -> &str {
         match self {
-            Self::Claim(key) | Self::Intent(key) => key,
+            Self::Claim(key) | Self::Intent(key) | Self::Pack(key) => key,
         }
     }
 
     /// The path of the file from the root of the catalogue.
     pub fn path(&self) -> String {
-        format!("{}/{}.toml", self.folder(), self.key())
+        match self {
+            Self::Pack(pack) => format!("{PACKS}/{pack}/{PACK_FILE}"),
+            Self::Claim(key) | Self::Intent(key) => format!("{}/{key}.toml", self.folder()),
+        }
     }
 
     /// The identifier of what the file is about. Fails when the key cannot be
-    /// one.
+    /// one, and for a pack, which is about many intents.
     pub(crate) fn iri(&self) -> Result<NamedNode, Error> {
         match self {
             Self::Claim(key) => vocab::shared_claim(key),
             Self::Intent(key) => intent_iri(key),
+            Self::Pack(pack) => Err(pack_files::written_by_hand(pack)),
         }
     }
 
@@ -246,14 +256,17 @@ impl CatalogueFile {
         match self {
             Self::Claim(key) => vocab::claim_graph(key),
             Self::Intent(key) => vocab::import_graph(key),
+            Self::Pack(pack) => vocab::pack_graph(pack),
         }
     }
 
-    /// What the file says. Fails with the reason when it cannot be read.
-    pub(crate) fn project(&self, text: &str) -> Result<ProjectedRecord, String> {
+    /// What the file says. Fails with the reason when it cannot be read. Only a
+    /// pack depends on what else the catalogue has.
+    pub(crate) fn project(&self, text: &str, known: &Known) -> Result<ProjectedRecord, String> {
         match self {
             Self::Claim(key) => claim_files::project_claim(key, text),
             Self::Intent(key) => project_record(key, text),
+            Self::Pack(pack) => pack_files::project_pack(pack, text, known),
         }
     }
 }
@@ -262,6 +275,10 @@ impl CatalogueFile {
 const INTENTS: &str = "intents";
 /// The folder of the claims that have a file of their own.
 const CLAIMS: &str = "claims";
+/// The folder with a folder for each language pack.
+const PACKS: &str = "packs";
+/// The one file that is read in the folder of a pack.
+const PACK_FILE: &str = "pack.toml";
 
 /// The projection of a whole atlas.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -272,10 +289,14 @@ pub struct AtlasProjection {
     pub records: usize,
     /// Number of claim files that parsed.
     pub claims: usize,
+    /// Number of language packs that parsed.
+    pub packs: usize,
     /// Files that did not parse.
     pub failures: Vec<ParseFailure>,
     /// Skipped parts of files that did parse.
     pub warnings: Vec<String>,
+    /// Skipped parts of language packs that did parse. Each says why.
+    pub pack_warnings: Vec<String>,
     /// The text of each file as it was read, or why it was not.
     pub texts: BTreeMap<CatalogueFile, Result<String, String>>,
 }
@@ -298,13 +319,13 @@ pub(crate) const CLAIM_TARGET: &str =
 pub(crate) const THREAT_CASE_OF: &str = "threat_case_of";
 
 /// The IRI of the intent with the given record key. Fails when the key
-/// cannot be an identifier, and when its first folder is the one whose names
-/// are kept for the claims that have a file of their own.
+/// cannot be an identifier, and when its first folder is one whose names are
+/// kept for the claims that have a file of their own or for language packs.
 pub fn intent_iri(key: &str) -> Result<NamedNode, Error> {
     let intent = vocab::mint(Kind::Intent, &[key])?;
-    if vocab::is_kept_for_claims(key) {
+    if let Some(other) = vocab::kept_for(key) {
         return Err(Error::InvalidTerm(format!(
-            "'{key}' cannot be the key of an intent: that first folder is kept for the claims with a file of their own"
+            "'{key}' cannot be the key of an intent: that first folder is kept for {other}"
         )));
     }
     Ok(intent)
@@ -321,7 +342,7 @@ pub(crate) fn owner_of(claim: &NamedNode) -> Option<(String, ClaimKind)> {
     let name = vocab::key(claim, Kind::Claim)?;
     let (key, last) = name.rsplit_once('/')?;
     let kind = ClaimKind::ALL.into_iter().find(|kind| slot(*kind) == last)?;
-    (!vocab::is_kept_for_claims(key) && !vocab::is_local(claim)).then(|| (key.to_owned(), kind))
+    (vocab::kept_for(key).is_none() && !vocab::is_local(claim)).then(|| (key.to_owned(), kind))
 }
 
 /// The field of a record that states a claim of each kind. A record states one
@@ -462,6 +483,22 @@ fn shared_claim(field: String, key: &str) -> Result<NamedNode, Fault> {
     })
 }
 
+/// State what an entry of evidence says, wherever it is written.
+pub(crate) fn evidence_requirement(out: &mut Emitter, node: &NamedNode, evidence: &Evidence) {
+    out.add(node, vocab::rdf("type"), vocab::i("EvidenceRequirement"));
+    out.text(node, vocab::i("evidenceType"), evidence.kind.as_ref());
+    out.text(node, vocab::i("evidenceDescription"), evidence.description.as_ref());
+    if let Some(required) = evidence.required {
+        out.add(node, vocab::i("evidenceRequired"), Literal::from(required));
+    }
+    out.text(node, vocab::i("evidenceLanguage"), evidence.language.as_ref());
+    out.text(node, vocab::i("evidenceRun"), evidence.run.as_ref());
+    out.text(node, vocab::i("evidenceTool"), evidence.tool.as_ref());
+    for rule in evidence.rules.iter().flatten() {
+        out.text(node, vocab::i("evidenceRule"), Some(rule));
+    }
+}
+
 /// Project a record that was read. It goes on after a fault, to find them all.
 pub(crate) fn project(key: &str, record: &Record) -> Projected {
     let (mut refused, mut skipped) = (vec![], vec![]);
@@ -598,18 +635,7 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
 
     for (index, evidence) in record.evidence.iter().enumerate() {
         let node = mint(Kind::Evidence, &[key, &(index + 1).to_string()]);
-        out.add(&node, rdf_type(), vocab::i("EvidenceRequirement"));
-        out.text(&node, vocab::i("evidenceType"), evidence.kind.as_ref());
-        out.text(&node, vocab::i("evidenceDescription"), evidence.description.as_ref());
-        if let Some(required) = evidence.required {
-            out.add(&node, vocab::i("evidenceRequired"), Literal::from(required));
-        }
-        out.text(&node, vocab::i("evidenceLanguage"), evidence.language.as_ref());
-        out.text(&node, vocab::i("evidenceRun"), evidence.run.as_ref());
-        out.text(&node, vocab::i("evidenceTool"), evidence.tool.as_ref());
-        for rule in evidence.rules.iter().flatten() {
-            out.text(&node, vocab::i("evidenceRule"), Some(rule));
-        }
+        evidence_requirement(&mut out, &node, evidence);
         out.add(&intent, vocab::i("requiresEvidence"), node);
     }
 
@@ -690,8 +716,26 @@ fn files_in(
     Ok(keyed)
 }
 
-/// Every claim file and then every record under the atlas root, each in order
-/// of key. A catalogue need not have a folder of claims.
+/// The name of every folder for a language pack, in order. A catalogue need not
+/// have any.
+pub(crate) fn pack_folders(atlas_root: &Path) -> Result<Vec<String>, Error> {
+    let packs = atlas_root.join(PACKS);
+    if !packs.is_dir() {
+        return Ok(vec![]);
+    }
+    let mut names = vec![];
+    for entry in fs::read_dir(&packs).map_err(|e| Error::io(&packs, e))? {
+        let entry = entry.map_err(|e| Error::io(&packs, e))?;
+        if entry.path().is_dir() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Every claim file, then every record and then every pack under the atlas
+/// root, each in order of key. A catalogue need not have claims or packs.
 pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Vec<(CatalogueFile, PathBuf)>, Error> {
     let claims = atlas_root.join(CLAIMS);
     let mut files = if claims.is_dir() {
@@ -700,25 +744,49 @@ pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Vec<(CatalogueFile, P
         vec![]
     };
     files.extend(files_in(&atlas_root.join(INTENTS), CatalogueFile::Intent)?);
+    for pack in pack_folders(atlas_root)? {
+        let path = atlas_root.join(PACKS).join(&pack).join(PACK_FILE);
+        // A link that leads nowhere is there too, and cannot be read.
+        if path.symlink_metadata().is_ok() {
+            files.push((CatalogueFile::Pack(pack), path));
+        }
+    }
     Ok(files)
 }
 
-/// Project every `intents/**/*.toml` record and every `claims/**/*.toml` file
-/// under the atlas root, in sorted key order. A file that fails to parse is
+/// Project every `intents/**/*.toml` record, every `claims/**/*.toml` file and
+/// every `packs/*/pack.toml` under the atlas root, in sorted key order. A file that fails to parse is
 /// reported and skipped. A missing `intents` directory is an error.
 pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
     let mut projection = AtlasProjection::default();
-    for (file, path) in catalogue_files(atlas_root)? {
+    let files = catalogue_files(atlas_root)?;
+    let known = Known {
+        intents: files
+            .iter()
+            .filter(|(file, _)| matches!(file, CatalogueFile::Intent(_)))
+            .map(|(file, _)| file.key().to_owned())
+            .collect(),
+        ecosystems: catalogue::declaration(atlas_root)
+            .and_then(Result::ok)
+            .and_then(|text| ecosystems::examine(&text).ok())
+            .map(|(declared, _)| declared.names),
+    };
+    for (file, path) in files {
         let text = fs::read_to_string(&path).map_err(|e| e.to_string());
-        let outcome = text.as_ref().map_err(Clone::clone).and_then(|text| file.project(text));
+        let outcome =
+            text.as_ref().map_err(Clone::clone).and_then(|text| file.project(text, &known));
         match outcome {
             Ok(projected) => {
-                match file {
-                    CatalogueFile::Claim(_) => projection.claims += 1,
-                    CatalogueFile::Intent(_) => projection.records += 1,
-                }
+                let (count, warnings) = match file {
+                    CatalogueFile::Claim(_) => (&mut projection.claims, &mut projection.warnings),
+                    CatalogueFile::Intent(_) => (&mut projection.records, &mut projection.warnings),
+                    CatalogueFile::Pack(_) => {
+                        (&mut projection.packs, &mut projection.pack_warnings)
+                    }
+                };
+                *count += 1;
+                warnings.extend(projected.warnings);
                 projection.quads.extend(projected.quads);
-                projection.warnings.extend(projected.warnings);
             }
             Err(message) => projection.failures.push(ParseFailure {
                 path: file.path(),

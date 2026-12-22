@@ -125,7 +125,8 @@ fn list(problems: &[Problem]) -> String {
         .collect()
 }
 
-/// What was looked at. Claim files are named only when the catalogue has some.
+/// What was looked at. Claim files and packs are named only when the catalogue
+/// has some.
 fn counts(examined: &Examined) -> Value {
     let mut counts = json!({
         "records": examined.records,
@@ -135,17 +136,22 @@ fn counts(examined: &Examined) -> Value {
     if examined.claims > 0 {
         counts["claims"] = examined.claims.into();
     }
+    if examined.packs > 0 {
+        counts["packs"] = examined.packs.into();
+    }
     counts
 }
 
 fn summary(examined: &Examined) -> String {
-    let claims = match examined.claims {
+    let when_some = |number, one, many| match number {
         0 => String::new(),
-        number => format!(", {}", count(number, "claim file", "claim files")),
+        number => format!(", {}", count(number, one, many)),
     };
     let looked_at = format!(
-        "{}{claims}, {} and {}",
+        "{}{}{}, {} and {}",
         count(examined.records, "record", "records"),
+        when_some(examined.claims, "claim file", "claim files"),
+        when_some(examined.packs, "language pack", "language packs"),
         count(examined.checks, "check", "checks"),
         count(examined.ecosystems, "ecosystem", "ecosystems")
     );

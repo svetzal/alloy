@@ -131,15 +131,15 @@ impl Session {
 
     /// Things to tell the person about what was read.
     pub fn notices(&self) -> Vec<String> {
-        let mut notices: Vec<String> = self
-            .store
-            .report()
+        let report = self.store.report();
+        let mut notices: Vec<String> = report
             .parse_failures
             .iter()
             .map(|failure| {
                 format!("The catalogue record {} cannot be read: {}", failure.path, failure.message)
             })
             .collect();
+        notices.extend(report.pack_warnings.iter().cloned());
         notices.extend(self.catalogue.left_out_notice());
         notices
     }

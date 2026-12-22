@@ -143,6 +143,15 @@ impl World {
         self.teach(&[(&format!("team/rust/{name}"), &evidence)]);
     }
 
+    /// Put a pack with one check in the catalogue, in place of the one it has for
+    /// the language, and commit it.
+    fn write_pack(&self, language: &str, check: &str) {
+        let file = self.catalogue().join(format!("packs/{language}/pack.toml"));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, format!("[[checks]]\n{check}")).unwrap();
+        commit(&self.catalogue(), "Write a pack");
+    }
+
     fn write(&self, path: &str, text: &str) {
         let file = self.codebase().join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1027,7 +1036,11 @@ fn each_project_is_checked_for_what_it_is_written_in() {
         text.contains("\nLooked in:\n  The root: rust\n  apps/report: python, uv\n\n"),
         "{text}"
     );
-    assert!(world.ok(&["show", "general"]).contains("for python. It runs here."));
+    assert!(
+        world
+            .ok(&["show", "general"])
+            .contains("for python, from the python pack. It runs here.")
+    );
     assert!(
         no_record(&world.json(&["status"]).1).contains(&"team/python/passes: no_result".into())
     );
@@ -1273,7 +1286,97 @@ fn an_intent_shows_the_rules_that_check_it() {
             "tool": "clippy",
             "rules": ["panic", "unwrap_used"],
             "runs_here": true,
+            "pack": null,
         }])
+    );
+}
+
+#[test]
+fn a_check_of_a_language_pack_says_which_pack_it_is_from() {
+    let world = World::described();
+    let text = world.ok(&["show", "general"]);
+    assert!(
+        text.contains(
+            "  In Rust.\n    Required. Checked by checks/pass.sh, for rust, from the rust pack. It runs here.\n"
+        ),
+        "{text}"
+    );
+    let (_, report) = world.json(&["show", "general"]);
+    let packs: Vec<&Value> = report["intent"]["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["pack"])
+        .collect();
+    assert_eq!(packs, [&Value::Null, &"python".into(), &"rust".into()]);
+}
+
+#[test]
+fn a_new_pack_makes_earlier_checks_older_and_changes_no_intent() {
+    let world = World::adopting(&["general", "rust/passes"]);
+    world.ok(&["check", "--apply"]);
+    let how = |world: &World, key: &str| {
+        let (_, report) = world.json(&["status"]);
+        let entry = entry(&report, key);
+        (entry["standing"].clone(), entry["needs_recheck"].clone())
+    };
+    let intents = ["team/general", "team/rust/passes"];
+    for key in intents {
+        assert_eq!(how(&world, key), ("held".into(), false.into()));
+    }
+    world.write_pack("ruby", "intent = \"team/general\"\nrun = \"checks/fail.sh\"\n");
+    for key in intents {
+        assert_eq!(how(&world, key), ("held".into(), true.into()));
+    }
+    // Nothing here is in Ruby, so the next run finds the same.
+    world.ok(&["check", "--apply"]);
+    for key in intents {
+        assert_eq!(how(&world, key), ("held".into(), false.into()));
+    }
+}
+
+#[test]
+fn every_check_that_a_pack_has_of_an_intent_runs() {
+    let world = World::described();
+    let found = |second: &str| {
+        let check = |run| format!("intent = \"team/unchecked\"\nrun = \"{run}\"\n");
+        let both = [check("checks/pass.sh"), check(second)].join("[[checks]]\n");
+        world.write_pack("rust", &both);
+        let (_, report) = world.json(&["check", "unchecked"]);
+        entry(&report, "team/unchecked")["standing"].clone()
+    };
+    assert_eq!(found("checks/pass.sh"), "held_undecided");
+    assert_eq!(found("checks/fail.sh"), "not_held");
+}
+
+#[test]
+fn a_general_intent_that_names_a_language_itself_is_checked_as_before() {
+    let world = World::described();
+    world.teach(&[(
+        "team/older",
+        "evidence = [{ language = \"rust\", run = \"checks/pass.sh\" }, { language = \"go\", run = \"checks/fail.sh\" }]",
+    )]);
+    let (_, report) = world.json(&["check", "older"]);
+    assert_eq!(entry(&report, "team/older")["group"], "undecided_held");
+    assert!(
+        world
+            .ok(&["show", "older"])
+            .contains("Checked by checks/pass.sh, for rust. It runs here.")
+    );
+}
+
+#[test]
+fn a_part_of_a_pack_that_is_left_out_is_said() {
+    let world = World::described();
+    world.write_pack("rust", "intent = \"team/gone\"\nrun = \"checks/pass.sh\"\n");
+    let output = world.run(&["status"]);
+    assert_eq!(output.status.code(), Some(0));
+    let told = said(&output.stderr);
+    assert!(
+        told.contains(
+            "packs/rust/pack.toml: checks[1].intent is left out. The catalogue has no intent 'team/gone'."
+        ),
+        "{told}"
     );
 }
 

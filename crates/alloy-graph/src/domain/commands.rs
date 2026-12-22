@@ -22,6 +22,7 @@ use crate::{
     edit::Draft,
     env::IdSource,
     error::Error,
+    pack_files::written_by_hand,
     projection,
     statement::Statement,
     vocab::{self, Kind},
@@ -1063,6 +1064,12 @@ impl Stager<'_> {
     }
 
     fn run(&mut self, command: &Command) -> Result<Option<NamedNode>, Error> {
+        if let Command::EditEvidence { evidence, .. } | Command::RemoveEvidence { evidence, .. } =
+            command
+            && let Some(pack) = vocab::pack_of(evidence)
+        {
+            return Err(written_by_hand(&pack));
+        }
         match command {
             Command::CreateIntent(new) => return self.create_intent(new).map(Some),
             Command::SetIntentText {

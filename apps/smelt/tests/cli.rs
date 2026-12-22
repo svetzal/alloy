@@ -343,6 +343,39 @@ fn the_rules_of_a_linter_are_in_the_details_and_change_nothing_else() {
 }
 
 #[test]
+fn the_checks_of_a_language_pack_are_in_the_details_for_that_language() {
+    let world = World::written();
+    world.decide(GATEWAYS, Decision::Adopted, None);
+    world.ok(&["write", "--apply"]);
+    let (section, details) = (world.file("AGENTS.md"), world.file(DETAILS));
+    let pack = |language: &str, linter: &str| {
+        let folder = world.catalogue().join("packs").join(language);
+        fs::create_dir_all(&folder).unwrap();
+        let text = format!(
+            "[[checks]]\nintent = \"{GATEWAYS}\"\ntool = \"{linter}\"\nrules = [\"one\"]\ndescription = \"Judged by {linter}.\"\n"
+        );
+        fs::write(folder.join("pack.toml"), text).unwrap();
+        commit(&world.catalogue());
+    };
+    fs::write(
+        world.catalogue().join("ecosystems.toml"),
+        "[rust]\nsignatures = [{ file = \"Cargo.toml\" }]\n[elixir]\nsignatures = [{ file = \"mix.exs\" }]\n",
+    )
+    .unwrap();
+    // Nothing here is in Elixir.
+    pack("elixir", "credo");
+    world.ok(&["write", "--apply"]);
+    assert_eq!(world.file(DETAILS), details);
+    pack("rust", "clippy");
+    world.ok(&["write", "--apply"]);
+    let now = world.file(DETAILS);
+    assert_ne!(now, details);
+    assert!(now.contains("- How it is judged: Judged by clippy.\n"), "{now}");
+    assert!(now.contains("- Rules of clippy that carry it: `one`.\n"), "{now}");
+    assert_eq!(world.file("AGENTS.md"), section);
+}
+
+#[test]
 fn a_reason_that_intents_share_is_written_like_one_in_their_own_words() {
     let world = World::written();
     let before = (world.file("AGENTS.md"), world.file(DETAILS));

@@ -13,6 +13,7 @@ pub mod edit;
 pub mod env;
 pub mod error;
 pub mod git;
+mod pack_files;
 pub mod projection;
 mod record_text;
 pub mod repository;

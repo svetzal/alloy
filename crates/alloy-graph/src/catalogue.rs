@@ -1,5 +1,6 @@
 //! Whether a catalogue can be used: every problem in its records, in its claim
-//! files, in its `ecosystems.toml` and in the checks that its records name.
+//! files, in its language packs, in its `ecosystems.toml` and in the checks that
+//! its records and packs name.
 //!
 //! This uses the types and the rules that the rest of the library reads a
 //! catalogue with, so that what is found sound here is what can be used. It
@@ -9,6 +10,7 @@ use crate::{
     domain::{ClaimKind, Status, folders_of_key},
     ecosystems::{self, Declared},
     error::Error,
+    pack_files::{self, Known, PackCheck},
     projection::{
         self, CLAIM, CLAIM_TARGET, CatalogueFile, Evidence, Reason, Record, SPECIALIZES, TARGET,
         THREAT_CASE_OF,
@@ -44,7 +46,9 @@ pub struct Examined {
     pub records: usize,
     /// The number of files that hold a claim of their own.
     pub claims: usize,
-    /// The number of checks that the records name.
+    /// The number of language packs.
+    pub packs: usize,
+    /// The number of checks that the records and the packs name.
     pub checks: usize,
     /// The number of ecosystems that are declared.
     pub ecosystems: usize,
@@ -189,11 +193,16 @@ pub fn examine(root: &Path) -> Result<Examined, Error> {
             root.display()
         )));
     }
-    Ok(look_at(&files, declaration(&root), &|run| check_fault(&root, run)))
+    // Those with a pack are among the files.
+    let bare: Vec<String> = projection::pack_folders(&root)?
+        .into_iter()
+        .filter(|pack| !files.contains_key(&CatalogueFile::Pack(pack.clone())))
+        .collect();
+    Ok(look_at(&files, &bare, declaration(&root), &|run| check_fault(&root, run)))
 }
 
 /// The declaration of ecosystems as it is on disk, when there is one.
-fn declaration(root: &Path) -> Option<Text> {
+pub(crate) fn declaration(root: &Path) -> Option<Text> {
     match fs::read_to_string(root.join(ecosystems::FILE)) {
         Ok(text) => Some(Ok(text)),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -211,8 +220,9 @@ pub(crate) fn new_problems(
 ) -> Result<Vec<Problem>, Error> {
     let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
     let declared = declaration(&root);
-    let problems =
-        |files: &Texts| look_at(files, declared.clone(), &|run| check_fault(&root, run)).problems;
+    let problems = |files: &Texts| {
+        look_at(files, &[], declared.clone(), &|run| check_fault(&root, run)).problems
+    };
     let same = |one: &Problem, other: &Problem| {
         let unnumbered = |problem: &Problem| {
             problem
@@ -250,14 +260,17 @@ fn unreadable(why: &str) -> Fault {
 }
 
 /// What is wrong with these files and this declaration of ecosystems.
+/// `bare_packs` are the folders for a pack that have none in them.
 fn look_at(
     files: &Texts,
+    bare_packs: &[String],
     ecosystems: Option<Text>,
     check_fault: &dyn Fn(&str) -> Option<(String, String)>,
 ) -> Examined {
     let mut found: Vec<(String, Fault)> = vec![];
     let mut read: Vec<(&str, Record)> = vec![];
     let mut claims = Claims::default();
+    let mut packs: BTreeMap<&str, Vec<PackCheck>> = BTreeMap::new();
     let mut keys: BTreeSet<&str> = BTreeSet::new();
     for (file, text) in files {
         let faults = match file {
@@ -278,13 +291,22 @@ fn look_at(
                 claims.files.insert(key, claim);
                 faults
             }
+            CatalogueFile::Pack(pack) => {
+                let read = match text {
+                    Ok(text) => pack_files::read(pack, text),
+                    Err(why) => Err(unreadable(why)),
+                };
+                let (checks, faults) = read.unwrap_or_else(|fault| (vec![], vec![fault]));
+                packs.insert(pack, checks);
+                faults
+            }
         };
         found.extend(faults.into_iter().map(|fault| (file.path(), fault)));
     }
     let in_declaration = |fault| (ecosystems::FILE.to_owned(), fault);
     let declared = match ecosystems {
         None => {
-            found.extend(no_declaration(&keys, &read).map(in_declaration));
+            found.extend(no_declaration(&keys, &read, &packs).map(in_declaration));
             None
         }
         Some(text) => {
@@ -292,7 +314,7 @@ fn look_at(
                 text.map_err(|why| unreadable(&why)).and_then(|text| ecosystems::examine(&text));
             match examined {
                 Ok((declared, faults)) => {
-                    let use_of_them = use_of_ecosystems(&declared, &keys, &read);
+                    let use_of_them = use_of_ecosystems(&declared, &keys, &read, &packs);
                     found.extend(faults.into_iter().chain(use_of_them).map(in_declaration));
                     Some(declared)
                 }
@@ -309,6 +331,23 @@ fn look_at(
             let faults = undeclared_folders(key, declared);
             found.extend(faults.map(|fault| (projection::record_path(key), fault)));
         }
+        let undeclared = bare_packs.iter().filter(|pack| !declared.names.contains(*pack));
+        found
+            .extend(undeclared.map(|pack| (format!("packs/{pack}"), pack_files::undeclared(pack))));
+    }
+    let known = Known {
+        intents: keys.iter().map(|key| (*key).to_owned()).collect(),
+        ecosystems: declared.as_ref().map(|declared| declared.names.clone()),
+    };
+    for (pack, checks) in &packs {
+        let projected = pack_files::project(pack, checks, &known);
+        let faults = projected
+            .refused
+            .into_iter()
+            .chain(projected.skipped)
+            .chain(checks.iter().flat_map(|check| pack_check_faults(check, check_fault)));
+        let path = CatalogueFile::Pack((*pack).into()).path();
+        found.extend(faults.map(|fault| (path.clone(), fault)));
     }
     let users: BTreeMap<&str, &Record> = read.iter().map(|(key, record)| (*key, record)).collect();
     for (key, claim) in &claims.files {
@@ -330,7 +369,7 @@ fn look_at(
             .chain(claims.faults_of_use(record))
             .chain(all.faults(key, record))
             .chain(status_fault(record))
-            .chain(evidence_faults(record, declared.as_ref(), check_fault))
+            .chain(evidence_faults(key, record, declared.as_ref(), check_fault))
             .chain(declared.iter().flat_map(|declared| example_faults(record, declared)));
         found.extend(faults.map(|fault| (projection::record_path(key), fault)));
     }
@@ -340,9 +379,11 @@ fn look_at(
     Examined {
         records: keys.len(),
         claims: claims.files.len(),
+        packs: packs.len(),
         checks: read
             .iter()
             .flat_map(|(_, record)| &record.evidence)
+            .chain(packs.values().flatten().map(|check| &check.evidence))
             .filter(|entry| entry.check().is_some())
             .count(),
         ecosystems: declared.map_or(0, |declared| declared.names.len()),
@@ -504,19 +545,48 @@ fn status_fault(record: &Record) -> Option<Fault> {
     })
 }
 
+/// What an entry of evidence does not say. `field` gives the full name of a
+/// field of the entry.
+fn undescribed(entry: &Evidence, field: impl Fn(&str) -> String) -> Vec<Fault> {
+    [("type", &entry.kind), ("description", &entry.description)]
+        .into_iter()
+        .filter(|(_, text)| is_blank(text.as_ref()))
+        .map(|(name, _)| missing(field(name), format!("Add {name} = \"TEXT\" to the entry.")))
+        .collect()
+}
+
+/// What is wrong with an entry of a pack beside what leaves it out.
+fn pack_check_faults(
+    check: &PackCheck,
+    check_fault: &dyn Fn(&str) -> Option<(String, String)>,
+) -> Vec<Fault> {
+    let entry = &check.evidence;
+    let mut faults = undescribed(entry, |name| check.field(name));
+    if !check.names_check() {
+        return faults;
+    }
+    if entry.tool.is_some() || entry.rules.is_some() {
+        faults.extend(lint_faults(entry, |name| check.field(name)));
+    }
+    if let Some(run) = &entry.run {
+        faults.extend(
+            check_fault(run).map(|(what, fix)| Fault::in_field(check.field("run"), what, fix)),
+        );
+    }
+    faults
+}
+
 fn evidence_faults(
+    key: &str,
     record: &Record,
     declared: Option<&Declared>,
     check_fault: &dyn Fn(&str) -> Option<(String, String)>,
 ) -> Vec<Fault> {
+    let general = folders_of_key(key).is_empty();
     let mut faults = vec![];
     for (index, entry) in record.evidence.iter().enumerate() {
         let field = |name: &str| format!("evidence[{}].{name}", index + 1);
-        for (name, text) in [("type", &entry.kind), ("description", &entry.description)] {
-            if is_blank(text.as_ref()) {
-                faults.push(missing(field(name), format!("Add {name} = \"TEXT\" to the entry.")));
-            }
-        }
+        faults.extend(undescribed(entry, field));
         let Evidence {
             language,
             run,
@@ -552,13 +622,29 @@ fn evidence_faults(
                         format!("No ecosystem is called '{language}', so the check never runs."),
                         use_a_declared_name(declared),
                     ));
+                } else if general {
+                    faults.push(Fault::in_field(
+                        field("language"),
+                        "The intent is general, and how a language is checked for it is said in the pack of that language.",
+                        format!(
+                            "Move the entry to {}, under [[checks]], with intent = \"{key}\" and without language.",
+                            CatalogueFile::Pack(language.clone()).path()
+                        ),
+                    ));
                 }
             }
             (Some(language), None) if !language.trim().is_empty() => {}
             _ => faults.push(Fault::in_field(
                 field("language"),
                 "The entry names a check and no language, so the check never runs.",
-                "Add language = \"NAME\", with the name of an ecosystem.",
+                if general && declared.is_some() {
+                    format!(
+                        "Move the entry to {}, under [[checks]], with intent = \"{key}\".",
+                        CatalogueFile::Pack("LANGUAGE".into()).path()
+                    )
+                } else {
+                    "Add language = \"NAME\", with the name of an ecosystem.".into()
+                },
             )),
         }
     }
@@ -567,7 +653,7 @@ fn evidence_faults(
 
 /// What is wrong with the linter and the rules that an entry names. `field`
 /// gives the full name of a field of the entry.
-fn lint_faults(entry: &Evidence, field: impl Fn(&str) -> String) -> Vec<Fault> {
+pub(crate) fn lint_faults(entry: &Evidence, field: impl Fn(&str) -> String) -> Vec<Fault> {
     let mut faults = vec![];
     if entry.run.is_some() {
         faults.push(Fault::in_field(
@@ -885,25 +971,43 @@ fn undeclared_folders(key: &str, declared: &Declared) -> impl Iterator<Item = Fa
         .into_iter()
 }
 
-/// The ecosystems that records name: by a folder, and by a check.
-fn in_use<'a>(keys: &BTreeSet<&'a str>, records: &'a [(&str, Record)]) -> BTreeSet<&'a str> {
+/// The ecosystems that are named by a folder of records, by a check, and by a
+/// pack.
+fn in_use<'a>(
+    keys: &BTreeSet<&'a str>,
+    records: &'a [(&str, Record)],
+    packs: &BTreeMap<&'a str, Vec<PackCheck>>,
+) -> BTreeSet<&'a str> {
     let checked = records
         .iter()
         .flat_map(|(_, record)| &record.evidence)
         .filter_map(|entry| entry.language.as_deref());
-    keys.iter().flat_map(|key| folders_of_key(key)).chain(checked).collect()
+    keys.iter()
+        .flat_map(|key| folders_of_key(key))
+        .chain(checked)
+        .chain(packs.keys().copied())
+        .collect()
 }
 
 /// The catalogue has no file for ecosystems, and a record needs one.
-fn no_declaration(keys: &BTreeSet<&str>, records: &[(&str, Record)]) -> Option<Fault> {
+fn no_declaration(
+    keys: &BTreeSet<&str>,
+    records: &[(&str, Record)],
+    packs: &BTreeMap<&str, Vec<PackCheck>>,
+) -> Option<Fault> {
     let examples = records.iter().flat_map(|(_, record)| record.examples.keys());
-    let mut names = in_use(keys, records);
+    let mut names = in_use(keys, records, packs);
+    let who = if packs.is_empty() {
+        "records name"
+    } else {
+        "records and packs name"
+    };
     names.extend(examples.map(String::as_str));
     (!names.is_empty()).then(|| {
         let names: Vec<&str> = names.into_iter().collect();
         Fault::of_file(
             format!(
-                "The catalogue has no such file, and its records name ecosystems: {}.",
+                "The catalogue has no such file, and its {who} ecosystems: {}.",
                 names.join(", ")
             ),
             "Add the file, with a table for each ecosystem that says how to recognize it.",
@@ -916,8 +1020,9 @@ fn use_of_ecosystems(
     declared: &Declared,
     keys: &BTreeSet<&str>,
     records: &[(&str, Record)],
+    packs: &BTreeMap<&str, Vec<PackCheck>>,
 ) -> Vec<Fault> {
-    let used = in_use(keys, records);
+    let used = in_use(keys, records, packs);
     let mut faults: Vec<Fault> = declared
         .names
         .iter()

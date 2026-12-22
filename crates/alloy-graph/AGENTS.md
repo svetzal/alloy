@@ -25,7 +25,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
   `.intent/intents.ttl` and `.intent/observations.ttl`. Statements about a shared
   intent are written to its record in the catalogue, `intents/<key>.toml`, and those
   about a claim that stands on its own to its file, `claims/<key>.toml`. An edit
-  that neither has a place for is refused. There is no third home. Git is the history
+  that neither has a place for is refused, and so is one of a
+  [language pack](#language-packs), which people write by hand. There is no third home. Git is the history
   of both: do not add a journal, a list of saved edits or an undo of a saved edit.
 - `GraphStore::commit` is the one way to save. It works out every file first, and
   writes nothing when any part is refused. It never writes over a file that it could
@@ -129,6 +130,54 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
 - A record that names a claim file that is not there or cannot be read is reported. It is
   read without that reason, and everything else still loads.
 
+### Language packs
+
+Stacey Vetzal decided on 2026-12-22 that a language pack declares which general intents
+it checks, so that adding a language never means an edit of a shared intent. That
+licenses the file below and no other field.
+
+A pack is `packs/<ecosystem>/pack.toml` in the catalogue, beside `intents/`:
+
+```toml
+[[checks]]
+intent = "team/say-why" # a general intent, by key
+type = "static-check"
+run = "checks/rust/say-why.sh" # or tool and rules
+description = "Each public item says why."
+required = true
+```
+
+- **The intent says what, and the pack says how.** An entry has the fields of an entry of
+  `evidence`, with `intent` and without `language`: the folder names the language, and it
+  is an ecosystem of `ecosystems.toml`. A pack can have several checks of one intent.
+- **A check of a pack is no part of what the intent asks.** It never counts in
+  `intent_fingerprint`. A pack says how one language is looked at. When it changes, the
+  code has no new target to meet, so no intent may stand as "Intent changed" for it in
+  any codebase. What the record of the intent itself says counts as it always did.
+- **A pack is check code.** It decides what runs, so a change to a `pack.toml` makes
+  earlier checks out of date, as a change under `checks/` does.
+- `DomainModel::evidence` is the one place that puts the evidence of an intent and the
+  checks of the packs together. Do not join them in a front end. `EvidenceView::pack`
+  says which pack a piece is from, and `EvidenceView::from_pack` says it in words.
+- In the graph, a pack is apart from what intents ask. Each has a graph of its own, and
+  its checks point at the intent with `i:evidenceOf`. Nothing states
+  `i:requiresEvidence` for them.
+- A check is named by the pack, the intent and its place among the checks that the pack
+  has of that intent: `evidence:packs.rust.team.say-why.1`. An entry for another intent
+  gives it no new name. To keep these names apart from the evidence of a record, no
+  intent can have `packs` as its first folder.
+- **People write packs by hand.** An edit, a removal or a renumbering of a check of a pack
+  is refused, and the message names the file. Offer no control for one.
+- A pack checks general intents only. The check of an intent in the folder of an
+  ecosystem goes in the evidence of its own record.
+- A general record can still name a `language` in its own evidence. It is read and used,
+  because older commits of catalogues have it. `catalogue::examine` reports it when
+  `ecosystems.toml` declares the language, and says which pack to move it to.
+- Entries are read one by one. One at fault is left out with a warning in
+  `BuildReport::pack_warnings`, which people are shown, and everything else loads. A
+  pack for a folder that `ecosystems.toml` does not declare is left out whole.
+- A catalogue needs no `packs/`. Only `pack.toml` is read in the folder of a pack.
+
 ### Names
 
 - Each provisional namespace is one constant in `vocab.rs`. Do not spell a
@@ -150,8 +199,8 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
   over. `GraphStore::resolve_draft` turns a pointer into "at" only when exactly
   one later commit has the same fingerprint, and otherwise leaves it. A
   codebase's fingerprint leaves out its `.intent` folder. The catalogue's covers
-  only the check code: what is in `checks`, without its documentation (`.md`) and
-  its `fixtures`, which cannot change a verdict. Each scope is one constant in `store.rs`.
+  only the check code: what is in `checks` and `packs`, without documentation (`.md`)
+  and `fixtures`, which cannot change a verdict. Each scope is one constant in `store.rs`.
 - Git is read, never written. The gateway in `git.rs` runs git with
   `--no-optional-locks`, uses `hash-object` without `-w`, and never stashes,
   writes a tree or uses a temporary index. This holds for the open repository
@@ -195,7 +244,7 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
   intents. A claim that a hundred intents use has a hundred of them, and they say
   nothing about this one.
 - An edit to one intent changes how that intent stands and no other. An
-  observation is stale only when the check code changed (`checks/`), never
+  observation is stale only when the check code changed (`checks/` or `packs/`), never
   because an intent record did. Do not put intent records back into a
   fingerprint of the whole catalogue.
 - `o:heldBefore` carries over only from an observation of the intent as it is
@@ -256,11 +305,12 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
 ### Whether a catalogue can be used
 
 - `catalogue::examine` finds every problem of a catalogue. It reads records with
-  `projection::Record`, projects them with `projection::project`, and reads
+  `projection::Record`, projects them with `projection::project`, reads and projects
+  packs with `pack_files`, and reads
   `ecosystems.toml` with the types of `ecosystems`. Do not write a second parser:
   what is found sound there must be what can be used. A new reason to refuse or
-  leave out a part of a record is a `Fault` of `projection::project`, so both
-  report it.
+  leave out a part of a record is a `Fault` of `projection::project`, and of a pack one
+  of `pack_files`, so both report it.
 - Only what is closed in code is checked against a list: the statuses and the
   relation types. A category and a type of evidence are open.
 - An `id` can recur in another folder, because the key is what names an intent.
@@ -334,6 +384,7 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
   `query` and `export`, which only tests use), `repository` (a repository's Turtle
   records), `catalogue_files` (what an edit makes of the catalogue's records),
   `claim_files` (what a claim file says, and TOML to RDF for it),
+  `pack_files` (the same for a language pack),
   `record_text` (changing a field of a file and nothing else), `disk` (replacing a
   file whole),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway

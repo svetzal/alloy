@@ -61,6 +61,7 @@ pub(crate) struct Terms {
     pub supersedes: NamedNode,
     pub serves: NamedNode,
     pub requires_evidence: NamedNode,
+    pub evidence_of: NamedNode,
     pub has_example: NamedNode,
     pub scope_project: NamedNode,
     pub scope_path: NamedNode,
@@ -146,6 +147,7 @@ pub(crate) static T: LazyLock<Terms> = LazyLock::new(|| Terms {
     supersedes: vocab::i("supersedes"),
     serves: vocab::i("serves"),
     requires_evidence: vocab::i("requiresEvidence"),
+    evidence_of: vocab::i("evidenceOf"),
     has_example: vocab::i("hasExample"),
     scope_project: vocab::i("scopeProject"),
     scope_path: vocab::i("scopePath"),
@@ -399,7 +401,7 @@ pub struct ReasonCard {
     pub stands_alone: bool,
 }
 
-/// One piece of evidence an intent asks for.
+/// One piece of evidence that shows an intent is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceView {
     /// Identifies the requirement. Never shown.
@@ -421,6 +423,17 @@ pub struct EvidenceView {
     pub tool: Option<String>,
     /// The names of those rules, sorted.
     pub rules: Vec<String>,
+    /// The language pack that has it. `None` when the intent itself asks for
+    /// it.
+    pub pack: Option<String>,
+}
+
+impl EvidenceView {
+    /// Where it is from, when that is not the intent itself: "from the rust
+    /// pack".
+    pub fn from_pack(&self) -> Option<String> {
+        self.pack.as_ref().map(|pack| format!("from the {pack} pack"))
+    }
 }
 
 /// Good and bad examples in one language.
@@ -1465,9 +1478,13 @@ impl DomainModel {
         issues
     }
 
-    /// The evidence an intent asks for.
+    /// The evidence of an intent: what the intent itself asks for, and then the
+    /// checks that language packs have of it. This is the one place that puts
+    /// the two together. What a pack has is no part of what the intent asks, so
+    /// [`Self::intent_fingerprint`] does not go through here.
     fn evidence(&self, intent: &NamedNode) -> Vec<EvidenceView> {
         self.nodes(intent, &T.requires_evidence)
+            .chain(self.pointing(intent, &T.evidence_of))
             .map(|node| EvidenceView {
                 iri: node.clone(),
                 description: self.text(node, &T.evidence_description),
@@ -1480,6 +1497,7 @@ impl DomainModel {
                 run: self.string(node, &T.evidence_run),
                 tool: self.string(node, &T.evidence_tool),
                 rules: self.strings(node, &T.evidence_rule),
+                pack: vocab::pack_of(node),
             })
             .collect()
     }

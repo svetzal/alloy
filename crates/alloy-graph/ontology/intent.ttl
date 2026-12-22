@@ -89,6 +89,12 @@ i:requiresEvidence a rdf:Property ;
     rdfs:domain i:Intent ;
     rdfs:range i:EvidenceRequirement .
 
+i:evidenceOf a rdf:Property ;
+    rdfs:label "evidence of" ;
+    rdfs:comment "The general intent that a check of a language pack is evidence of. The pack states it, so a language is added without a change to the intent. It is no part of what the intent asks: what the intent itself asks for is i:requiresEvidence." ;
+    rdfs:domain i:EvidenceRequirement ;
+    rdfs:range i:Intent .
+
 i:hasExample a rdf:Property ;
     rdfs:label "has example" ;
     rdfs:domain i:Intent ;

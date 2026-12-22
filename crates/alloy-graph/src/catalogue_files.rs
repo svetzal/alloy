@@ -11,6 +11,7 @@ use crate::{
     domain::{ClaimKind, T},
     edit::Draft,
     error::Error,
+    pack_files::{Known, written_by_hand},
     projection::{self, CatalogueFile, Reason},
     record_text::{self, Content, EDITED_RELATIONS, Entry},
     statement::Statement,
@@ -118,6 +119,23 @@ pub(crate) fn homeless(statement: &Statement) -> Error {
     })
 }
 
+/// Refuse an edit of what a language pack says. People write those files by
+/// hand.
+pub(crate) fn refuse_packs(draft: &Draft) -> Result<(), Error> {
+    let of_pack = |statement: &Statement| {
+        vocab::pack_of(&statement.subject).or_else(|| match &statement.object {
+            Term::NamedNode(evidence) if statement.predicate == T.requires_evidence => {
+                vocab::pack_of(evidence)
+            }
+            _ => None,
+        })
+    };
+    match draft.adds().iter().chain(draft.removes()).find_map(of_pack) {
+        Some(pack) => Err(written_by_hand(&pack)),
+        None => Ok(()),
+    }
+}
+
 /// The statements that a file makes, and those about the categories it names.
 fn statements(
     file: &CatalogueFile,
@@ -139,7 +157,7 @@ fn statements(
             })
             .collect()
     };
-    let quads = file.project(text)?.quads;
+    let quads = file.project(text, &Known::default())?.quads;
     Ok((of(&quads, &graph), of(&quads, &concepts)))
 }
 
@@ -383,6 +401,7 @@ fn plan_file(
                 .collect();
             record_text::edited(text, &before, &after)
         }
+        CatalogueFile::Pack(pack) => return Err(written_by_hand(pack)),
     }
     .map_err(|why| Error::Command(format!("{path} was not changed: {why}. Edit it by hand.")))?;
     let wanted: Vec<Statement> =
