@@ -13,7 +13,7 @@ use alloy_graph::{
     DomainModel,
     domain::{
         ClaimKind, EvidenceView, IntentFlags, IntentIssue, IntentRef, IntentRow, IntentView,
-        Origin, ReasonCard, Status, Text,
+        NamedCheck, Origin, ReasonCard, Status, Text,
         commands::{Command, IntentField},
         new_intent::EvidenceInput,
         status_words,
@@ -305,8 +305,12 @@ fn evidence_card(
     let description = evidence.description.as_ref();
     molecules::card(ui, p, |ui| {
         atoms::body(ui, description.map_or("No description recorded.", |text| &text.value));
-        if let Some(run) = &evidence.run {
-            atoms::muted(ui, &format!("Checked by {run}"), p);
+        match evidence.check() {
+            Some(NamedCheck::Program(run)) => atoms::muted(ui, &format!("Checked by {run}"), p),
+            Some(NamedCheck::Lint { tool, rules }) => {
+                atoms::muted(ui, &format!("Checked by rules of {tool}: {}", rules.join(", ")), p);
+            }
+            None => {}
         }
         layouts::compact_cluster(ui, |ui| {
             match evidence.required {

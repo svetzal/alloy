@@ -320,6 +320,52 @@ fn an_edit_of_any_of_the_six_fields_or_the_scope_changes_what_the_intent_asks() 
     }
 }
 
+/// The records of codebases hold these fingerprints. If one of them changes, every
+/// check that was ever recorded of such an intent stops counting.
+#[test]
+fn what_an_intent_asks_has_the_fingerprint_it_always_had() {
+    let model = World::new().model();
+    for (key, fingerprint) in [
+        (
+            GENERAL,
+            "sha256:a3dd6c2a84f7dd8c8a3835a1a95b77cfb68b9196f41641c40ec9dd833a1866d1",
+        ),
+        (RUST, "sha256:17063eb785d3a0aa9e27110f418b60602d889f7dc4cc3908cb337c18986a71d4"),
+    ] {
+        assert_eq!(model.intent_fingerprint(&intent(key)).as_deref(), Some(fingerprint), "{key}");
+    }
+}
+
+#[test]
+fn the_linter_and_each_of_its_rules_are_part_of_what_an_intent_asks() {
+    let run = "run = \"checks/rust/core-has-no-io.py\"";
+    let lint = "tool = \"clippy\", rules = [\"unwrap_used\", \"panic\"]";
+    let changed = StandingKind::IntentChanged {
+        earlier: Some(Outcome::BorneOut),
+    };
+    assert_eq!(stands_after_edit(RUST, run, lint), changed);
+    for (from, to, kind) in [
+        ("\"panic\"", "\"todo\"", changed),
+        ("\"panic\"", "\"panic\", \"todo\"", changed),
+        (", \"panic\"", "", changed),
+        ("clippy", "dylint", changed),
+        // The order of the rules says nothing.
+        (
+            "\"unwrap_used\", \"panic\"",
+            "\"panic\", \"unwrap_used\"",
+            StandingKind::HeldUnrecorded,
+        ),
+    ] {
+        let mut world = World::new();
+        world.rewrite(RUST, |record| record.replacen(run, lint, 1));
+        world.reopen();
+        world.apply(looked(RUST, Outcome::BorneOut, 4));
+        world.rewrite(RUST, |record| record.replacen(from, to, 1));
+        world.reopen();
+        assert_eq!(world.standing(RUST).kind, kind, "{from} to {to}");
+    }
+}
+
 #[test]
 fn an_edit_of_anything_else_in_the_record_does_not_change_what_the_intent_asks() {
     for (key, from, to) in [

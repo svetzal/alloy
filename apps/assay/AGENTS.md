@@ -24,6 +24,9 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 - What makes a catalogue sound is for `alloy_graph::catalogue` to say. `validate`
   finds the catalogue and prints. It reads the files on disk when no commit is
   named, unlike every other command, because an editor asks before the commit.
+- **A check is a program of the catalogue, or rules of a linter.** The library says
+  which. `src/lint.rs` answers the second kind from the settings of the codebase. It
+  never runs a linter and never builds the code.
 - **The exit code is decided here**, from the verdicts of the run. A check that
   found no fault gave a verdict. One that failed did not. The records hold both
   as "could not tell", so only the run itself can tell them apart.
@@ -34,6 +37,8 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 | --- | --- |
 | `src/cli.rs` | Commands, options and help |
 | `src/checks.rs` | Which checks run, and what their answers mean |
+| `src/lint.rs` | Reads the files with the settings of a linter, and hands their texts on |
+| `src/lint/clippy.rs` | What the settings of Clippy say about a rule, from texts alone |
 | `src/process.rs` | One program, its time limit and its output |
 | `src/commands/` | One module for each command, or for a few of one kind |
 | `src/commands/check/text.rs` | What `assay check` says to a person, from plain data |
@@ -50,6 +55,13 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 - **An error says what to do next.**
 - **Never say "held" when a check only found no fault.** Say that nothing was found
   wrong, and keep a check that gave no verdict apart from both.
+- **Settings never show that the code holds an intent.** A lint check finds a fault
+  or no fault. It never says "held".
+- **A rule counts only when a manifest sets it by name.** Which rules a group holds
+  changes with the version of Clippy, so a group is not read.
+- **Another linter is one module in `src/lint/` and one arm in `Linters::look`.** The
+  module decides on texts. Which files there are comes from
+  `alloy_graph::ecosystems::files_named`, and never from a walk of its own.
 - **What a check leaves for a person to judge is shown and not recorded.** It stays in
   `Found` in `src/checks.rs`, beside the report that the library records. Recording it
   needs new vocabulary, which Stacey Vetzal has to approve.

@@ -43,7 +43,7 @@ pub(crate) fn folders_of_key(key: &str) -> Vec<&str> {
 impl EvidenceView {
     /// True when this is a check for one of these ecosystems.
     pub fn runs_in(&self, ecosystems: &BTreeSet<String>) -> bool {
-        self.run.is_some()
+        self.check().is_some()
             && self.language.as_ref().is_some_and(|language| ecosystems.contains(language))
     }
 }
@@ -54,7 +54,7 @@ impl DomainModel {
         self.intent_rows
             .iter()
             .flat_map(|row| self.evidence(&row.iri))
-            .filter(|evidence| evidence.run.is_some())
+            .filter(|evidence| evidence.check().is_some())
             .filter_map(|evidence| evidence.language)
             .collect()
     }

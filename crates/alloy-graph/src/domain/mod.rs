@@ -13,6 +13,7 @@ pub mod codebase;
 pub mod commands;
 pub mod describe;
 mod guidance;
+mod named_check;
 pub mod new_intent;
 pub mod resolve;
 pub mod shared;
@@ -29,7 +30,8 @@ pub use codebase::{
     ObservationView, Outcome, Standing, StandingGroup, StandingKind, StandingState,
 };
 use describe::Sentence;
-pub use guidance::{Guidance, Guide};
+pub use guidance::{Guidance, Guide, LintRules};
+pub use named_check::NamedCheck;
 use oxigraph::model::{NamedNode, Term};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -67,6 +69,8 @@ pub(crate) struct Terms {
     pub evidence_required: NamedNode,
     pub evidence_language: NamedNode,
     pub evidence_run: NamedNode,
+    pub evidence_tool: NamedNode,
+    pub evidence_rule: NamedNode,
     pub example_language: NamedNode,
     pub example_good: NamedNode,
     pub example_bad: NamedNode,
@@ -150,6 +154,8 @@ pub(crate) static T: LazyLock<Terms> = LazyLock::new(|| Terms {
     evidence_required: vocab::i("evidenceRequired"),
     evidence_language: vocab::i("evidenceLanguage"),
     evidence_run: vocab::i("evidenceRun"),
+    evidence_tool: vocab::i("evidenceTool"),
+    evidence_rule: vocab::i("evidenceRule"),
     example_language: vocab::i("exampleLanguage"),
     example_good: vocab::i("exampleGood"),
     example_bad: vocab::i("exampleBad"),
@@ -408,8 +414,13 @@ pub struct EvidenceView {
     pub required: Option<bool>,
     /// The language the evidence applies to.
     pub language: Option<String>,
-    /// The check that produces it.
+    /// The program of the catalogue that produces it. [`Self::check`] says what
+    /// the check is, if there is one.
     pub run: Option<String>,
+    /// The linter whose rules look for it.
+    pub tool: Option<String>,
+    /// The names of those rules, sorted.
+    pub rules: Vec<String>,
 }
 
 /// Good and bad examples in one language.
@@ -1151,6 +1162,19 @@ impl DomainModel {
         self.literal(subject, predicate).map(|(value, _)| value.to_owned())
     }
 
+    /// Every text of a property, sorted, because the store keeps no order.
+    fn strings(&self, subject: &NamedNode, predicate: &NamedNode) -> Vec<String> {
+        let mut texts: Vec<String> = self
+            .objects(subject, predicate)
+            .filter_map(|fact| match &fact.object {
+                Term::Literal(literal) => Some(literal.value().to_owned()),
+                _ => None,
+            })
+            .collect();
+        texts.sort();
+        texts
+    }
+
     /// The subjects that point at `object` with `predicate`.
     pub(crate) fn pointing<'a>(
         &'a self,
@@ -1454,6 +1478,8 @@ impl DomainModel {
                     .and_then(|(value, _)| value.parse().ok()),
                 language: self.string(node, &T.evidence_language),
                 run: self.string(node, &T.evidence_run),
+                tool: self.string(node, &T.evidence_tool),
+                rules: self.strings(node, &T.evidence_rule),
             })
             .collect()
     }

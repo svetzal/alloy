@@ -84,6 +84,17 @@ pub fn of_all(projects: &[Project]) -> BTreeSet<String> {
     projects.iter().flat_map(|project| &project.ecosystems).cloned().collect()
 }
 
+/// Every file with this name in the folders of a codebase that are entered to
+/// look for projects, by its path from the root and in order of folder.
+///
+/// It is for a check that reads files of a codebase, so that it sees the folders
+/// that everything else does. What `leave_out` names is entered: that keeps
+/// projects from being looked for there, and hides nothing from a check.
+pub fn files_named(codebase: &Path, name: &str) -> Result<Vec<PathBuf>, Error> {
+    let root = codebase.canonicalize().map_err(|error| Error::io(codebase, error))?;
+    Ok(Files::of(&root, BTreeSet::new()).named(name))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Ecosystem {

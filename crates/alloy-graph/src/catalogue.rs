@@ -343,7 +343,7 @@ fn look_at(
         checks: read
             .iter()
             .flat_map(|(_, record)| &record.evidence)
-            .filter(|entry| entry.run.is_some())
+            .filter(|entry| entry.check().is_some())
             .count(),
         ecosystems: declared.map_or(0, |declared| declared.names.len()),
         problems: found
@@ -517,9 +517,19 @@ fn evidence_faults(
                 faults.push(missing(field(name), format!("Add {name} = \"TEXT\" to the entry.")));
             }
         }
-        let Evidence { language, run, .. } = entry;
-        if language.is_none() && run.is_none() {
+        let Evidence {
+            language,
+            run,
+            tool,
+            rules,
+            ..
+        } = entry;
+        let names_lint = tool.is_some() || rules.is_some();
+        if language.is_none() && run.is_none() && !names_lint {
             continue;
+        }
+        if names_lint {
+            faults.extend(lint_faults(entry, field));
         }
         match run {
             Some(run) if !run.trim().is_empty() => {
@@ -527,10 +537,11 @@ fn evidence_faults(
                     check_fault(run).map(|(what, fix)| Fault::in_field(field("run"), what, fix)),
                 );
             }
+            None if names_lint => {}
             _ => faults.push(Fault::in_field(
                 field("run"),
                 "The entry has a language and names no check to run.",
-                "Add run = \"checks/LANGUAGE/NAME\", or take the language out.",
+                "Add run = \"checks/LANGUAGE/NAME\", or add tool = \"LINTER\" and rules = [\"RULE\"], or take the language out.",
             )),
         }
         match (language, declared) {
@@ -550,6 +561,42 @@ fn evidence_faults(
                 "Add language = \"NAME\", with the name of an ecosystem.",
             )),
         }
+    }
+    faults
+}
+
+/// What is wrong with the linter and the rules that an entry names. `field`
+/// gives the full name of a field of the entry.
+fn lint_faults(entry: &Evidence, field: impl Fn(&str) -> String) -> Vec<Fault> {
+    let mut faults = vec![];
+    if entry.run.is_some() {
+        faults.push(Fault::in_field(
+            field("run"),
+            "The entry names a check to run and a linter too, and an entry is one check.",
+            "Keep run here, and put tool and rules in an entry of their own.",
+        ));
+    }
+    if is_blank(entry.tool.as_ref()) {
+        faults.push(Fault::in_field(
+            field("tool"),
+            "The entry has rules and does not name the linter that has them.",
+            "Add tool = \"LINTER\", such as clippy, or take the rules out.",
+        ));
+    }
+    let rules = entry.rules.as_deref().unwrap_or_default();
+    if rules.is_empty() {
+        faults.push(Fault::in_field(
+            field("rules"),
+            "The entry names a linter and none of its rules.",
+            "Add rules = [\"RULE\"], with the rules that look for what the entry says, or take the tool out.",
+        ));
+    }
+    for (index, _) in rules.iter().enumerate().filter(|(_, rule)| rule.trim().is_empty()) {
+        faults.push(Fault::in_field(
+            format!("{}[{}]", field("rules"), index + 1),
+            "The rule has no name.",
+            "Write the name of a rule, or take the entry of the list out.",
+        ));
     }
     faults
 }

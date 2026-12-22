@@ -1257,6 +1257,28 @@ mod catalogue_edits {
     }
 
     #[test]
+    fn the_rules_of_a_linter_are_shown_and_stay_when_the_words_change() {
+        let world = World::new();
+        let rules =
+            "language = \"rust\", tool = \"clippy\", rules = [\"unwrap_used\", \"panic\"] }";
+        world.teach(
+            "another/first",
+            &format!(
+                "title = \"First\"\nevidence = [{{ type = \"lint\", description = \"Nothing panics.\", {rules}]\n"
+            ),
+        );
+        let mut window = world.window_on_the_catalogue();
+        window.open_intent("First");
+        window.expect("Checked by rules of clippy: panic, unwrap_used");
+        window.click("Edit");
+        window.fill(Role::MultilineTextInput, "What must be shown", "Nothing stops it.");
+        window.click("Change the evidence");
+        window.save("Save 1 change");
+        let saved = world.intent("another/first");
+        assert!(saved.contains(&format!("\"Nothing stops it.\", {rules}")), "{saved}");
+    }
+
+    #[test]
     fn what_cannot_be_saved_is_said_before_anyone_tries() {
         let world = World::new();
         let before = world.intent(GENERAL_FILE);

@@ -324,6 +324,25 @@ Do not bring these in. If one now seems right, ask for the decision to be change
 }
 
 #[test]
+fn the_rules_of_a_linter_are_in_the_details_and_change_nothing_else() {
+    let world = World::written();
+    let before = (world.file("AGENTS.md"), world.file(DETAILS));
+    let judged = "Test doubles implement our own traits.";
+    let record = fs::read_to_string(world.catalogue().join(format!("intents/{FAKES}.toml")))
+        .unwrap()
+        .replace(
+            &format!("\"{judged}\" }}"),
+            &format!("\"{judged}\", language = \"rust\", tool = \"clippy\", rules = [\"unwrap_used\", \"panic\"] }}"),
+        );
+    world.teach(FAKES, &record);
+    world.ok(&["write", "--apply"]);
+    assert_eq!(world.file("AGENTS.md"), before.0);
+    let line = format!("- How it is judged: {judged}\n");
+    let rules = "- Rules of clippy that carry it: `panic`, `unwrap_used`.\n";
+    assert_eq!(world.file(DETAILS), before.1.replace(&line, &format!("{line}{rules}")));
+}
+
+#[test]
 fn a_reason_that_intents_share_is_written_like_one_in_their_own_words() {
     let world = World::written();
     let before = (world.file("AGENTS.md"), world.file(DETAILS));

@@ -9,7 +9,7 @@ mod common;
 use alloy_graph::{
     DomainModel, Draft, GraphStore, Inputs,
     domain::{
-        ClaimKind, Decision, Guidance, Guide, Outcome,
+        ClaimKind, Decision, Guidance, Guide, LintRules, Outcome,
         commands::{Command, stage},
     },
     vocab::{self, Kind},
@@ -194,6 +194,30 @@ good = "def good(): ..."
     assert_eq!(guide.evidence, ["A person reads it.", "A Rust check."]);
     assert_eq!(guide.examples.len(), 1);
     assert_eq!(guide.examples[0].good.as_deref(), Some("fn good() {}"));
+}
+
+#[test]
+fn the_rules_of_a_linter_are_given_for_the_ecosystems_of_the_codebase() {
+    let world = World::new(&[(
+        "team/a",
+        &titled(
+            "Adopted",
+            r#"
+evidence = [
+  { description = "Nothing panics.", language = "rust", tool = "clippy", rules = ["unwrap_used", "panic"] },
+  { description = "Nothing prints.", language = "elixir", tool = "credo", rules = ["IoInspect"] },
+  { description = "A Rust check.", language = "rust", run = "checks/a" },
+]"#,
+        ),
+    )]);
+    world.adopt(&["team/a"]);
+    let guide = &world.guidance(&["rust"]).adopted[0];
+    assert_eq!(guide.evidence, ["Nothing panics.", "A Rust check."]);
+    let clippy = LintRules {
+        tool: "clippy".into(),
+        rules: vec!["panic".into(), "unwrap_used".into()],
+    };
+    assert_eq!(guide.lints, [clippy]);
 }
 
 #[test]

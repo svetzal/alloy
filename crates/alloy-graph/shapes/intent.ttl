@@ -220,13 +220,20 @@ shape:EvidenceRequirement a sh:NodeShape ;
     sh:property [ sh:path i:evidenceDescription ; sh:minCount 1 ; sh:maxCount 1 ; sh:node shape:Text ] ;
     sh:property [ sh:path i:evidenceRequired ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:boolean ] ;
     sh:property [ sh:path i:evidenceLanguage ; sh:maxCount 1 ; sh:node shape:Text ] ;
-    sh:property [ sh:path i:evidenceRun ; sh:maxCount 1 ; sh:node shape:Text ] .
+    sh:property [ sh:path i:evidenceRun ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:evidenceTool ; sh:maxCount 1 ; sh:node shape:Text ] ;
+    sh:property [ sh:path i:evidenceRule ; sh:node shape:Text ] .
 
 shape:CheckThatRuns a sh:NodeShape ;
-    sh:targetSubjectsOf i:evidenceRun , i:evidenceLanguage ;
-    sh:message "A check names both the validator it runs and the language it reads." ;
-    sh:property [ sh:path i:evidenceRun ; sh:minCount 1 ] ;
-    sh:property [ sh:path i:evidenceLanguage ; sh:minCount 1 ] .
+    sh:targetSubjectsOf i:evidenceRun , i:evidenceTool , i:evidenceRule , i:evidenceLanguage ;
+    sh:message "A check names the language it reads, and either the validator it runs or a linter with its rules." ;
+    sh:property [ sh:path i:evidenceLanguage ; sh:minCount 1 ] ;
+    sh:or ( [ sh:property [ sh:path i:evidenceRun ; sh:minCount 1 ] ;
+              sh:property [ sh:path i:evidenceTool ; sh:maxCount 0 ] ;
+              sh:property [ sh:path i:evidenceRule ; sh:maxCount 0 ] ]
+            [ sh:property [ sh:path i:evidenceRun ; sh:maxCount 0 ] ;
+              sh:property [ sh:path i:evidenceTool ; sh:minCount 1 ] ;
+              sh:property [ sh:path i:evidenceRule ; sh:minCount 1 ] ] ) .
 
 shape:Source a sh:NodeShape ;
     sh:targetClass i:Source ;

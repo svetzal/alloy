@@ -236,6 +236,41 @@ fn what_the_codebase_ignores_says_nothing_with_or_without_git() {
     assert_eq!(told(DECLARED, &around.path().join("code")).unwrap(), ["web: elixir"]);
 }
 
+#[test]
+fn files_of_a_name_are_found_in_the_folders_that_are_entered() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        &[
+            ("Cargo.toml", ""),
+            ("crates/b/Cargo.toml", ""),
+            ("crates/a/Cargo.toml", ""),
+            ("crates/a/Cargo.toml.orig", ""),
+            // A folder can have the name.
+            ("odd/Cargo.toml/x", ""),
+            ("target/package/x/Cargo.toml", ""),
+            ("tests/fixtures/app/Cargo.toml", ""),
+            (".gitignore", "scratch\n"),
+            ("scratch/Cargo.toml", ""),
+            // This keeps projects from being looked for, and hides no file.
+            (ecosystems::SETTINGS, "leave_out = ['prototypes']"),
+            ("prototypes/Cargo.toml", ""),
+        ],
+    );
+    let found = ecosystems::files_named(root.path(), "Cargo.toml").unwrap();
+    let expected = [
+        "Cargo.toml",
+        "crates/a/Cargo.toml",
+        "crates/b/Cargo.toml",
+        "prototypes/Cargo.toml",
+    ];
+    assert_eq!(found, expected.map(std::path::PathBuf::from));
+    assert!(matches!(
+        ecosystems::files_named(&root.path().join("nowhere"), "x"),
+        Err(Error::Io { .. })
+    ));
+}
+
 /// The projects of one codebase with these settings.
 fn settled(settings: &str) -> Result<Vec<String>, String> {
     let root = tempfile::tempdir().unwrap();

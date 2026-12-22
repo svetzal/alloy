@@ -10,7 +10,7 @@
 use crate::{
     catalogue::Fault,
     claim_files,
-    domain::ClaimKind,
+    domain::{ClaimKind, NamedCheck},
     error::Error,
     vocab::{self, Kind},
 };
@@ -151,6 +151,21 @@ pub(crate) struct Evidence {
     required: Option<bool>,
     pub(crate) language: Option<String>,
     pub(crate) run: Option<String>,
+    /// The linter whose rules look for what the entry says.
+    pub(crate) tool: Option<String>,
+    /// The names of those rules.
+    pub(crate) rules: Option<Vec<String>>,
+}
+
+impl Evidence {
+    /// The check that the entry names, when it names one.
+    pub(crate) fn check(&self) -> Option<NamedCheck<'_>> {
+        NamedCheck::of(
+            self.run.as_deref(),
+            self.tool.as_deref(),
+            self.rules.as_deref().unwrap_or_default(),
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -591,6 +606,10 @@ pub(crate) fn project(key: &str, record: &Record) -> Projected {
         }
         out.text(&node, vocab::i("evidenceLanguage"), evidence.language.as_ref());
         out.text(&node, vocab::i("evidenceRun"), evidence.run.as_ref());
+        out.text(&node, vocab::i("evidenceTool"), evidence.tool.as_ref());
+        for rule in evidence.rules.iter().flatten() {
+            out.text(&node, vocab::i("evidenceRule"), Some(rule));
+        }
         out.add(&intent, vocab::i("requiresEvidence"), node);
     }
 

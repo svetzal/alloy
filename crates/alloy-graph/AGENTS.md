@@ -174,7 +174,8 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
   threat, expectation, strategy, evidence, tradeoff) and the scope count, on the
   shared intent and on the codebase's own. The library reads it this way: of a
   claim the kind and the text count, and of an evidence requirement its type,
-  description, required flag, language and run. `covered` in `domain/asked.rs`
+  description, required flag, language, run, tool and rules. The last two came with
+  those fields, which she approved, because they are what the intent asks. `covered` in `domain/asked.rs`
   lists the properties that count. Keep it a list of what counts, never of what
   is left out, and do not add to it without asking.
 - She decided that a pure rewording does not count as "Intent changed", because
@@ -218,8 +219,13 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
   and its note, like a check that gave no verdict (`Verdict::NoVerdict`). The
   records do not say which of the two it was, so a standing cannot either. Do
   not guess it from the measures or from the words of a note.
-- This library runs no checks and knows nothing of processes, caches or command
-  lines. That is the work of `apps/assay/` and `crates/alloy-workbench/`.
+- A piece of evidence is a check when it names a program (`run`), or a linter and
+  its rules (`tool` and `rules`). `EvidenceView::check` says so, and
+  `domain/named_check.rs` is the one place that decides it. Never decide it from the
+  type of the evidence, because a type can be any word, or from `run` alone.
+- The rules of a linter have no order in the graph. Compare and show them sorted.
+- This library runs no checks and knows nothing of processes, caches, command
+  lines or the settings of a linter. That is the work of `apps/assay/` and `crates/alloy-workbench/`.
 
 ### Which intents are for a codebase
 
@@ -231,7 +237,9 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
 - The outermost folder with an ecosystem stands for it in everything below it. An
   inner folder is a project only when it adds an ecosystem, and `Project::checked`
   has only those it adds.
-- Which folders are entered is decided in `ecosystems/files.rs` and nowhere else.
+- Which folders are entered is decided in `ecosystems/files.rs` and nowhere else. A
+  check that reads files of the codebase itself gets them from
+  `ecosystems::files_named`. Do not write another walk.
   The answer depends on the files of the codebase alone: never on git being there or
   on what a person set for themselves.
 - `DomainModel::intents_for` is the one rule for "for this codebase": the intents for
@@ -256,14 +264,16 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
 - Only what is closed in code is checked against a list: the statuses and the
   relation types. A category and a type of evidence are open.
 - An `id` can recur in another folder, because the key is what names an intent.
-- It looks at what a check is, and runs none.
+- It looks at what a check is, and runs none. It does not know which linters `assay`
+  can read, or which rules a linter has.
 
 ### What is guidance
 
 - `DomainModel::guidance` says which of a codebase's decisions are guidance for
   whoever changes its code, and what there is to say about each: what it adopted
   and what it decided against. What was put off and what nobody decided about are
-  left out. So is everything a check found: the types have no place for it.
+  left out. So is everything a check found: the types have no place for it. The rules
+  of a linter that an intent names are guidance, for the ecosystems of the codebase.
 - An adopted intent that another adopted one specializes is left out, because
   that one stands for it, but only where that one applies too: on the same paths,
   and in each project that the one left out is for. What the codebase itself said
@@ -337,7 +347,8 @@ threat = { claim = "comprehension/purpose" } # or it rests on this claim file
   new record, `check` for recording what checks found, `resolve` for settling "next
   after" pointers, `without_record` for the intents that are for a codebase and
   that nothing is recorded about, and `guidance` for what was decided, as guidance
-  for whoever changes the code.
+  for whoever changes the code, and `named_check` for what makes a piece of evidence a
+  check.
 - `tests/fixtures/atlas/` is a small catalogue with one broken record.
   `tests/fixtures/repo/` is a repository with an intent that changed after it
   was checked, a drifted intent that is scoped to one path, one held and not

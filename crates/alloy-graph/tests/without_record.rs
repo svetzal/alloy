@@ -172,6 +172,27 @@ fn a_check_counts_only_for_an_ecosystem_of_the_codebase() {
 }
 
 #[test]
+fn rules_of_a_linter_are_a_check_whatever_the_entry_calls_itself() {
+    let entry = |kind: &str, more: &str| {
+        format!("evidence = [{{ type = \"{kind}\", language = \"rust\", {more} }}]")
+    };
+    let model = model_of(&[
+        ("team/a", &entry("odd-word", "tool = \"clippy\", rules = [\"panic\"]")),
+        ("team/b", &entry("lint", "tool = \"clippy\"")),
+        ("team/c", &entry("lint", "rules = [\"panic\"]")),
+    ]);
+    assert_eq!(
+        told(&model.without_record(&[project("", &["rust"])])),
+        [
+            ("team/b".to_owned(), NoRecordReason::NoCheck),
+            ("team/c".into(), NoRecordReason::NoCheck),
+            ("team/a".into(), NoRecordReason::NoResult),
+        ]
+    );
+    assert_eq!(model.checked_languages(), BTreeSet::from(["rust".to_owned()]));
+}
+
+#[test]
 fn an_intent_with_a_decision_or_an_observation_is_not_without_a_record() {
     // The fixture repository has a record about every intent of its catalogue.
     let model = model(&common::atlas(), &fixture_repo());

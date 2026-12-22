@@ -14,8 +14,8 @@ fn sentence(text: &str) -> String {
     close(&one_line(text))
 }
 
-fn quoted(paths: &[String]) -> String {
-    paths.iter().map(|path| format!("`{path}`")).collect::<Vec<_>>().join(", ")
+fn quoted(names: &[String]) -> String {
+    names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
 }
 
 /// How to write the guidance again.
@@ -131,6 +131,9 @@ fn adopted(guide: &Guide) -> Vec<String> {
     list.extend(items("What it costs", &guide.costs));
     list.extend(items("What we expect here", &guide.expectations));
     list.extend(items("How it is judged", &guide.evidence));
+    list.extend(guide.lints.iter().map(|lint| {
+        format!("- Rules of {} that carry it: {}.", one_line(&lint.tool), quoted(&lint.rules))
+    }));
     list.extend(
         guide
             .stands_for
@@ -176,7 +179,7 @@ fn fenced(language: &str, code: &str) -> String {
 mod tests {
     use super::*;
     use alloy_graph::{
-        domain::ExampleView,
+        domain::{ExampleView, LintRules},
         vocab::{self, Kind},
     };
 
@@ -192,6 +195,7 @@ mod tests {
             expectations: vec![],
             paths: vec![],
             evidence: vec![],
+            lints: vec![],
             examples: vec![],
             stands_for: vec![],
         }
@@ -246,6 +250,27 @@ mod tests {
                 "### C"
             ]
         );
+    }
+
+    #[test]
+    fn the_rules_of_a_linter_are_named_after_what_they_look_for() {
+        let judged = Guide {
+            evidence: vec!["Nothing panics".into()],
+            lints: vec![LintRules {
+                tool: "clippy".into(),
+                rules: vec!["panic".into(), "unwrap_used".into()],
+            }],
+            ..guide("A", None)
+        };
+        let text = adopted(&judged).join("\n");
+        assert!(
+            text.contains(
+                "- How it is judged: Nothing panics.\n- Rules of clippy that carry it: `panic`, `unwrap_used`.\n- In the catalogue"
+            ),
+            "{text}"
+        );
+        // It is not in the line that every session reads.
+        assert!(!adopted_line(&judged).contains("clippy"));
     }
 
     #[test]

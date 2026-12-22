@@ -1086,6 +1086,157 @@ VERDICT"#,
     );
 }
 
+/// Add an intent for Rust that asks for these rules of a linter.
+fn teach_rules(world: &World, name: &str, tool: &str, rules: &[&str]) {
+    let evidence = format!(
+        "evidence = [{{ type = \"lint\", language = \"rust\", tool = \"{tool}\", rules = {rules:?}, description = \"Nothing stops the process.\", required = true }}]"
+    );
+    world.teach(&[(&format!("team/rust/{name}"), &evidence)]);
+}
+
+#[test]
+fn rules_of_a_linter_are_looked_for_in_the_settings_and_recorded_like_any_check() {
+    let world = World::described();
+    teach_rules(&world, "lint", "clippy", &["unwrap_used", "panic"]);
+    world.ok(&["adopt", "lint", "--apply"]);
+    world.write("Cargo.toml", "[package]\n[lints.clippy]\nunwrap_used = \"allow\"\n");
+    let (code, report) = world.json(&["check", "lint", "--apply"]);
+    let lint = entry(&report, "team/rust/lint");
+    assert_eq!((code, &lint["group"]), (1, &"adopted_not_held".into()));
+    assert_eq!(
+        lint["observation"]["note"],
+        "Cargo.toml switches off unwrap_used with \"allow\". Change that to \"warn\" or \"deny\". Cargo.toml does not set panic. Add panic = \"warn\" under [lints.clippy]."
+    );
+    assert_eq!(
+        lint["observation"]["findings"],
+        serde_json::json!([
+            {"kind": "rule not set", "value": "panic", "path": "Cargo.toml", "line": null, "detail": null},
+            {"kind": "allowed rule", "value": "unwrap_used", "path": "Cargo.toml", "line": 3, "detail": null},
+        ])
+    );
+
+    world.write(
+        "Cargo.toml",
+        "[package]\n[lints.clippy]\nunwrap_used = \"warn\"\npanic = \"deny\"\n",
+    );
+    let judged = |world: &World| {
+        let (code, report) = world.json(&["check", "lint", "--apply"]);
+        let lint = entry(&report, "team/rust/lint");
+        assert_eq!((code, &lint["group"]), (0, &"adopted_could_not_tell".into()));
+        assert_eq!(lint["gave_verdict"], true);
+        lint["to_judge"].clone()
+    };
+    assert!(
+        judged(&world)[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Does something run Clippy"),
+    );
+    world.write(".github/workflows/ci.yml", "steps:\n  - run: cargo clippy\n");
+    assert_eq!(
+        judged(&world)[0]["locations"],
+        serde_json::json!([{"path": ".github/workflows/ci.yml", "line": 2}])
+    );
+    world.write(".hone-gates.json", "{\"command\": \"cargo clippy -- -D warnings\"}");
+    assert_eq!(judged(&world), serde_json::json!([]));
+}
+
+#[test]
+fn the_settings_of_a_project_below_the_root_are_told_from_the_root() {
+    let world = World::described();
+    world.move_to(&["apps/price", "tools"]);
+    teach_rules(&world, "lint", "clippy", &["panic"]);
+    world.write("tools/Cargo.toml", "[package]\n[lints.clippy]\npanic = \"deny\"\n");
+    let (_, report) = world.json(&["check", "lint"]);
+    assert_eq!(
+        note(&report, "team/rust/lint"),
+        "In apps/price: apps/price/Cargo.toml does not set panic. Add panic = \"warn\" under [lints.clippy]."
+    );
+    let findings = &entry(&report, "team/rust/lint")["observation"]["findings"];
+    assert_eq!(findings[0]["path"], "apps/price/Cargo.toml");
+
+    world.write("apps/price/Cargo.toml", "[package\n");
+    let (_, report) = world.json(&["check", "lint", "--apply"]);
+    assert_eq!(entry(&report, "team/rust/lint")["gave_verdict"], false);
+    let said = note(&report, "team/rust/lint");
+    assert!(
+        said.starts_with("In apps/price: apps/price/Cargo.toml cannot be used: "),
+        "{said}"
+    );
+    let place = world.folder.path().canonicalize().unwrap();
+    assert!(!world.records().contains(place.to_str().unwrap()));
+}
+
+#[test]
+fn a_codebase_with_no_package_has_no_settings_to_look_at() {
+    let world = World::described();
+    world.write("Cargo.toml", "[workspace]\nmembers = []\n");
+    teach_rules(&world, "lint", "clippy", &["panic"]);
+    let (_, report) = world.json(&["check", "lint"]);
+    assert_eq!(entry(&report, "team/rust/lint")["group"], "does_not_apply");
+}
+
+#[test]
+fn a_linter_that_assay_cannot_read_gives_no_verdict() {
+    let world = World::described();
+    teach_rules(&world, "lint", "credo", &["IoInspect"]);
+    let (_, report) = world.json(&["check", "lint"]);
+    assert_eq!(entry(&report, "team/rust/lint")["gave_verdict"], false);
+    assert_eq!(
+        note(&report, "team/rust/lint"),
+        "assay cannot read the settings of 'credo'. It can read those of: clippy."
+    );
+}
+
+#[test]
+fn a_program_and_the_rules_of_a_linter_check_one_intent_together() {
+    let world = World::described();
+    let both = |program: &str| {
+        let evidence = format!(
+            "evidence = [{{ language = \"rust\", run = \"checks/{program}.sh\" }}, {{ language = \"rust\", tool = \"clippy\", rules = [\"panic\"] }}]"
+        );
+        world.teach(&[("team/rust/both", &evidence)]);
+        let (_, report) = world.json(&["check", "both"]);
+        let both = entry(&report, "team/rust/both");
+        (both["observation"]["found"].clone(), both["to_judge"].as_array().unwrap().len())
+    };
+    // The rule is not set.
+    assert_eq!(both("pass"), ("not_held".into(), 0));
+    world.write("Cargo.toml", "[package]\n[lints.clippy]\npanic = \"deny\"\n");
+    assert_eq!(both("fail"), ("not_held".into(), 0));
+    // Settings never show that the code holds the intent, so both together do
+    // not either.
+    assert_eq!(both("pass"), ("could_not_tell".into(), 1));
+}
+
+#[test]
+fn an_intent_shows_the_rules_that_check_it() {
+    let world = World::described();
+    teach_rules(&world, "lint", "clippy", &["unwrap_used", "panic"]);
+    let text = world.ok(&["show", "lint"]);
+    assert!(
+        text.contains(
+            "  Nothing stops the process.\n    Required. Checked by reading whether the settings of clippy switch on panic, unwrap_used, for rust. It runs here.\n"
+        ),
+        "{text}"
+    );
+    let (_, report) = world.json(&["show", "lint"]);
+    assert_eq!(report["version"], 1);
+    assert_eq!(
+        report["intent"]["evidence"],
+        serde_json::json!([{
+            "description": "Nothing stops the process.",
+            "kind": "Lint",
+            "required": true,
+            "language": "rust",
+            "run": null,
+            "tool": "clippy",
+            "rules": ["panic", "unwrap_used"],
+            "runs_here": true,
+        }])
+    );
+}
+
 #[test]
 fn an_intent_is_held_only_when_every_project_holds_it() {
     let world = World::described();

@@ -151,6 +151,9 @@ fn covered(predicate: &NamedNode) -> Option<Vec<&'static NamedNode>> {
             &T.evidence_required,
             &T.evidence_language,
             &T.evidence_run,
+            // The rules of a linter are what the intent asks for, by name.
+            &T.evidence_tool,
+            &T.evidence_rule,
         ])
     } else {
         None

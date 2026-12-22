@@ -71,8 +71,9 @@ writes nothing. Markers that you show in a block of code are text.
 ### The details in `.intent/guidance.md`
 
 For each adopted intent: what to do, what goes wrong otherwise, what it gives,
-what it costs, what this codebase expects, how it is judged, and the code
-examples that its catalogue record has for the ecosystems of the codebase. Then
+what it costs, what this codebase expects, how it is judged, the rules of a linter
+that carry it, and the code examples. The rules and the examples are those that its
+catalogue record has for the ecosystems of the codebase. Then
 each intent the codebase decided against, with the reason.
 
 `smelt` writes the whole file. Do not edit it.

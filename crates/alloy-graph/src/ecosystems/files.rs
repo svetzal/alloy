@@ -102,6 +102,17 @@ impl Files {
             .then_some(full)
     }
 
+    /// The files with exactly this name, by their paths from the root.
+    pub(super) fn named(&self, name: &str) -> Vec<PathBuf> {
+        self.folders
+            .iter()
+            .filter(|(_, entries)| {
+                entries.iter().any(|entry| !entry.is_folder && entry.name == name)
+            })
+            .map(|(folder, _)| folder.join(name))
+            .collect()
+    }
+
     /// True when something in this folder has a name that matches.
     pub(super) fn has(&self, folder: &Path, name: &Pattern) -> bool {
         self.entries(folder).iter().any(|entry| name.matches(&entry.name))

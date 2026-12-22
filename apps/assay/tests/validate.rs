@@ -489,6 +489,61 @@ fn a_check_that_cannot_be_run_is_reported() {
 }
 
 #[test]
+fn rules_of_a_linter_are_a_check_and_need_all_of_its_parts() {
+    let file = "intents/team/rust/checked.toml";
+    let lint = |to: &str| {
+        let catalogue = Catalogue::new();
+        catalogue.edit(file, "run = 'checks/fine.sh'", to);
+        catalogue
+    };
+    let report = lint("tool = 'clippy', rules = ['panic', 'unwrap_used']").report(&[]);
+    assert_eq!((listed(&report), &report["examined"]["checks"]), (vec![], &json!(1)));
+
+    for (to, problems) in [
+        (
+            "tool = 'clippy'",
+            &["rules: The entry names a linter and none of its rules."][..],
+        ),
+        (
+            "tool = 'clippy', rules = []",
+            &["rules: The entry names a linter and none of its rules."],
+        ),
+        (
+            "rules = ['panic']",
+            &["tool: The entry has rules and does not name the linter that has them."],
+        ),
+        (
+            "tool = ' ', rules = ['panic']",
+            &["tool: The entry has rules and does not name the linter that has them."],
+        ),
+        ("tool = 'clippy', rules = ['panic', '']", &["rules[2]: The rule has no name."]),
+        (
+            "tool = 'clippy', rules = ['panic'], run = 'checks/fine.sh'",
+            &["run: The entry names a check to run and a linter too, and an entry is one check."],
+        ),
+    ] {
+        let expected: Vec<String> =
+            problems.iter().map(|problem| format!("{file} evidence[2].{problem}")).collect();
+        assert_eq!(lint(to).problems(), expected, "{to}");
+    }
+
+    let catalogue = lint("tool = 'clippy', rules = ['panic']");
+    catalogue.edit(file, "language = 'rust', ", "");
+    assert_eq!(
+        catalogue.problems(),
+        [format!(
+            "{file} evidence[2].language: The entry names a check and no language, so the check never runs."
+        )]
+    );
+    let shape = lint("tool = 'clippy', rules = 'panic'").problems();
+    assert_eq!(shape.len(), 1, "{shape:?}");
+    assert!(
+        shape[0].starts_with(&format!("{file} evidence[2]: It cannot be read: ")),
+        "{shape:?}"
+    );
+}
+
+#[test]
 fn a_check_needs_a_language_that_is_an_ecosystem() {
     let file = "intents/team/rust/checked.toml";
     for (from, to, problem) in [

@@ -1,6 +1,9 @@
 //! Choosing the checks to run, and running them.
 //!
-//! A check is a program in the catalogue. It is run from the root of the
+//! A check is a program in the catalogue, or it names rules of a linter. What the
+//! settings of the codebase say about such rules is for [`crate::lint`].
+//!
+//! A program is run from the root of the
 //! catalogue as `<run> --workspace <folder> --config <json file>`, once for each
 //! project of the codebase that its language starts in. It answers with one JSON
 //! document on standard output and the exit code 0. Anything else means that it
@@ -8,12 +11,15 @@
 //!
 //! The places it names are relative to the folder it was given. They are
 //! reported relative to the root of the codebase.
-use crate::process::{self, Ending};
+use crate::{
+    lint::Linters,
+    process::{self, Ending},
+};
 use alloy_graph::{
     DomainModel,
     catalogue::check_program,
     domain::{
-        Decision, LeftOut,
+        Decision, LeftOut, NamedCheck,
         check::{Location, Report, Verdict, WHERE},
     },
     ecosystems::Project,
@@ -35,6 +41,27 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How a check finds its answer.
+#[derive(Debug, Clone)]
+enum How {
+    /// It is a program, by its path in the catalogue.
+    Program(String),
+    /// The settings of a linter have to switch these rules on.
+    Lint { tool: String, rules: Vec<String> },
+}
+
+impl From<NamedCheck<'_>> for How {
+    fn from(check: NamedCheck<'_>) -> Self {
+        match check {
+            NamedCheck::Program(run) => Self::Program(run.to_owned()),
+            NamedCheck::Lint { tool, rules } => Self::Lint {
+                tool: tool.to_owned(),
+                rules: rules.to_vec(),
+            },
+        }
+    }
+}
+
 /// One check to run on one project.
 #[derive(Debug, Clone)]
 pub struct Check {
@@ -42,7 +69,7 @@ pub struct Check {
     pub intent: NamedNode,
     answers: NamedNode,
     required: Option<bool>,
-    run: String,
+    how: How,
     project: Project,
 }
 
@@ -62,11 +89,11 @@ fn checks_of(model: &DomainModel, intent: &NamedNode, projects: &[Project]) -> V
     let mut checks = vec![];
     for project in projects {
         for item in evidence.iter().filter(|item| item.runs_in(&project.checked)) {
-            checks.extend(item.run.clone().map(|run| Check {
+            checks.extend(item.check().map(|check| Check {
                 intent: intent.clone(),
                 answers: item.iri.clone(),
                 required: item.required,
-                run,
+                how: check.into(),
                 project: project.clone(),
             }));
         }
@@ -86,7 +113,7 @@ fn why_no_check(model: &DomainModel, intent: &NamedNode) -> String {
         .intent(intent)
         .into_iter()
         .flat_map(|view| view.evidence)
-        .filter(|evidence| evidence.run.is_some())
+        .filter(|evidence| evidence.check().is_some())
         .filter_map(|evidence| evidence.language)
         .collect();
     if languages.is_empty() {
@@ -159,6 +186,34 @@ pub struct ToJudge {
     /// Where it is.
     #[serde(default)]
     pub locations: Vec<Location>,
+}
+
+/// What one check answered.
+#[derive(Debug, PartialEq)]
+pub struct Answered {
+    /// What it decided.
+    pub verdict: Verdict,
+    /// What it saw, in sentences.
+    pub evidence: Vec<String>,
+    /// The facts behind the verdict, by name.
+    pub signals: Map<String, Value>,
+    /// Where it saw them, from the root of the codebase.
+    pub locations: Vec<Location>,
+    /// What it leaves to a person.
+    pub to_judge: Vec<ToJudge>,
+}
+
+impl Answered {
+    /// A verdict with nothing more to say.
+    pub fn of(verdict: Verdict) -> Self {
+        Self {
+            verdict,
+            evidence: vec![],
+            signals: Map::new(),
+            locations: vec![],
+            to_judge: vec![],
+        }
+    }
 }
 
 /// What a run found about one intent: the report to record, and what is shown
@@ -320,6 +375,7 @@ impl Runner<'_> {
                 .context("the settings of a check cannot be written to a temporary folder")?;
             files.push(file);
         }
+        let linters = Linters::of(self.codebase);
         let (next, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let found = Mutex::new(vec![]);
         let workers = thread::available_parallelism().map_or(1, usize::from).min(checks.len());
@@ -331,7 +387,7 @@ impl Runner<'_> {
                         let Some((check, file)) = checks.get(index).zip(files.get(index)) else {
                             break;
                         };
-                        let one = self.one(check, file);
+                        let one = self.one(check, file, &linters);
                         if let Ok(mut found) = found.lock() {
                             found.push((index, one));
                         }
@@ -346,35 +402,28 @@ impl Runner<'_> {
         Ok(by_intent(checks, found.into_iter().map(|(_, one)| one).collect()))
     }
 
-    fn one(&self, check: &Check, settings: &Path) -> Found {
-        let report = |verdict| Report {
+    fn one(&self, check: &Check, settings: &Path, linters: &Linters) -> Found {
+        let answered = match &check.how {
+            How::Program(run) => self.answer(check, run, settings),
+            How::Lint { tool, rules } => linters.look(tool, rules, &check.project),
+        };
+        let answered = answered.unwrap_or_else(|reason| Answered::of(Verdict::NoVerdict(reason)));
+        let report = Report {
             intent: check.intent.clone(),
             answers: Some(check.answers.clone()),
             required: check.required,
-            verdict,
-            evidence: vec![],
-            signals: Map::new(),
-            locations: vec![],
+            verdict: answered.verdict,
+            evidence: answered.evidence,
+            signals: answered.signals,
+            locations: answered.locations,
         };
-        let answer =
-            self.answer(check, settings).and_then(|answer| Ok((answer.verdict()?, answer)));
-        match answer {
-            Ok((verdict, answer)) => Found::new(
-                Report {
-                    evidence: answer.evidence,
-                    signals: answer.signals,
-                    locations: answer.locations,
-                    ..report(verdict)
-                },
-                answer.to_judge,
-            ),
-            Err(reason) => Found::new(report(Verdict::NoVerdict(reason)), vec![]),
-        }
+        Found::new(report, answered.to_judge)
     }
 
-    /// Run one check and read its answer, or say why there is none.
-    fn answer(&self, check: &Check, settings: &Path) -> Result<Answer, String> {
-        let program = check_program(self.catalogue, &check.run)?;
+    /// Run a program that is a check and read its answer, or say why there is
+    /// none.
+    fn answer(&self, check: &Check, run: &str, settings: &Path) -> Result<Answered, String> {
+        let program = check_program(self.catalogue, run)?;
         let workspace = self.workspace(&check.project);
         let mut command = Command::new(program);
         command
@@ -405,10 +454,7 @@ impl Runner<'_> {
                 ));
             }
             Ending::NotStarted(error) => {
-                return Err(plain(&format!(
-                    "The check {} could not be started: {error}",
-                    check.run
-                )));
+                return Err(plain(&format!("The check {run} could not be started: {error}")));
             }
         };
         if code != Some(0) {
@@ -433,7 +479,14 @@ impl Runner<'_> {
         let mut answer: Value = serde_json::from_slice(&output).map_err(garbage)?;
         place_from_root(&mut answer, &workspace, self.codebase);
         every_text(&mut answer, &plain);
-        serde_json::from_value(answer).map_err(garbage)
+        let answer: Answer = serde_json::from_value(answer).map_err(garbage)?;
+        Ok(Answered {
+            verdict: answer.verdict()?,
+            evidence: answer.evidence,
+            signals: answer.signals,
+            locations: answer.locations,
+            to_judge: answer.to_judge,
+        })
     }
 
     /// The folder of a project, in full.

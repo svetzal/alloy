@@ -5,7 +5,8 @@
 //! types here have nowhere to put it. Intents that were put off, or that nobody
 //! decided about, ask nothing of the codebase yet, so they are left out.
 use super::{
-    ClaimKind, ClaimRef, Decision, DomainModel, EvidenceView, ExampleView, IntentView, Standing, T,
+    ClaimKind, ClaimRef, Decision, DomainModel, EvidenceView, ExampleView, IntentView, NamedCheck,
+    Standing, T,
 };
 use crate::ecosystems::{self, Project};
 use oxigraph::model::NamedNode;
@@ -13,6 +14,15 @@ use std::{
     collections::{BTreeSet, HashSet},
     path::Path,
 };
+
+/// Rules of a linter that look for what an intent asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LintRules {
+    /// The name of the linter.
+    pub tool: String,
+    /// The names of its rules, sorted.
+    pub rules: Vec<String>,
+}
 
 /// What a codebase decided about one intent, and what there is to say about it.
 /// Where the codebase has terms of its own, they are here with the shared ones.
@@ -38,6 +48,8 @@ pub struct Guide {
     pub paths: Vec<String>,
     /// What shows that it is held, in a codebase of these ecosystems.
     pub evidence: Vec<String>,
+    /// The rules of linters that carry it, in a codebase of these ecosystems.
+    pub lints: Vec<LintRules>,
     /// Examples in the languages of the codebase.
     pub examples: Vec<ExampleView>,
     /// The titles of the adopted intents that this one stands for, sorted.
@@ -96,6 +108,11 @@ impl Guide {
         let mut costs = vec![];
         add(&mut costs, view.costs.into_iter().map(|card| card.text.value));
         add(&mut costs, texts(&standing.costs));
+        let evidence: Vec<EvidenceView> = view
+            .evidence
+            .into_iter()
+            .filter(|evidence| evidence.is_for(ecosystems))
+            .collect();
         Self {
             intent: standing.intent.clone(),
             title: standing.title.clone(),
@@ -106,10 +123,18 @@ impl Guide {
             costs,
             expectations: texts(&standing.expectations).collect(),
             paths: standing.paths.clone(),
-            evidence: view
-                .evidence
+            lints: evidence
+                .iter()
+                .filter_map(|evidence| match evidence.check()? {
+                    NamedCheck::Lint { tool, rules } => Some(LintRules {
+                        tool: tool.to_owned(),
+                        rules: rules.to_vec(),
+                    }),
+                    NamedCheck::Program(_) => None,
+                })
+                .collect(),
+            evidence: evidence
                 .into_iter()
-                .filter(|evidence| evidence.is_for(ecosystems))
                 .filter_map(|evidence| Some(evidence.description?.value))
                 .collect(),
             examples: view

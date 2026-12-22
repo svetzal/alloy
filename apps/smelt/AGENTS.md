@@ -32,7 +32,8 @@ writes, exit codes and JSON. Keep it true when you change any of them.
 ## Rules
 
 - **Every line of the section costs context in every agent session.** One line
-  for each intent. What is only needed sometimes goes in the details file.
+  for each intent. What is only needed sometimes goes in the details file. The rules
+  of a linter that an intent names go there too.
 - **Name the details file as a plain path in the section**, never as an `@`
   import, which loads it every time.
 - **The same input gives the same bytes.** No date, version, revision or clock in

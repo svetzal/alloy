@@ -326,6 +326,7 @@ fn facts(model: &DomainModel) -> String {
                     piece.required,
                     piece.language.clone(),
                     piece.run.clone(),
+                    (piece.tool.clone(), piece.rules.clone()),
                 )
             })
             .collect();
@@ -542,6 +543,39 @@ fn evidence_is_added_changed_and_removed_where_the_record_has_it() {
             "-[[evidence]]",
         ]
     );
+}
+
+#[test]
+fn an_edit_keeps_the_linter_and_the_rules_of_an_entry_as_they_are_written() {
+    let lint = "tool = \"clippy\", rules = [\"unwrap_used\", \"panic\"] }";
+    let line = |description: &str| {
+        format!(
+            "{{ type = \"lint\", description = \"{description}\", language = \"rust\", {lint}, # both"
+        )
+    };
+    let mut desk = Desk::new();
+    let review = "  { type = \"review\", description = \"A person agrees.\" },";
+    desk.write(
+        SPARSE,
+        &format!("title = \"Sparse\"\nevidence = [\n{review}\n  {}\n]\n", line("Nothing panics.")),
+    );
+    let mut input = evidence("lint", "Nothing stops the process.", false);
+    input.required = None;
+    let edit = Command::EditEvidence {
+        evidence: piece(SPARSE, 2),
+        input,
+    };
+    let (was, is) = (line("Nothing panics."), line("Nothing stops the process."));
+    assert_eq!(desk.lines(SPARSE, &[edit]), [format!("-  {was}"), format!("+  {is}")]);
+    // The entry before it goes, so this one gets another number.
+    let remove = Command::RemoveEvidence {
+        intent: intent(SPARSE),
+        evidence: piece(SPARSE, 1),
+    };
+    assert_eq!(desk.lines(SPARSE, &[remove]), [format!("-{review}")]);
+    let kept = &desk.view(SPARSE).evidence[0];
+    assert_eq!(kept.tool.as_deref(), Some("clippy"));
+    assert_eq!(kept.rules, ["panic", "unwrap_used"]);
 }
 
 #[test]

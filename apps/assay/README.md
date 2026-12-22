@@ -5,7 +5,8 @@ keeps what it finds in the repository's `.intent/` folder.
 
 It works beside the code. It needs git and a checkout of the catalogue of
 intents. It uses no server, no login, no model and no network. A check that the
-catalogue holds can need more, such as Python or a compiler.
+catalogue holds can need more, such as Python or a compiler. A check that names
+[rules of a linter](#rules-of-a-linter) needs nothing more.
 
 ## Start
 
@@ -123,6 +124,56 @@ shown or recorded.
 `check --apply` records what was found in place of what was found before. It
 records nothing when the code or the catalogue changed while the checks ran.
 
+### Rules of a linter
+
+The evidence of an intent can name a program of the catalogue, with `run`. It can also
+name rules of a standard linter:
+
+```toml
+evidence = [
+  { type = "lint", language = "rust", tool = "clippy", rules = ["unwrap_used", "panic"], description = "No unwrap and no panic outside tests.", required = true },
+]
+```
+
+An entry is such a check when it has `tool` and `rules`. Its `type` can be any word.
+
+`assay` reads the settings of the codebase to see whether they switch the rules on. It
+never runs the linter and never builds the code. It can read the settings of `clippy`.
+Any other `tool` gives no verdict, and the report says which tools it can read.
+
+For `clippy`, it looks at every `Cargo.toml` with a `[package]`, in the folder of the
+project and below it, but not in the folders that are [not looked in](#projects). The
+levels of a package are those in its own `[lints.clippy]`. With `workspace = true`
+under `[lints]`, they are those in `[workspace.lints.clippy]` of the nearest workspace
+around it.
+
+A rule is on when that table sets it, by its name, to `warn`, `deny` or `forbid`. A
+name can have `-` or `_`. These are not read:
+
+- a group of rules, such as `all` or `restriction`, because which rules a group holds
+  changes with the version of Clippy. Name each rule that carries an intent
+- attributes in the source, such as `#![deny(clippy::panic)]` and `#[allow(...)]`
+- flags on a command line, and `clippy.toml`
+
+| What it sees | What it says |
+| --- | --- |
+| A package sets a rule to `allow`, or does not set it | Not held. The note says which rule in which `Cargo.toml`, and what to add |
+| Every package has every rule on | Nothing was found wrong. It never says "held", because settings do not show whether the code passes, or where the code switches a rule off |
+| There is no package | Does not apply |
+| A `Cargo.toml` cannot be read | No verdict. The reason names the file |
+
+Rules that are on do little when nothing runs the linter. So `assay` looks for a line
+with `cargo clippy` in `.github/workflows/` and `.hone-gates.json`, at the root of the
+codebase. It does not count a comment. When there is no such line, it asks a person
+whether something runs Clippy. When a rule is only at `warn`, and no such line has
+`-D warnings`, `-Dwarnings` or `--deny warnings`, it asks whether a warning stops a
+change. It reads one line at a time, so it does not see a flag on the line after. None
+of this is a fault, because the gate can be somewhere that `assay` does not look.
+
+An intent can have both kinds of check. They are put together like any two checks of
+one intent, so with rules of a linter the best answer is that nothing was found wrong.
+What [`assay.toml`](#settings) gives the check of an intent goes to its programs only.
+
 ### Projects
 
 A codebase has one or more projects. A project is a folder and what it is written
@@ -215,7 +266,7 @@ given. A check gets the same settings for every project.
 `leave_out` names folders by their path from the root. It is an error when one does
 not exist, is not inside the codebase, or is the root. It stops `assay` from
 finding projects there and nothing more: a check that runs on a project around the
-folder still reads the files in it.
+folder still reads the files in it. That covers a check of the rules of a linter.
 
 When the catalogue does not recognize what a codebase is written in, or is wrong
 about it, say so yourself:
@@ -298,7 +349,8 @@ list is 1. These are problems:
 | | An entry of `reworded` has no `intent`, `was` or `as`, or is for an intent that is not there or does not use this claim |
 | `relations` | The type is not `specializes`, `supersedes`, `serves` or `related-to`, or there is no such target |
 | | An intent specializes itself, directly or through others |
-| `evidence` | An entry has one of `language` and `run` without the other |
+| `evidence` | An entry has a `language` and no check, or a check and no `language`. A check is `run`, or `tool` with `rules` |
+| | An entry has `tool` without `rules`, `rules` without `tool`, a rule with no name, or both `run` and `tool` |
 | | `run` is not an executable file inside the catalogue |
 | `ecosystems.toml` | It is not TOML, or an ecosystem or a signature has the wrong shape. That covers a signature inside `all` too |
 | | An ecosystem implies one that is not declared, or implies itself, directly or through others |
@@ -427,7 +479,9 @@ is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`.
 `no_record` is the whole list with or without `--all`, and `null` when it is not
 known what the codebase is written in.
 `show` gives one `intent` with its reasons, its `evidence` and the `settings` of
-its check. `validate` is described below. The commands that write give what changed, with `applied` and
+its check. A piece of `evidence` has `description`, `kind`, `required`, `language`,
+`run`, `tool`, `rules` and `runs_here`. `rules` is empty when there are none, and the
+other fields are `null` when the record does not have them. `validate` is described below. The commands that write give what changed, with `applied` and
 `files`.
 
 `validate` gives:

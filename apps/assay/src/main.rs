@@ -8,6 +8,7 @@ mod checks;
 mod cli;
 mod commands;
 mod json;
+mod lint;
 mod process;
 mod words;
 

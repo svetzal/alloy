@@ -5,7 +5,7 @@ use crate::{
     words::{self, line},
 };
 use alloy_graph::{
-    domain::{ClaimKind, IntentView, Standing, close},
+    domain::{ClaimKind, IntentView, NamedCheck, Standing, close},
     ecosystems::of_all,
 };
 use alloy_workbench::{Common, Names, Session, Settings, key, settings::FILE};
@@ -60,6 +60,8 @@ pub fn run(common: &Common, intent: &str) -> Result<Answer> {
                 "required": evidence.required,
                 "language": evidence.language,
                 "run": evidence.run,
+                "tool": evidence.tool,
+                "rules": evidence.rules,
                 "runs_here": evidence.runs_in(&ecosystems),
             })
         })
@@ -155,9 +157,15 @@ fn text(
             Some(false) => "Optional",
             None => "Not said to be required",
         };
-        let how = match (&item.run, &item.language) {
-            (Some(run), Some(language)) => format!(
-                "Checked by {run}, for {language}. {}",
+        let by = item.check().map(|check| match check {
+            NamedCheck::Program(run) => run.to_owned(),
+            NamedCheck::Lint { tool, rules } => {
+                format!("reading whether the settings of {tool} switch on {}", rules.join(", "))
+            }
+        });
+        let how = match (by, &item.language) {
+            (Some(by), Some(language)) => format!(
+                "Checked by {by}, for {language}. {}",
                 if ecosystems.is_empty() {
                     "Whether it runs here is not known."
                 } else if item.runs_in(ecosystems) {

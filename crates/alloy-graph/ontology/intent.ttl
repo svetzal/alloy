@@ -138,12 +138,22 @@ i:evidenceRequired a rdf:Property ;
 
 i:evidenceLanguage a rdf:Property ;
     rdfs:label "evidence language" ;
-    rdfs:comment "The source language a static check reads." ;
+    rdfs:comment "The source language a check reads." ;
     rdfs:domain i:EvidenceRequirement .
 
 i:evidenceRun a rdf:Property ;
     rdfs:label "evidence run" ;
     rdfs:comment "The path of the validator that decides the evidence." ;
+    rdfs:domain i:EvidenceRequirement .
+
+i:evidenceTool a rdf:Property ;
+    rdfs:label "evidence tool" ;
+    rdfs:comment "The linter whose rules look for what the evidence says. An evidence requirement has a tool with its rules, or a run, or neither." ;
+    rdfs:domain i:EvidenceRequirement .
+
+i:evidenceRule a rdf:Property ;
+    rdfs:label "evidence rule" ;
+    rdfs:comment "The name of one rule of the evidence tool. There is one for each rule, in no order." ;
     rdfs:domain i:EvidenceRequirement .
 
 # Examples
