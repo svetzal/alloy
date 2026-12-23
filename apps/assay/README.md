@@ -442,6 +442,11 @@ The whole codebase is then one project at its root, and nothing is looked for. A
 name that the catalogue does not have is an error. So is `leave_out` in the same
 file, because there is nothing left for it to do.
 
+An empty list, `ecosystems = []`, says that no ecosystem of the catalogue fits. Only
+the general intents are then for the codebase. `check` runs no checks, because each
+check is for an ecosystem, and `check` and `status` count the general intents with no
+record as intents with no check.
+
 ## The catalogue
 
 `assay` reads a commit of the catalogue, not the files you have open in it. It

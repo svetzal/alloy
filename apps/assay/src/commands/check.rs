@@ -290,6 +290,9 @@ fn heading(session: &Session, projects: &[Project], checked: usize) -> Result<St
     // One project at the root is all of the codebase, so its folder says
     // nothing.
     let (written_in, folders) = match projects {
+        [only] if only.is_root() && only.ecosystems.is_empty() => {
+            (" for no ecosystem".into(), String::new())
+        }
         [only] if only.is_root() => (format!(" for {}", names(only)), String::new()),
         projects => {
             let line = |project: &Project| {

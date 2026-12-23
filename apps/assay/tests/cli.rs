@@ -956,6 +956,22 @@ fn the_ecosystems_come_from_the_catalogue_or_from_the_settings() {
 }
 
 #[test]
+fn a_codebase_with_no_ecosystems_on_purpose_has_the_general_intents_and_no_checks() {
+    let world = World::described();
+    world.write("assay.toml", "ecosystems = []\n");
+    let (code, report) = world.json(&["check"]);
+    assert_eq!(code, 0);
+    assert_eq!(report["ecosystems"], serde_json::json!([]));
+    assert_eq!(report["projects"], serde_json::json!([{"folder": ".", "ecosystems": []}]));
+    assert_eq!(report["intents"], serde_json::json!([]));
+    let text = world.ok(&["check"]);
+    assert!(text.contains("\nChecked 0 intents for no ecosystem, "), "{text}");
+    let general = ["team/unchecked: no_check", "team/general: no_check"];
+    assert_eq!(no_record(&report), general);
+    assert_eq!(no_record(&world.json(&["status"]).1), general);
+}
+
+#[test]
 fn each_project_is_checked_for_what_it_is_written_in() {
     let world = World::described();
     world.write("crates/price/Cargo.toml", "[package]\n");

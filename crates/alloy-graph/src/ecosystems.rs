@@ -12,7 +12,9 @@
 //! ecosystem.
 //!
 //! When a person named the ecosystems in the codebase's settings file, the whole
-//! codebase is one project of those, and nothing is looked for.
+//! codebase is one project of those, and nothing is looked for. An empty list is
+//! an answer too: the codebase is one project with no ecosystems, so only the
+//! general intents are for it, and no check is.
 //!
 //! This only reads. It is here so that a page and a command line agree about
 //! which intents are for a codebase.
@@ -493,6 +495,10 @@ fn left_out(
 /// The projects of a codebase, the outer before the inner. There is one at its
 /// root with the ecosystems that a person named in its settings, or there are
 /// those that the catalogue recognizes. The model is of the catalogue.
+///
+/// `ecosystems = []` in the settings is meant. It gives one project at the root
+/// with no ecosystems, for which only the general intents are, and it does not
+/// fail as a codebase that is not recognized does.
 ///
 /// It fails, with what to do next, when nothing is recognized
 /// ([`Error::NotRecognized`]), when a person

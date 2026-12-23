@@ -333,7 +333,9 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 - `ecosystems::of_codebase` says which projects a codebase has: folders, each with
   what it is written in. It reads the catalogue's `ecosystems.toml`, the folders of
   the codebase, and the `ecosystems` and `leave_out` of its `assay.toml`, which a
-  person wrote. With `ecosystems` there, the codebase is one project at its root. It
+  person wrote. With `ecosystems` there, the codebase is one project at its root. An
+  empty list, `ecosystems = []`, is an answer and not a mistake: that project has no
+  ecosystems, so only the general intents are for the codebase. It
   is here so that every front end gives one answer. It only reads.
 - The outermost folder with an ecosystem stands for it in everything below it. An
   inner folder is a project only when it adds an ecosystem, and `Project::checked`

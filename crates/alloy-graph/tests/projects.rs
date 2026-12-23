@@ -403,6 +403,32 @@ fn ecosystems_a_person_named_are_one_project_at_the_root() {
 }
 
 #[test]
+fn a_person_can_say_that_a_codebase_has_no_ecosystems() {
+    // Nothing is looked for, although the catalogue would recognize some here.
+    assert_eq!(settled("ecosystems = []").unwrap(), [".: "]);
+
+    let atlas = Path::new("/world/atlas");
+    let files = MemoryFiles::new([
+        (atlas.join("intents/team/general.toml"), "title = 'General'"),
+        (atlas.join("intents/team/rust/narrow.toml"), "title = 'Narrow'"),
+        (atlas.join(ecosystems::FILE), DECLARED),
+        ("/world/code/Cargo.toml".into(), ""),
+        ("/world/code/assay.toml".into(), "ecosystems = []"),
+    ]);
+    let inputs = Inputs {
+        atlas: Some(atlas.into()),
+        editable: false,
+        repository: Some("/world/code".into()),
+    };
+    let model = GraphStore::build(&inputs, environment_on(&files)).unwrap().domain().unwrap();
+    let projects =
+        ecosystems::of_codebase(&files, atlas, Path::new("/world/code"), &model).unwrap();
+    let titles: Vec<&str> =
+        model.intents_for(&projects).iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, ["General"]);
+}
+
+#[test]
 fn ecosystems_that_cannot_be_known_say_why() {
     for (declared, why) in [
         (
