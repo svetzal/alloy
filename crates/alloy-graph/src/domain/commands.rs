@@ -25,9 +25,10 @@ use crate::{
     pack_files::written_by_hand,
     projection,
     statement::Statement,
+    time,
     vocab::{self, Kind},
 };
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use oxigraph::model::{Literal, NamedNode, Term, vocab::xsd};
 use std::collections::BTreeMap;
 
@@ -68,7 +69,7 @@ pub(crate) struct ObservationRecord {
     pub by: String,
     pub by_tool: bool,
     pub method: Method,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub note: Option<String>,
     pub measures: Vec<Measure>,
     pub findings: Vec<FindingInput>,
@@ -148,11 +149,7 @@ impl ObservationRecord {
         say(
             iri,
             &T.observed_at,
-            Literal::new_typed_literal(
-                self.at.to_rfc3339_opts(SecondsFormat::Secs, true),
-                vocab::xsd("dateTime"),
-            )
-            .into(),
+            Literal::new_typed_literal(time::to_the_second(self.at), vocab::xsd("dateTime")).into(),
         );
         if let Some(note) = optional(&self.note) {
             say(iri, &T.note, note);
@@ -513,7 +510,7 @@ pub enum Command {
         /// Who decided.
         by: String,
         /// When.
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     /// Set how the open codebase does it, when that differs from the shared
     /// strategy. Empty text clears it.
@@ -563,7 +560,7 @@ pub enum Command {
         /// Who looked.
         by: String,
         /// When.
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     /// Say what the open codebase is called and what it is. An empty
     /// description clears it.
@@ -851,7 +848,7 @@ impl Stager<'_> {
         stance: Decision,
         reason: Option<&str>,
         by: &str,
-        at: &DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<NamedNode, Error> {
         let title = self.intent(intent)?;
         if by.trim().is_empty() {
@@ -887,10 +884,7 @@ impl Stager<'_> {
         self.set(
             &local,
             &T.decided_on,
-            Some(
-                Literal::new_typed_literal(at.format("%Y-%m-%d").to_string(), vocab::xsd("date"))
-                    .into(),
-            ),
+            Some(Literal::new_typed_literal(time::date_in_utc(at), vocab::xsd("date")).into()),
         );
         if self.model.facts(&agent).is_empty() {
             self.add(&agent, &T.rdf_type, T.agent.clone());
@@ -1216,7 +1210,7 @@ impl Stager<'_> {
                 reason,
                 by,
                 at,
-            } => return self.take_stance(intent, *stance, reason.as_deref(), by, at).map(Some),
+            } => return self.take_stance(intent, *stance, reason.as_deref(), by, *at).map(Some),
             Command::SetLocalStrategy { intent, text } => {
                 let local = self.local(intent)?;
                 let text = text.trim();

@@ -20,7 +20,6 @@ use alloy_graph::{
     model::{Literal, NamedNode, Term},
     vocab::{self, Kind},
 };
-use chrono::{TimeZone, Utc};
 use common::{Desk, FixedRevision, build_to_edit, codebase_with, new_intent};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
@@ -94,7 +93,7 @@ fn looked(outcome: Outcome) -> Command {
         measures: vec![],
         findings: vec![],
         by: "Stacey Vetzal".into(),
-        at: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
+        at: "2026-12-02T12:00:00Z".parse().unwrap(),
     }
 }
 
@@ -472,7 +471,7 @@ fn what_the_codebase_states_for_an_intent_can_be_reworded_by_a_merge() {
         stance: alloy_graph::domain::Decision::Adopted,
         reason: None,
         by: "Stacey Vetzal".into(),
-        at: Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap(),
+        at: "2026-12-01T12:00:00Z".parse().unwrap(),
     });
     let reason = |text: &str| Command::AddLocalReason {
         intent: intent(RUST),

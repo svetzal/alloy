@@ -18,7 +18,6 @@ use alloy_graph::{
     model::{Literal, NamedNode, Term},
     vocab::{self, Kind},
 };
-use chrono::{TimeZone, Utc};
 use common::{CountingIds, environment_on, evidence, new_intent};
 use std::{
     collections::BTreeMap,
@@ -136,7 +135,7 @@ fn adopt(key: &str) -> Command {
         stance: Decision::Adopted,
         reason: None,
         by: "Stacey Vetzal".into(),
-        at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+        at: "2026-12-04T12:00:00Z".parse().unwrap(),
     }
 }
 
@@ -148,7 +147,7 @@ fn looked(key: &str) -> Command {
         measures: vec![],
         findings: vec![],
         by: "Stacey Vetzal".into(),
-        at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+        at: "2026-12-04T12:00:00Z".parse().unwrap(),
     }
 }
 

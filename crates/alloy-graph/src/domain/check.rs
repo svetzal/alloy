@@ -18,7 +18,7 @@ use super::{
     commands::{FindingInput, ObservationRecord, Recorder, observation_name, observer},
 };
 use crate::{edit::Draft, error::Error, model::NamedNode, statement::Statement};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -238,7 +238,7 @@ pub struct Run {
     /// The name and version of the tool that ran them, such as "assay 1.2.0".
     pub by: String,
     /// When.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// What recording a run comes to.
@@ -466,7 +466,7 @@ fn sentence(text: &str) -> Option<String> {
 ///     DomainModel, Error,
 ///     domain::check::{self, Report, Run},
 /// };
-/// use chrono::DateTime;
+/// use jiff::Timestamp;
 ///
 /// fn plan(reports: &[Report], model: &DomainModel, run: &Run) -> Result<String, Error> {
 ///     // Nothing is written yet. `GraphStore::commit` saves the edits.
@@ -481,7 +481,7 @@ fn sentence(text: &str) -> Option<String> {
 ///
 /// let run = Run {
 ///     by: "assay 1.2.0".into(),
-///     at: DateTime::UNIX_EPOCH,
+///     at: Timestamp::UNIX_EPOCH,
 /// };
 /// // A model with no repository has no codebase to record anything about.
 /// assert!(matches!(plan(&[], &DomainModel::default(), &run), Err(Error::Command(_))));

@@ -21,7 +21,6 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 # wgpu is for rendering the screens to PNG files. The other tests do not draw, and need
 # no GPU. Leave out the feature snapshot: with it, every window of a test looks on disk
 # for the settings of snapshots.

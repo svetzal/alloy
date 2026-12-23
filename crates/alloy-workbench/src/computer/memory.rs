@@ -7,7 +7,7 @@ use alloy_graph::{
     revision::fingerprint,
 };
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::{
     collections::BTreeMap,
     io,
@@ -69,7 +69,7 @@ struct State {
     user_name: Option<String>,
     home_folder: Option<PathBuf>,
     /// `None` for [`NOW`].
-    time: Option<DateTime<Utc>>,
+    time: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone)]
@@ -195,15 +195,15 @@ impl MemoryComputer {
     ///
     /// ```
     /// use alloy_workbench::computer::{Computer, MemoryComputer};
-    /// use chrono::TimeDelta;
+    /// use jiff::SignedDuration;
     ///
     /// let computer = MemoryComputer::default();
     /// let clock = computer.clock();
     /// let start = clock.now();
-    /// computer.set_time(start + TimeDelta::hours(1));
-    /// assert_eq!(clock.now() - start, TimeDelta::hours(1));
+    /// computer.set_time(start + SignedDuration::from_hours(1));
+    /// assert_eq!(clock.now().duration_since(start), SignedDuration::from_hours(1));
     /// ```
-    pub fn set_time(&self, time: DateTime<Utc>) {
+    pub fn set_time(&self, time: Timestamp) {
         self.state().time = Some(time);
     }
 
@@ -391,9 +391,9 @@ impl RevisionGateway for MemoryComputer {
 }
 
 impl Clock for MemoryComputer {
-    fn now(&self) -> DateTime<Utc> {
-        self.state().time.unwrap_or_else(|| {
-            DateTime::from_timestamp(NOW, 0).expect("a date in 2026 is in range")
-        })
+    fn now(&self) -> Timestamp {
+        self.state()
+            .time
+            .unwrap_or_else(|| Timestamp::from_second(NOW).expect("a date in 2026 is in range"))
     }
 }

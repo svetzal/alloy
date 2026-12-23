@@ -17,7 +17,6 @@ use alloy_graph::{
     files::MemoryFiles,
     vocab::{self, Kind},
 };
-use chrono::{TimeZone, Utc};
 use common::{environment_on, project};
 use std::collections::BTreeSet;
 
@@ -77,7 +76,7 @@ impl World {
             stance,
             reason: Some("Because.".into()),
             by: "Robin Example".into(),
-            at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+            at: "2026-12-04T12:00:00Z".parse().unwrap(),
         });
     }
 
@@ -90,7 +89,7 @@ impl World {
             measures: vec![],
             findings: vec![],
             by: "Robin Example".into(),
-            at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+            at: "2026-12-04T12:00:00Z".parse().unwrap(),
         });
     }
 

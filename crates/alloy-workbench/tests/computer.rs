@@ -4,7 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "a helper of a test stops it by failing")]
 use alloy_graph::{Revision, Scope, revision::fingerprint};
 use alloy_workbench::computer::{Computer, MemoryComputer, ThisComputer};
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -396,8 +396,8 @@ fn the_time_in_memory_stands_still_until_it_is_set() {
     let clock = computer.clock();
     let start = clock.now();
     assert_eq!(computer.clock().now(), start);
-    computer.set_time(start + TimeDelta::seconds(1));
-    assert_eq!(clock.now(), start + TimeDelta::seconds(1));
+    computer.set_time(start + SignedDuration::from_secs(1));
+    assert_eq!(clock.now(), start + SignedDuration::from_secs(1));
 }
 
 #[test]

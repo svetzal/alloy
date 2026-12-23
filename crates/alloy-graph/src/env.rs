@@ -4,14 +4,14 @@ use crate::{
     files::FileGateway,
     revision::{Revision, Scope, TreeEntry},
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::path::Path;
 use uuid::Uuid;
 
 /// A source of the current time.
 pub trait Clock: Send + Sync {
     /// The current time.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 /// A source of new identifiers.
@@ -65,8 +65,8 @@ pub struct Environment {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }
 

@@ -20,7 +20,7 @@ use alloy_graph::{
     store::{ExportFormat, QueryOutcome},
     vocab::{self, Kind},
 };
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -40,8 +40,8 @@ pub const TITLE: &str = "<http://purl.org/dc/terms/title>";
 pub struct FixedClock;
 
 impl Clock for FixedClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 1, 9, 30, 0).unwrap()
+    fn now(&self) -> Timestamp {
+        "2026-12-01T09:30:00Z".parse().unwrap()
     }
 }
 
@@ -270,7 +270,7 @@ pub fn quads(store: &GraphStore) -> Vec<String> {
 pub fn run(day: u32) -> Run {
     Run {
         by: "assay 1.2.0".into(),
-        at: Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap(),
+        at: format!("2026-12-{day:02}T12:00:00Z").parse().unwrap(),
     }
 }
 

@@ -15,7 +15,6 @@ use alloy_graph::{
     files::MemoryFiles,
     vocab::{self, Kind},
 };
-use chrono::{TimeZone, Utc};
 use common::{environment_on, project};
 
 /// A codebase in `/world/sample`, and in `/world/atlas` the catalogue that its
@@ -65,7 +64,7 @@ impl World {
             stance,
             reason: reason.map(str::to_owned),
             by: "Robin Example".into(),
-            at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+            at: "2026-12-04T12:00:00Z".parse().unwrap(),
         });
     }
 
@@ -122,7 +121,7 @@ fn what_was_adopted_and_declined_is_guidance_and_nothing_else_is() {
         measures: vec![],
         findings: vec![],
         by: "Robin Example".into(),
-        at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+        at: "2026-12-04T12:00:00Z".parse().unwrap(),
     });
 
     let guidance = world.guidance(&["rust"]);
@@ -150,7 +149,7 @@ fn what_a_check_found_never_changes_the_guidance() {
             measures: vec![],
             findings: vec![],
             by: "Robin Example".into(),
-            at: Utc.with_ymd_and_hms(2026, 12, 5, 12, 0, 0).unwrap(),
+            at: "2026-12-05T12:00:00Z".parse().unwrap(),
         });
         assert_eq!(world.guidance(&["rust"]), before, "{outcome:?}");
     }

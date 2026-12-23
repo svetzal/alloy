@@ -24,11 +24,11 @@ use alloy_graph::{
     store::ExportFormat,
     vocab::{self, Kind},
 };
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use common::{
     CountingIds, FixedRevision, ask, atlas, build_to_edit, codebase_with, column, environment_on,
     files_in, fixture_codebase, found, passing, quads, reports, run, sample,
 };
+use jiff::{Timestamp, civil::date};
 use oxigraph::io::{RdfFormat, RdfParser};
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -62,8 +62,8 @@ fn odd() -> NamedNode {
     vocab::instance(Kind::Intent, &["craftsperson/odd-relation"])
 }
 
-fn noon(day: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
+fn noon(day: u32) -> Timestamp {
+    format!("2026-12-{day:02}T12:00:00Z").parse().unwrap()
 }
 
 struct World {
@@ -336,7 +336,7 @@ fn the_fixture_shows_drift_an_unrecorded_hold_a_decline_and_an_unchecked_adoptio
     );
     assert_eq!(drifted.stance, Some(Decision::Adopted));
     assert_eq!(drifted.decided.as_deref(), Some("Decided by Stacey Vetzal on 18 Nov 2026."));
-    assert_eq!(drifted.decided_on, NaiveDate::from_ymd_opt(2026, 11, 18));
+    assert_eq!(drifted.decided_on, Some(date(2026, 11, 18)));
     assert_eq!(
         drifted.strategy.as_ref().unwrap().value,
         "Keep the pricing rules in the pricing crate, which depends on no I/O crate."
@@ -598,6 +598,27 @@ fn checked(pointers: &str) -> String {
          intent:local.sample.x a i:Intent ; i:appliesIn codebase:sample ;
            i:specializes intent:craftsperson.isolate-functional-core ; i:stance i:adopted ."
     )
+}
+
+#[test]
+fn a_check_with_a_time_in_another_form_is_shown_with_no_date() {
+    let said = |time: &str| {
+        let records = checked("o:atRevision 'aaa'").replace("2026-12-02T10:00:00Z", time);
+        let observation = World::records(&records).standing(&general()).observation.unwrap();
+        observation.sentence()
+    };
+    // The date is the one in UTC.
+    assert_eq!(
+        said("2026-12-02T23:30:00.5-05:00"),
+        "Held. Checked on 3 Dec 2026 at revision aaa."
+    );
+    for time in [
+        "2026-12-02T10:00:00",
+        "2026-12-02T10:00Z",
+        "2026-12-02T10:00:00Z[UTC]",
+    ] {
+        assert_eq!(said(time), "Held. Checked at revision aaa.", "{time}");
+    }
 }
 
 #[test]

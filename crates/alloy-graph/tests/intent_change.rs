@@ -22,10 +22,10 @@ use alloy_graph::{
     store::ExportFormat,
     vocab::{self, Kind},
 };
-use chrono::{DateTime, TimeZone, Utc};
 use common::{
     CountingIds, FixedRevision, build_to_edit, codebase_with, files_in, reports, run, sample,
 };
+use jiff::Timestamp;
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
 const RUST: &str = "craftsperson/rust/isolate-functional-core";
@@ -35,8 +35,8 @@ fn intent(key: &str) -> NamedNode {
     vocab::instance(Kind::Intent, &[key])
 }
 
-fn noon(day: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
+fn noon(day: u32) -> Timestamp {
+    format!("2026-12-{day:02}T12:00:00Z").parse().unwrap()
 }
 
 /// An atlas of its own, which the test may change, and a repository with no

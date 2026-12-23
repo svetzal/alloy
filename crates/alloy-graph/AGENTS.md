@@ -429,6 +429,9 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 ### Code
 
 - `unsafe_code` is denied.
+- `time.rs` is the one place that writes a time or a date to a record and reads it back.
+  It is stricter than the date library: a time is RFC 3339, in UTC when it is written.
+  Never use `parse` of `jiff` for a record. It takes forms that other readers refuse.
 - Files, time and git come in through `env::Environment`, and identifiers through
   `env::IdSource`. Tests pass fixed ones. A public function that reads files without a
   store takes the `files::FileGateway` as its first parameter.

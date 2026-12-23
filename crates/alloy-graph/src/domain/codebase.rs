@@ -9,10 +9,10 @@ use super::{
     resolve::{Tree, Verdict},
 };
 use crate::{
-    Revision,
+    Revision, time,
     vocab::{self, Kind},
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date};
 use oxigraph::model::{NamedNode, Term};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -326,7 +326,7 @@ pub struct ObservationView {
     /// True when an observation this one replaced found the intent held.
     pub held_before: bool,
     /// When.
-    pub when: Option<DateTime<Utc>>,
+    pub when: Option<Timestamp>,
     /// The person or tool that looked.
     pub by: Option<String>,
     /// How.
@@ -376,8 +376,8 @@ pub struct ObservationView {
 /// are.
 const MEASURES_IN_BRIEF: usize = 3;
 
-fn day(time: &DateTime<Utc>) -> String {
-    time.format("%-d %b %Y").to_string()
+fn day(at: Timestamp) -> String {
+    at.strftime(time::FOR_PEOPLE).to_string()
 }
 
 impl ObservationView {
@@ -401,7 +401,7 @@ impl ObservationView {
         if let Some(by) = &self.by {
             who.push_str(&format!(" by {by}"));
         }
-        if let Some(when) = &self.when {
+        if let Some(when) = self.when {
             who.push_str(&format!(" on {}", day(when)));
         }
         if let Some(revision) = &self.revision {
@@ -660,7 +660,7 @@ pub struct Standing {
     /// Who recorded the decision.
     pub decided_by: Option<String>,
     /// The day the decision was recorded.
-    pub decided_on: Option<NaiveDate>,
+    pub decided_on: Option<Date>,
     /// Who recorded the decision and when, in a sentence.
     pub decided: Option<String>,
     /// What the codebase expects that makes the intent matter here, or not
@@ -967,10 +967,8 @@ impl DomainModel {
         self.nodes(iri, &T.rdf_type).any(|class| *class == T.observation)
     }
 
-    fn observed_at(&self, observation: &NamedNode) -> Option<DateTime<Utc>> {
-        words(self, observation, &T.observed_at)
-            .and_then(|text| DateTime::parse_from_rfc3339(&text).ok())
-            .map(|time| time.with_timezone(&Utc))
+    fn observed_at(&self, observation: &NamedNode) -> Option<Timestamp> {
+        words(self, observation, &T.observed_at).and_then(|text| time::read_time(&text))
     }
 
     /// The observations of the open codebase, by what each is of, with a
@@ -1147,15 +1145,14 @@ impl DomainModel {
             .and_then(|who| self.recorded_name(who))
     }
 
-    fn decided_on(&self, local: &NamedNode) -> Option<NaiveDate> {
-        words(self, local, &T.decided_on)
-            .and_then(|text| NaiveDate::parse_from_str(&text, "%Y-%m-%d").ok())
+    fn decided_on(&self, local: &NamedNode) -> Option<Date> {
+        words(self, local, &T.decided_on).and_then(|text| time::read_date(&text))
     }
 
     /// Who recorded a decision and when, in a sentence.
     fn decided(&self, local: &NamedNode) -> Option<String> {
         let by = self.decided_by(local);
-        let on = self.decided_on(local).map(|date| date.format("%-d %b %Y").to_string());
+        let on = self.decided_on(local).map(|date| date.strftime(time::FOR_PEOPLE).to_string());
         let inferred = self.nodes(local, &T.derived_from).any(|from| self.is_observation(from));
         let mut who = String::new();
         if let Some(by) = by {
@@ -1369,9 +1366,7 @@ mod tests {
             iri: NamedNode::new_unchecked("http://example.com/o"),
             outcome: Some(Outcome::BorneOut),
             held_before: false,
-            when: DateTime::parse_from_rfc3339("2026-12-04T12:17:13Z")
-                .ok()
-                .map(|time| time.with_timezone(&Utc)),
+            when: time::read_time("2026-12-04T12:17:13Z"),
             by: Some("cmv".into()),
             method: Some(Method::ToolRun),
             revision: Some(Revision::At("fc16afe7a56ec0da3bed2e2bae20588415c45165".into())),

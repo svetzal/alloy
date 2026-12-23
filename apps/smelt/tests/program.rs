@@ -11,7 +11,6 @@ use alloy_workbench::{
     Common, Edit, Places, Session,
     computer::{Computer, ThisComputer},
 };
-use chrono::{TimeZone, Utc};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
@@ -117,7 +116,7 @@ impl World {
             stance: Decision::Adopted,
             reason: None,
             by: "Robin Example".into(),
-            at: Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap(),
+            at: "2026-12-04T12:00:00Z".parse().unwrap(),
         })
         .unwrap();
         session.save(&edit.draft, true).unwrap();

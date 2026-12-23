@@ -8,9 +8,9 @@ license = "LicenseRef-Proprietary"
 publish = false
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 glob = "0.3"
 ignore = "0.4"
+jiff.workspace = true
 oxigraph = { version = "0.5.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

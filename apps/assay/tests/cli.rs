@@ -15,7 +15,6 @@ use alloy_workbench::{
     computer::{Computer, MemoryComputer},
 };
 use assay::programs::{Ending, MemoryPrograms, Order};
-use chrono::{TimeZone, Utc};
 use common::{CATALOGUE, Desk, WORK, entry, exited, fixture, note, printed};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
@@ -692,7 +691,7 @@ fn recording_the_same_run_twice_changes_only_the_time() {
     };
     assert_eq!(world.run(&["check", "--apply"]).code, 1);
     let first = world.records();
-    let later = Utc.with_ymd_and_hms(2026, 12, 5, 8, 0, 0).unwrap();
+    let later = "2026-12-05T08:00:00Z".parse().unwrap();
     world.computer().set_time(later);
     assert_eq!(world.run(&["check", "--apply"]).code, 1);
     let second = world.records();
@@ -708,6 +707,37 @@ fn recording_the_same_run_twice_changes_only_the_time() {
     assert_eq!(observation["findings"][0]["line"], 3);
     assert_eq!(observation["measures"][0]["name"], "print macros");
     assert_eq!(observation["doubts"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn times_are_recorded_and_shown_in_utc_to_the_second_and_decisions_by_their_date_in_utc() {
+    let world = World::described();
+    // Three hours before UTC it is still 5 December.
+    world
+        .computer()
+        .set_time("2026-12-05T21:00:07.999999999-03:00".parse().unwrap());
+    world.ok(&["adopt", "general", "--apply"]);
+    world.ok(&["check", "general", "--apply"]);
+    let records = world.records();
+    assert!(
+        records.contains("o:observedAt \"2026-12-06T00:00:07Z\"^^xsd:dateTime"),
+        "{records}"
+    );
+    assert!(records.contains("dcterms:date \"2026-12-06\"^^xsd:date"), "{records}");
+    let status = world.json(&["status"]).1;
+    let general = entry(&status, "team/general");
+    assert_eq!(general["observation"]["at"], "2026-12-06T00:00:07Z");
+    assert_eq!(general["decision"]["on"], "2026-12-06");
+
+    // A record written by hand can have another offset and a fraction of a second.
+    let path = in_codebase(".intent/observations.ttl");
+    let text = world.desk.text(&path);
+    world.write(
+        ".intent/observations.ttl",
+        &text.replace("2026-12-06T00:00:07Z", "2026-12-06T23:30:59.75-05:00"),
+    );
+    let status = world.json(&["status"]).1;
+    assert_eq!(entry(&status, "team/general")["observation"]["at"], "2026-12-07T04:30:59Z");
 }
 
 #[test]

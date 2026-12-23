@@ -11,8 +11,8 @@ use std::path::Path;
 struct Stopped;
 
 impl Clock for Stopped {
-    fn now(&self) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::UNIX_EPOCH
+    fn now(&self) -> jiff::Timestamp {
+        jiff::Timestamp::UNIX_EPOCH
     }
 }
 

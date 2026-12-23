@@ -118,7 +118,7 @@ fn observation(view: &ObservationView) -> Value {
     json!({
         "found": view.outcome.map(outcome),
         "by": view.by,
-        "at": view.when.map(|when| when.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        "at": view.when.map(|when| format!("{when:.0}")),
         "revision": view.revision,
         "catalogue_revision": view.atlas_revision,
         "required": view.required,

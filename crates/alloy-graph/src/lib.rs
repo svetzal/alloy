@@ -22,6 +22,7 @@ pub mod repository;
 pub mod revision;
 pub mod statement;
 pub mod store;
+mod time;
 pub mod vocab;
 
 pub use domain::DomainModel;

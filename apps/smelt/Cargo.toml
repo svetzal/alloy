@@ -16,7 +16,7 @@ clap_complete = "4"
 serde_json = "1"
 
 [dev-dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+jiff.workspace = true
 tempfile = "3"
 
 [lints]

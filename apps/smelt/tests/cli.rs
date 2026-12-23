@@ -17,8 +17,8 @@ use alloy_workbench::{
     Common, Edit, Places, Printed, Session,
     computer::{Computer, MemoryComputer},
 };
-use chrono::{DateTime, TimeZone, Utc};
 use clap::Parser;
+use jiff::Timestamp;
 use serde_json::Value;
 use smelt::Cli;
 use std::{
@@ -47,8 +47,8 @@ fn intent(key: &str) -> NamedNode {
     vocab::instance(Kind::Intent, &[key])
 }
 
-fn noon() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap()
+fn noon() -> Timestamp {
+    "2026-12-04T12:00:00Z".parse().unwrap()
 }
 
 impl World {

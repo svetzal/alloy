@@ -13,7 +13,6 @@ use alloy_workbench::{
     Places,
     computer::{Computer, MemoryComputer},
 };
-use chrono::{TimeZone, Utc};
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::{
     Harness, HarnessBuilder,
@@ -54,7 +53,7 @@ fn fixtures_in(folder: &str) -> impl Iterator<Item = (&'static str, &'static str
 /// 2026.
 pub fn empty_computer() -> MemoryComputer {
     let computer = MemoryComputer::default();
-    computer.set_time(Utc.with_ymd_and_hms(2026, 12, 1, 9, 30, 0).unwrap());
+    computer.set_time("2026-12-01T09:30:00Z".parse().unwrap());
     computer
 }
 

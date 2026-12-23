@@ -19,9 +19,10 @@ use crate::{
     repository::{self, RecordFile},
     revision::{self, Revision, Scope},
     statement::Statement,
+    time,
     vocab::{self, Kind},
 };
-use chrono::SecondsFormat;
+use jiff::Timestamp;
 use oxigraph::{
     io::{RdfFormat, RdfParser, RdfSerializer},
     model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term, Triple},
@@ -255,11 +256,8 @@ fn standing_fingerprint(
     Some(revision::fingerprint(&entries, scope))
 }
 
-fn timestamp_literal(time: &chrono::DateTime<chrono::Utc>) -> Literal {
-    Literal::new_typed_literal(
-        time.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        vocab::xsd("dateTime"),
-    )
+fn timestamp_literal(at: Timestamp) -> Literal {
+    Literal::new_typed_literal(time::in_full(at), vocab::xsd("dateTime"))
 }
 
 fn text(value: &str) -> Literal {
@@ -357,7 +355,7 @@ impl GraphStore {
         record(
             &activity,
             vocab::prov("startedAtTime"),
-            timestamp_literal(&env.clock.now()).into(),
+            timestamp_literal(env.clock.now()).into(),
         );
         let atlas_revision = atlas.and_then(|atlas| env.revisions.revision(atlas, Scope::Whole));
         if let Some(revision) = &atlas_revision {
@@ -385,7 +383,7 @@ impl GraphStore {
             record(
                 &reading,
                 vocab::prov("startedAtTime"),
-                timestamp_literal(&env.clock.now()).into(),
+                timestamp_literal(env.clock.now()).into(),
             );
             if let Some(revision) = &revision {
                 record(
