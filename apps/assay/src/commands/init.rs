@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// Describe the codebase.
 pub fn run(common: &Common, args: &InitArgs, computer: &Arc<dyn Computer>) -> Result<Answer> {
     let root = common.places.codebase(computer.as_ref())?;
-    let (mut store, model) = records_alone(&root)?;
+    let (mut store, model) = records_alone(&root, computer.as_ref())?;
     let before = codebase(&model)?;
     let mut edit = Edit::new(&model);
     edit.make(&Command::DescribeCodebase {

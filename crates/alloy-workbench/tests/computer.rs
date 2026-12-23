@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "a helper of a test stops it by failing")]
 use alloy_graph::{Revision, Scope, revision::fingerprint};
 use alloy_workbench::computer::{Computer, MemoryComputer, ThisComputer};
+use chrono::TimeDelta;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -124,6 +125,15 @@ impl Bench {
         git(&folder, &["rev-parse", "HEAD"])
     }
 
+    fn set_name_in_git(&self, folder: &str, name: &str) {
+        let folder = self.at(folder);
+        if let Some(memory) = &self.memory {
+            memory.set_name_in_git(folder, name);
+        } else {
+            git(&folder, &["config", "user.name", name]);
+        }
+    }
+
     fn revision(&self, folder: &str, scope: Scope<'_>) -> Option<Revision> {
         self.computer.revisions().revision(&self.at(folder), scope)
     }
@@ -177,6 +187,7 @@ cases![
     a_checkout_has_the_files_of_its_commit_until_they_change,
     another_checkout_inside_is_not_part_of_the_one_around_it,
     a_commit_has_the_one_after_it_as_its_child,
+    git_has_a_name_for_a_person_in_each_checkout,
 ];
 
 fn a_checkout_is_found_from_any_folder_in_it(bench: &Bench) {
@@ -353,6 +364,42 @@ fn a_commit_has_the_one_after_it_as_its_child(bench: &Bench) {
     assert_eq!(children(&second), [third]);
 }
 
+fn git_has_a_name_for_a_person_in_each_checkout(bench: &Bench) {
+    let name = |folder: &str| bench.computer.name_in_git(&bench.at(folder));
+    bench.put("rates/src/main.rs", "");
+    for (folder, person) in [("rates", "Robin Example"), ("other", " Sam ")] {
+        bench.start(folder);
+        bench.set_name_in_git(folder, person);
+        assert_eq!(name(folder).as_deref(), Some(person));
+    }
+    assert_eq!(name("rates/src").as_deref(), Some("Robin Example"));
+    assert_eq!(name("nowhere"), None);
+    bench.set_name_in_git("rates", "Robin");
+    assert_eq!(name("rates").as_deref(), Some("Robin"));
+}
+
+#[test]
+fn a_computer_in_memory_knows_nobody_until_it_is_told() {
+    let computer = MemoryComputer::default();
+    computer.start_checkout("/work/rates");
+    assert_eq!(computer.name_in_git(Path::new("/work/rates")), None);
+    assert_eq!((computer.user_name(), computer.home_folder()), (None, None));
+    computer.clone().set_user("robin", "/home/robin");
+    assert_eq!(computer.user_name().as_deref(), Some("robin"));
+    let home = computer.home_folder().unwrap();
+    assert!(computer.files().is_folder(&home), "{}", home.display());
+}
+
+#[test]
+fn the_time_in_memory_stands_still_until_it_is_set() {
+    let computer = MemoryComputer::default();
+    let clock = computer.clock();
+    let start = clock.now();
+    assert_eq!(computer.clock().now(), start);
+    computer.set_time(start + TimeDelta::seconds(1));
+    assert_eq!(clock.now(), start + TimeDelta::seconds(1));
+}
+
 #[test]
 fn a_computer_in_memory_is_where_a_person_went() {
     let computer = MemoryComputer::default();
@@ -366,4 +413,13 @@ fn a_computer_in_memory_is_where_a_person_went() {
 fn this_computer_is_where_the_program_was_started() {
     let here = ThisComputer::default().current_folder().unwrap();
     assert_eq!(here, std::env::current_dir().unwrap());
+}
+
+#[test]
+#[ignore = "integration: the environment and the file system"]
+fn this_computer_knows_who_uses_it() {
+    let computer = ThisComputer::default();
+    let home = computer.home_folder().unwrap();
+    assert!(home.is_absolute() && computer.files().is_folder(&home), "{}", home.display());
+    assert_eq!(computer.user_name(), std::env::var("USER").ok());
 }

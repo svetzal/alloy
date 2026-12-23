@@ -53,7 +53,7 @@ fn model(declared: &str) -> DomainModel {
     ]);
     files.put_folder("/world/code");
     let inputs = Inputs {
-        atlas: atlas.into(),
+        atlas: Some(atlas.into()),
         editable: false,
         repository: Some("/world/code".into()),
     };

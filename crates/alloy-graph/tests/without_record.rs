@@ -29,7 +29,7 @@ fn specializes(key: &str) -> String {
 
 fn model(files: &MemoryFiles, catalogue: &Path, repository: &Path) -> DomainModel {
     let inputs = Inputs {
-        atlas: catalogue.into(),
+        atlas: Some(catalogue.into()),
         editable: false,
         repository: Some(repository.into()),
     };

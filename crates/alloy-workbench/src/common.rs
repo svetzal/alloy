@@ -40,8 +40,7 @@ impl Folder {
             .resolve(path)
             .or_else(|_| std::path::absolute(computer.current_folder()?.join(path)))
             .unwrap_or_else(|_| path.to_owned());
-        // The home folder is the one thing here that is not asked of the gateway.
-        let home = std::env::home_dir().and_then(|home| computer.files().resolve(&home).ok());
+        let home = computer.home_folder().and_then(|home| computer.files().resolve(&home).ok());
         Self {
             short: shorten(&full, home.as_deref()),
             full,
@@ -213,6 +212,26 @@ fn repository_here(computer: &dyn Computer) -> Result<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::computer::MemoryComputer;
+
+    #[test]
+    fn a_folder_is_shown_in_full_and_from_the_home_folder() {
+        let computer = MemoryComputer::default();
+        computer.files.put_folder("/disk/robin/code/rates");
+        computer.files.put_link("/home/robin", "/disk/robin");
+        let at = |path: &str| {
+            let Folder { full, short } = Folder::at(Path::new(path), &computer);
+            (full.display().to_string(), short)
+        };
+        let full = "/disk/robin/code/rates".to_owned();
+        assert_eq!(at("/home/robin/code/rates"), (full.clone(), full.clone()));
+        // The home folder can be a link too.
+        computer.set_user("robin", "/home/robin");
+        assert_eq!(at("/home/robin/code/rates"), (full, "~/code/rates".into()));
+        // A folder that is not there is looked for from the current one.
+        computer.go_to("/work");
+        assert_eq!(at("nowhere"), ("/work/nowhere".into(), "/work/nowhere".into()));
+    }
 
     #[test]
     fn a_path_below_the_home_folder_is_shown_from_there() {

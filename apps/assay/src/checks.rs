@@ -3,17 +3,17 @@
 //! A check is a program in the catalogue, or it names rules of a linter. What the
 //! settings of the codebase say about such rules is for [`crate::lint`].
 //!
-//! A program is run from the root of the
-//! catalogue as `<run> --workspace <folder> --config <json file>`, once for each
-//! project of the codebase that its language starts in. It answers with one JSON
-//! document on standard output and the exit code 0. Anything else means that it
+//! A program is run from the root of the catalogue as
+//! `<run> --workspace <folder> --config <json file>`, once for each project of the
+//! codebase that its language starts in. [`Programs`] runs it. It answers with one
+//! JSON document on standard output and the exit code 0. Anything else means that it
 //! gave no verdict, and the first line on standard error is why.
 //!
 //! The places it names are relative to the folder it was given. They are
 //! reported relative to the root of the codebase.
 use crate::{
     lint::Linters,
-    process::{self, Ending},
+    programs::{Ending, OUTPUT_KEPT, Order, Programs, Ran},
 };
 use alloy_graph::{
     DomainModel,
@@ -23,24 +23,23 @@ use alloy_graph::{
         check::{Location, Report, Verdict, WHERE},
     },
     ecosystems::Project,
-    files::DiskFiles,
+    files::FileGateway,
     model::NamedNode,
 };
-use alloy_workbench::{Names, Settings, key};
-use anyhow::{Context, Result, bail};
+use alloy_workbench::{Names, Settings, computer::Computer, key};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
     mem::discriminant,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How a check finds its answer.
@@ -178,6 +177,10 @@ pub struct Runner<'a> {
     pub settings: &'a Settings,
     /// How long one check may take.
     pub timeout: Duration,
+    /// The computer that the catalogue and the codebase are on.
+    pub computer: &'a dyn Computer,
+    /// What runs the checks that are programs.
+    pub programs: &'a dyn Programs,
 }
 
 /// Something in the code that is no fault, and that only a person can settle.
@@ -375,17 +378,10 @@ fn place_from_root(answer: &mut Value, workspace: &Path, codebase: &Path) {
 
 impl Runner<'_> {
     /// Run checks side by side, and give what was found about each intent in the
-    /// order of the checks. `done` is told how many have finished.
-    pub fn run(&self, checks: &[Check], done: impl Fn(usize) + Sync) -> Result<Vec<Found>> {
-        let folder = tempfile::tempdir().context("a temporary folder cannot be made")?;
-        let mut files = vec![];
-        for (index, check) in checks.iter().enumerate() {
-            let file = folder.path().join(format!("{index}.json"));
-            std::fs::write(&file, Value::Object(self.settings.of(&check.intent)).to_string())
-                .context("the settings of a check cannot be written to a temporary folder")?;
-            files.push(file);
-        }
-        let linters = Linters::of(self.codebase);
+    /// order of the checks. A person who waits is shown how many have finished.
+    pub fn run(&self, checks: &[Check]) -> Result<Vec<Found>> {
+        let files = self.computer.files();
+        let linters = Linters::of(self.codebase, &*files);
         let (next, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let found = Mutex::new(vec![]);
         let workers = thread::available_parallelism().map_or(1, usize::from).min(checks.len());
@@ -394,27 +390,33 @@ impl Runner<'_> {
                 scope.spawn(|| {
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((check, file)) = checks.get(index).zip(files.get(index)) else {
+                        let Some(check) = checks.get(index) else {
                             break;
                         };
-                        let one = self.one(check, file, &linters);
+                        let one = self.one(check, &*files, &linters);
                         if let Ok(mut found) = found.lock() {
                             found.push((index, one));
                         }
-                        done(finished.fetch_add(1, Ordering::Relaxed) + 1);
+                        let finished = finished.fetch_add(1, Ordering::Relaxed) + 1;
+                        self.programs.show_progress(finished, checks.len());
                     }
                 });
             }
         });
+        self.programs.clear_progress();
         let mut found =
             found.into_inner().map_err(|_| anyhow::anyhow!("a check could not be run"))?;
         found.sort_by_key(|(index, _)| *index);
-        Ok(by_intent(checks, found.into_iter().map(|(_, one)| one).collect()))
+        let found: Result<Vec<Found>> = found.into_iter().map(|(_, one)| one).collect();
+        Ok(by_intent(checks, found?))
     }
 
-    fn one(&self, check: &Check, settings: &Path, linters: &Linters) -> Found {
+    fn one(&self, check: &Check, files: &dyn FileGateway, linters: &Linters) -> Result<Found> {
         let answered = match &check.how {
-            How::Program(run) => self.answer(check, run, settings),
+            How::Program(run) => match check_program(files, self.catalogue, run) {
+                Ok(program) => self.answer(check, run, &program)?,
+                Err(reason) => Err(reason),
+            },
             How::Lint { tool, rules } => linters.look(tool, rules, &check.project),
         };
         let answered = answered.unwrap_or_else(|reason| Answered::of(Verdict::NoVerdict(reason)));
@@ -427,27 +429,36 @@ impl Runner<'_> {
             signals: answered.signals,
             locations: answered.locations,
         };
-        Found::new(report, answered.to_judge)
+        Ok(Found::new(report, answered.to_judge))
     }
 
-    /// Run a program that is a check and read its answer, or say why there is
-    /// none.
-    fn answer(&self, check: &Check, run: &str, settings: &Path) -> Result<Answered, String> {
-        let program = check_program(&DiskFiles, self.catalogue, run)?;
-        let workspace = self.workspace(&check.project);
-        let mut command = Command::new(program);
-        command
-            .arg("--workspace")
-            .arg(&workspace)
-            .arg("--config")
-            .arg(settings)
-            .current_dir(self.catalogue)
-            // A check in Python would otherwise leave compiled files in the
-            // catalogue, which is only read.
-            .env("PYTHONDONTWRITEBYTECODE", "1");
-        let started = Instant::now();
-        let ending = process::run(&mut command, || started.elapsed() >= self.timeout);
-        let plain = |text: &str| self.without_places(text, &check.project, settings);
+    /// Run a program that is a check and read its answer. It is an error when it
+    /// cannot be given its settings.
+    fn answer(&self, check: &Check, run: &str, program: &Path) -> Result<Result<Answered, String>> {
+        let project = self.folder(&check.project);
+        let Ran {
+            ending,
+            settings_file,
+        } = self.programs.run(&Order {
+            program,
+            project: &project,
+            settings: &Value::Object(self.settings.of(&check.intent)).to_string(),
+            catalogue: self.catalogue,
+            time_limit: self.timeout,
+        })?;
+        let plain = |text: &str| self.without_places(text, &check.project, &settings_file);
+        Ok(self.read(check, run, ending, &plain))
+    }
+
+    /// The answer in what a program printed, or why there is none. `plain` takes the
+    /// places of this computer out of a text.
+    fn read(
+        &self,
+        check: &Check,
+        run: &str,
+        ending: Ending,
+        plain: &impl Fn(&str) -> String,
+    ) -> Result<Answered, String> {
         let (code, output, errors) = match ending {
             Ending::Exited {
                 code,
@@ -479,16 +490,13 @@ impl Runner<'_> {
             ));
         }
         let Some(output) = output else {
-            return Err(format!(
-                "The check printed more than {} MB",
-                process::OUTPUT_KEPT / 1024 / 1024
-            ));
+            return Err(format!("The check printed more than {} MB", OUTPUT_KEPT / 1024 / 1024));
         };
         let garbage =
             |error: serde_json::Error| format!("The check did not print a verdict: {error}");
         let mut answer: Value = serde_json::from_slice(&output).map_err(garbage)?;
-        place_from_root(&mut answer, &workspace, self.codebase);
-        every_text(&mut answer, &plain);
+        place_from_root(&mut answer, &self.folder(&check.project), self.codebase);
+        every_text(&mut answer, plain);
         let answer: Answer = serde_json::from_value(answer).map_err(garbage)?;
         Ok(Answered {
             verdict: answer.verdict()?,
@@ -500,7 +508,7 @@ impl Runner<'_> {
     }
 
     /// The folder of a project, in full.
-    fn workspace(&self, project: &Project) -> PathBuf {
+    fn folder(&self, project: &Project) -> PathBuf {
         // Joining an empty path would add a separator at the end.
         self.codebase.iter().chain(&project.folder).collect()
     }
@@ -516,7 +524,7 @@ impl Runner<'_> {
             project.place()
         };
         for (place, words) in [
-            (&*self.workspace(project), &*folder),
+            (&*self.folder(project), &*folder),
             (self.codebase, "the codebase"),
             (self.catalogue, "the catalogue"),
         ] {
@@ -525,8 +533,8 @@ impl Runner<'_> {
                 .replace(&format!("{place}{}", std::path::MAIN_SEPARATOR), "")
                 .replace(&*place, words);
         }
-        match std::env::var("HOME") {
-            Ok(home) if home.len() > 1 => text.replace(&home, "~"),
+        match self.computer.home_folder() {
+            Some(home) if home.as_os_str().len() > 1 => text.replace(&*home.to_string_lossy(), "~"),
             _ => text,
         }
     }
@@ -559,37 +567,6 @@ fn reason(errors: &str, key: &str) -> Option<String> {
             .trim()
             .to_owned(),
     )
-}
-
-/// Draws how far a run is, on a terminal only.
-pub struct Progress {
-    total: usize,
-    shown: bool,
-}
-
-impl Progress {
-    /// For a run of this many checks.
-    pub fn new(total: usize) -> Self {
-        use std::io::IsTerminal;
-        Self {
-            total,
-            shown: std::io::stderr().is_terminal(),
-        }
-    }
-
-    /// Say how many have finished.
-    pub fn at(&self, done: usize) {
-        if self.shown {
-            eprint!("\rChecked {done} of {}", self.total);
-        }
-    }
-
-    /// Take the line away.
-    pub fn finish(&self) {
-        if self.shown {
-            eprint!("\r\x1b[K");
-        }
-    }
 }
 
 #[cfg(test)]

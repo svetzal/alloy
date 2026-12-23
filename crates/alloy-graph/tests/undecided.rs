@@ -53,7 +53,7 @@ impl World {
 
     fn store(&self) -> GraphStore {
         let inputs = Inputs {
-            atlas: "/world/atlas".into(),
+            atlas: Some("/world/atlas".into()),
             editable: false,
             repository: Some("/world/sample".into()),
         };

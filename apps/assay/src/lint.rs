@@ -14,10 +14,9 @@ use crate::checks::Answered;
 use alloy_graph::{
     domain::check::Location,
     ecosystems::{self, Project},
-    files::DiskFiles,
+    files::FileGateway,
 };
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -43,9 +42,9 @@ struct File {
 }
 
 impl File {
-    fn read(codebase: &Path, path: PathBuf) -> Self {
-        // The message of the system does not have the full path in it.
-        let text = fs::read_to_string(codebase.join(&path)).map_err(|error| error.to_string());
+    fn read(files: &dyn FileGateway, codebase: &Path, path: PathBuf) -> Self {
+        // The message of the gateway does not have the full path in it.
+        let text = files.read(&codebase.join(&path)).map_err(|error| error.to_string());
         Self { path, text }
     }
 }
@@ -106,6 +105,7 @@ type Texts = OnceLock<Result<Vec<File>, String>>;
 /// Reads the settings of linters in one codebase, each file once.
 pub struct Linters<'a> {
     codebase: &'a Path,
+    files: &'a dyn FileGateway,
     biome_settings: Texts,
     biome_extended: OnceLock<Vec<File>>,
     packages: Texts,
@@ -116,10 +116,11 @@ pub struct Linters<'a> {
 }
 
 impl<'a> Linters<'a> {
-    /// For the codebase with this root.
-    pub fn of(codebase: &'a Path) -> Self {
+    /// For the codebase with this root, among these files.
+    pub fn of(codebase: &'a Path, files: &'a dyn FileGateway) -> Self {
         Self {
             codebase,
+            files,
             biome_settings: Texts::new(),
             biome_extended: OnceLock::new(),
             packages: Texts::new(),
@@ -148,7 +149,7 @@ impl<'a> Linters<'a> {
                 // These can have any name, so they are read by their paths.
                 let extended = self.biome_extended.get_or_init(|| {
                     let paths = biome::extended(settings).into_iter();
-                    paths.map(|path| File::read(self.codebase, path)).collect()
+                    paths.map(|path| self.read(path)).collect()
                 });
                 biome::look(rules, &project.folder, settings, extended, packages, self.gates())
             }
@@ -168,15 +169,19 @@ impl<'a> Linters<'a> {
         }
     }
 
+    fn read(&self, path: PathBuf) -> File {
+        File::read(self.files, self.codebase, path)
+    }
+
     /// Every file with one of these names in the codebase.
     fn every<'t>(&self, texts: &'t Texts, names: &[&str]) -> Result<&'t [File], String> {
         texts
             .get_or_init(|| {
                 let mut files = vec![];
                 for name in names {
-                    let paths = ecosystems::files_named(&DiskFiles, self.codebase, name)
+                    let paths = ecosystems::files_named(self.files, self.codebase, name)
                         .map_err(|_| "The folders of the codebase cannot be read".to_owned())?;
-                    files.extend(paths.into_iter().map(|path| File::read(self.codebase, path)));
+                    files.extend(paths.into_iter().map(|path| self.read(path)));
                 }
                 Ok(files)
             })
@@ -187,16 +192,17 @@ impl<'a> Linters<'a> {
     /// The files that say what runs on every change.
     fn gates(&self) -> &[File] {
         self.gates.get_or_init(|| {
-            let mut paths: Vec<PathBuf> = fs::read_dir(self.codebase.join(WORKFLOWS))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| Path::new(WORKFLOWS).join(entry.file_name()))
+            let mut paths: Vec<PathBuf> = self
+                .files
+                .list(&self.codebase.join(WORKFLOWS))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|path| Some(Path::new(WORKFLOWS).join(path.file_name()?)))
                 .filter(|path| path.extension().is_some_and(|kind| kind == "yml" || kind == "yaml"))
                 .collect();
             paths.sort();
             paths.push(GATES.into());
-            paths.into_iter().map(|path| File::read(self.codebase, path)).collect()
+            paths.into_iter().map(|path| self.read(path)).collect()
         })
     }
 }
@@ -204,10 +210,11 @@ impl<'a> Linters<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_graph::files::MemoryFiles;
     use std::collections::BTreeSet;
 
     fn reason(tool: &str, rule: &str) -> String {
-        Linters::of(Path::new("/nowhere"))
+        Linters::of(Path::new("/nowhere"), &MemoryFiles::default())
             .look(tool, &[rule.to_owned()], &Project::at_root(BTreeSet::new()))
             .unwrap_err()
     }

@@ -1,19 +1,17 @@
-//! What `assay validate` finds in a catalogue, run as the person who edits one
-//! runs it: in a temporary folder, with no codebase.
+//! What `assay validate` finds in a catalogue, run as the person who edits one runs
+//! it: in the folder of the catalogue, with no codebase. All of it is in memory.
 #![cfg(unix)]
 #![expect(
     clippy::panic,
     clippy::unwrap_used,
     reason = "a helper of a test stops it by failing"
 )]
+mod common;
+
+use alloy_workbench::Printed;
+use common::{CATALOGUE, Desk};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-    process::{Command, Output},
-};
-use tempfile::TempDir;
+use std::path::{Path, PathBuf};
 
 const ECOSYSTEMS: &str = "
 [rust]
@@ -32,9 +30,10 @@ const CHECKED: &str = "evidence = [
   { type = 'static-check', description = 'Run it.', language = 'rust', run = 'checks/fine.sh' },
 ]";
 
-/// A catalogue with nothing wrong in it, not yet in git.
+/// A catalogue with nothing wrong in it, not yet in git. No test says what its checks
+/// do, so one that runs fails the test.
 struct Catalogue {
-    folder: TempDir,
+    desk: Desk,
 }
 
 /// A record with everything it needs. Its id is its key.
@@ -61,23 +60,13 @@ fn in_pack(pack: &str, key: &str) -> String {
     format!("packs/{pack}/intents/{key}.toml")
 }
 
-fn isolated(program: &str) -> Command {
-    let mut command = Command::new(program);
-    command
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("ALLOY_CATALOGUE_DIR");
-    for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
-        command.env_remove(variable);
-    }
-    command
-}
-
 impl Catalogue {
     fn new() -> Self {
         let catalogue = Self {
-            folder: tempfile::tempdir().unwrap(),
+            // Nobody names a catalogue. The person is in one.
+            desk: Desk::new(None),
         };
+        catalogue.desk.computer.go_to(CATALOGUE);
         catalogue.write("ecosystems.toml", ECOSYSTEMS);
         catalogue.add("team/general", "");
         catalogue.add(
@@ -93,91 +82,72 @@ impl Catalogue {
         );
         catalogue.write(
             "intents/team/rust/checked.toml",
-            &record("team/rust/checked", CHECKED, "[examples.rust]\ngood = 'a'\nbad = 'b'"),
+            record("team/rust/checked", CHECKED, "[examples.rust]\ngood = 'a'\nbad = 'b'"),
         );
-        // It would leave a mark if it ever ran.
-        catalogue.write("checks/fine.sh", "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n");
-        catalogue.mode("checks/fine.sh", 0o755);
+        catalogue.write("checks/fine.sh", "#!/bin/sh\n");
+        catalogue.set_executable("checks/fine.sh", true);
         catalogue
     }
 
-    fn root(&self) -> PathBuf {
-        self.folder.path().join("catalogue")
+    /// A path of the catalogue, in full.
+    fn at(&self, path: &str) -> PathBuf {
+        Path::new(CATALOGUE).join(path)
     }
 
-    fn write(&self, path: &str, text: &str) {
-        let path = self.root().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+    /// Write a file, which cannot be run unless it could before.
+    fn write(&self, path: &str, text: impl AsRef<[u8]>) {
+        self.desk.computer.files.put(self.at(path), text.as_ref());
     }
 
-    fn mode(&self, path: &str, mode: u32) {
-        fs::set_permissions(self.root().join(path), fs::Permissions::from_mode(mode)).unwrap();
+    fn set_executable(&self, path: &str, executable: bool) {
+        self.desk.computer.files.set_executable(self.at(path), executable);
+    }
+
+    /// Take out a file, or a folder with everything in it.
+    fn remove(&self, path: &str) {
+        self.desk.computer.files.take_out(self.at(path));
     }
 
     /// A sound record, with more lines.
     fn add(&self, key: &str, more: &str) {
-        self.write(&format!("intents/{key}.toml"), &record(key, REVIEW, more));
+        self.write(&format!("intents/{key}.toml"), record(key, REVIEW, more));
     }
 
     /// Put other text in place of some in a file.
     fn edit(&self, path: &str, from: &str, to: &str) {
-        let text = fs::read_to_string(self.root().join(path)).unwrap();
+        let text = self.desk.text(self.at(path));
         assert!(text.contains(from), "{path} has no {from}");
-        self.write(path, &text.replace(from, to));
+        self.write(path, text.replace(from, to));
     }
 
     /// Move a record from the root to a pack. Its key stays the same.
     fn move_to_pack(&self, pack: &str, key: &str) {
-        let from = self.root().join(format!("intents/{key}.toml"));
-        self.write(&in_pack(pack, key), &fs::read_to_string(&from).unwrap());
-        fs::remove_file(from).unwrap();
+        let from = format!("intents/{key}.toml");
+        self.write(&in_pack(pack, key), self.desk.text(self.at(&from)));
+        self.remove(&from);
     }
 
-    fn git(&self, arguments: &[&str]) -> String {
-        let output = isolated("git")
-            .arg("-C")
-            .arg(self.root())
-            .args([
-                "-c",
-                "user.name=Robin Example",
-                "-c",
-                "user.email=robin@example.com",
-            ])
-            .args(arguments)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", text(&output.stderr));
-        text(&output.stdout).trim().to_owned()
-    }
-
+    /// Commit it, and say what the commit is called.
     fn commit(&self) -> String {
-        self.git(&["init", "--quiet"]);
-        self.git(&["add", "--all"]);
-        self.git(&["commit", "--quiet", "--message", "Add it"]);
-        self.git(&["rev-parse", "HEAD"])
+        self.desk.computer.commit(CATALOGUE)
     }
 
-    fn run_in(&self, folder: &Path, arguments: &[&str]) -> Output {
-        isolated(env!("CARGO_BIN_EXE_assay"))
-            .current_dir(folder)
-            .env("XDG_CACHE_HOME", self.folder.path().join("cache"))
-            .arg("validate")
-            .args(arguments)
-            .output()
-            .unwrap()
+    /// The command, run in a folder. It may change no file.
+    fn run_in(&self, folder: impl Into<PathBuf>, arguments: &[&str]) -> Printed {
+        self.desk.computer.go_to(folder);
+        self.desk.run(&[&["validate"], arguments].concat())
     }
 
-    fn run(&self, arguments: &[&str]) -> Output {
-        self.run_in(&self.root(), arguments)
+    fn run(&self, arguments: &[&str]) -> Printed {
+        self.run_in(CATALOGUE, arguments)
     }
 
     fn report(&self, arguments: &[&str]) -> Value {
-        let output = self.run(&[&["--json"], arguments].concat());
-        let report: Value = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{error}: {}", text(&output.stderr)));
-        assert_eq!(report["exit_code"], output.status.code().unwrap());
-        assert_eq!(report["valid"], output.status.code() == Some(0));
+        let printed = self.run(&[&["--json"], arguments].concat());
+        let report: Value = serde_json::from_str(&printed.out)
+            .unwrap_or_else(|error| panic!("{error}: {}", printed.err));
+        assert_eq!(report["exit_code"], printed.code);
+        assert_eq!(report["valid"], printed.code == 0);
         report
     }
 
@@ -201,10 +171,6 @@ fn listed(report: &Value) -> Vec<String> {
         .collect()
 }
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
-}
-
 /// The problems of a sound catalogue after one change.
 fn after(change: impl FnOnce(&Catalogue)) -> Vec<String> {
     let catalogue = Catalogue::new();
@@ -216,17 +182,12 @@ fn after(change: impl FnOnce(&Catalogue)) -> Vec<String> {
 fn a_sound_catalogue_can_be_used_and_no_check_is_run() {
     let catalogue = Catalogue::new();
     let output = catalogue.run(&[]);
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(text(&output.stderr), "");
-    let root = catalogue.root().canonicalize().unwrap();
+    assert_eq!(output.code, 0);
+    assert_eq!(output.err, "");
     assert_eq!(
-        text(&output.stdout),
-        format!(
-            "Read the files on disk in {}.\n\nThe catalogue can be used. It has 4 records, 1 check and 3 ecosystems.\n",
-            root.display()
-        )
+        output.out,
+        "Read the files on disk in /work/catalogue.\n\nThe catalogue can be used. It has 4 records, 1 check and 3 ecosystems.\n"
     );
-    assert!(!root.join("checks/ran").exists());
 }
 
 #[test]
@@ -240,7 +201,7 @@ fn the_json_has_the_shape_of_every_report() {
             "version": 1,
             "assay": env!("CARGO_PKG_VERSION"),
             "catalogue": {
-                "folder": catalogue.root().canonicalize().unwrap(),
+                "folder": CATALOGUE,
                 "revision": null,
                 "working_files": true,
             },
@@ -269,7 +230,7 @@ fn claim_files_are_counted_and_looked_at() {
     catalogue.edit("intents/team/general.toml", own, shared);
     let output = catalogue.run(&[]);
     assert!(
-        text(&output.stdout).ends_with(
+        output.out.ends_with(
             "The catalogue can be used. It has 4 records, 1 claim file, 1 check and 3 ecosystems.\n"
         ),
         "{output:?}"
@@ -306,7 +267,7 @@ fn a_record_that_is_not_toml_is_reported_by_line_and_the_rest_are_still_looked_a
 #[test]
 fn a_record_that_is_not_text_is_reported() {
     let problems = after(|catalogue| {
-        fs::write(catalogue.root().join("intents/team/binary.toml"), [0xff, 0xfe]).unwrap();
+        catalogue.write("intents/team/binary.toml", [0xff, 0xfe]);
     });
     assert_eq!(problems.len(), 1);
     assert!(problems[0].starts_with("intents/team/binary.toml -: It cannot be read: "));
@@ -490,9 +451,9 @@ fn a_check_that_cannot_be_run_is_reported() {
         ("", "run: The entry has a language and names no check to run."),
     ] {
         let problems = after(|catalogue| {
-            fs::write(catalogue.folder.path().join("outside.sh"), "").unwrap();
-            std::os::unix::fs::symlink("../../outside.sh", catalogue.root().join("checks/link.sh"))
-                .unwrap();
+            let files = &catalogue.desk.computer.files;
+            files.put("/work/outside.sh", "");
+            files.put_link(catalogue.at("checks/link.sh"), "../../outside.sh");
             catalogue.write("checks/plain.sh", "");
             catalogue.edit(file, "checks/fine.sh", run);
         });
@@ -659,7 +620,7 @@ fn a_nested_ecosystem_implies_the_one_around_it() {
 #[test]
 fn without_a_usable_declaration_only_that_is_reported() {
     let missing = after(|catalogue| {
-        fs::remove_file(catalogue.root().join("ecosystems.toml")).unwrap();
+        catalogue.remove("ecosystems.toml");
     });
     assert_eq!(
         missing,
@@ -678,9 +639,9 @@ fn without_a_usable_declaration_only_that_is_reported() {
 #[test]
 fn a_catalogue_of_general_intents_needs_no_ecosystems() {
     let problems = after(|catalogue| {
-        fs::remove_file(catalogue.root().join("ecosystems.toml")).unwrap();
+        catalogue.remove("ecosystems.toml");
         for folder in ["elixir", "rust"] {
-            fs::remove_dir_all(catalogue.root().join("intents/team").join(folder)).unwrap();
+            catalogue.remove(&format!("intents/team/{folder}"));
         }
     });
     assert!(problems.is_empty(), "{problems:?}");
@@ -694,8 +655,8 @@ fn the_text_lists_every_file_once_with_what_to_do() {
     }
     catalogue.edit("intents/team/rust/checked.toml", "checks/fine.sh", "checks/gone.sh");
     let output = catalogue.run(&[]);
-    assert_eq!(output.status.code(), Some(1));
-    let said = text(&output.stdout);
+    assert_eq!(output.code, 1);
+    let said = output.out;
     let (_, rest) = said.split_once("\n\n").unwrap();
     assert_eq!(
         rest,
@@ -712,7 +673,7 @@ intents/team/rust/checked.toml
 Found 3 problems in 3 files. Looked at 4 records, 1 check and 3 ecosystems.
 "
     );
-    assert_eq!(text(&catalogue.run(&[]).stdout), said);
+    assert_eq!(catalogue.run(&[]).out, said);
 }
 
 #[test]
@@ -720,25 +681,18 @@ fn files_on_disk_are_read_unless_a_commit_is_named() {
     let catalogue = Catalogue::new();
     let commit = catalogue.commit();
     let short = &commit[..7];
-    let root = catalogue.root().canonicalize().unwrap();
-    let first_line = |output: &Output| text(&output.stdout).lines().next().unwrap().to_owned();
+    let first_line = |output: &Printed| output.out.lines().next().unwrap().to_owned();
     assert_eq!(
         first_line(&catalogue.run(&[])),
-        format!(
-            "Read the files on disk in {}. They are those of commit {short}.",
-            root.display()
-        )
+        format!("Read the files on disk in {CATALOGUE}. They are those of commit {short}.")
     );
 
     catalogue.edit("intents/team/general.toml", "'proposed'", "'done'");
     let on_disk = catalogue.run(&[]);
-    assert_eq!(on_disk.status.code(), Some(1));
+    assert_eq!(on_disk.code, 1);
     assert_eq!(
         first_line(&on_disk),
-        format!(
-            "Read the files on disk in {}, with changes that are not committed.",
-            root.display()
-        )
+        format!("Read the files on disk in {CATALOGUE}, with changes that are not committed.")
     );
     assert_eq!(
         catalogue.report(&["--working-files"])["catalogue"]["revision"],
@@ -746,17 +700,17 @@ fn files_on_disk_are_read_unless_a_commit_is_named() {
     );
 
     let committed = catalogue.run(&["--catalogue-revision", "HEAD"]);
-    assert_eq!(committed.status.code(), Some(0));
-    assert_eq!(first_line(&committed), format!("Read commit {short} of {}.", root.display()));
-    assert!(text(&committed.stderr).contains("changes that are not committed"));
+    assert_eq!(committed.code, 0);
+    assert_eq!(first_line(&committed), format!("Read commit {short} of {CATALOGUE}."));
+    assert!(committed.err.contains("changes that are not committed"));
 }
 
 #[test]
 fn a_commit_with_a_check_that_is_not_executable_is_reported() {
     let catalogue = Catalogue::new();
-    catalogue.mode("checks/fine.sh", 0o644);
+    catalogue.set_executable("checks/fine.sh", false);
     catalogue.commit();
-    catalogue.mode("checks/fine.sh", 0o755);
+    catalogue.set_executable("checks/fine.sh", true);
     assert!(catalogue.problems().is_empty());
     let report = catalogue.report(&["--catalogue-revision", "HEAD"]);
     assert_eq!(
@@ -769,39 +723,48 @@ fn a_commit_with_a_check_that_is_not_executable_is_reported() {
 
 #[test]
 fn the_catalogue_is_the_one_named_or_the_one_around_the_current_folder() {
-    let (here, other) = (Catalogue::new(), Catalogue::new());
+    let here = Catalogue::new();
+    // A sound one beside it.
+    let other = "/work/other";
+    let files = &here.desk.computer.files;
+    files.put(format!("{other}/ecosystems.toml"), "");
+    files.put(format!("{other}/intents/team/general.toml"), record("team/general", REVIEW, ""));
     here.edit("intents/team/general.toml", "'proposed'", "'done'");
-    let inside = here.root().join("intents/team/rust");
-    assert_eq!(here.run_in(&inside, &[]).status.code(), Some(1));
+    assert_eq!(here.run_in(here.at("intents/team/rust"), &[]).code, 1);
     // The folder of a pack has records too, and is no catalogue of its own.
     here.move_to_pack("rust", "team/rust/checked");
-    let inside = here.root().join("packs/rust");
-    assert_eq!(here.run_in(&inside, &[]).status.code(), Some(1));
-    let named = other.root();
-    let named = named.to_str().unwrap();
-    assert_eq!(here.run_in(&inside, &["--catalogue", named]).status.code(), Some(0));
+    let inside = here.at("packs/rust");
+    let around = here.run_in(&inside, &[]);
+    assert_eq!(around.code, 1);
+    assert!(
+        around.out.starts_with("Read the files on disk in /work/catalogue."),
+        "{around:?}"
+    );
+    let named = here.run_in(&inside, &["--catalogue", other]);
+    assert_eq!(named.code, 0);
+    assert!(named.out.starts_with("Read the files on disk in /work/other."), "{named:?}");
 }
 
 #[test]
 fn a_catalogue_that_cannot_be_looked_at_ends_with_2() {
     let catalogue = Catalogue::new();
-    let refused = |folder: &Path, arguments: &[&str]| {
-        let output = catalogue.run_in(folder, arguments);
-        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
-        assert_eq!(text(&output.stdout), "");
-        text(&output.stderr)
-    };
+    let files = &catalogue.desk.computer.files;
     // A repository inside a catalogue is not a part of it.
-    let apart = catalogue.root().join("apart");
-    fs::create_dir_all(apart.join(".git")).unwrap();
-    assert!(refused(&apart, &[]).contains("--catalogue DIR"));
+    let apart = catalogue.at("apart");
+    files.put_folder(apart.join(".git"));
+    let refused = |arguments: &[&str]| {
+        let printed = catalogue.run_in(&apart, arguments);
+        assert_eq!((printed.code, printed.out.as_str()), (2, ""), "{arguments:?}");
+        printed.err
+    };
+    assert!(refused(&[]).contains("--catalogue DIR"));
 
-    let empty = tempfile::tempdir().unwrap();
-    let empty_folder = empty.path().to_str().unwrap();
-    assert!(refused(&apart, &["--catalogue", empty_folder]).contains("has no intents folder"));
-    fs::create_dir(empty.path().join("intents")).unwrap();
-    assert!(refused(&apart, &["--catalogue", empty_folder]).contains("has no records"));
-    assert!(refused(&apart, &["--catalogue", "nowhere"]).contains("cannot be read"));
+    files.put_folder("/work/empty");
+    let empty = ["--catalogue", "/work/empty"];
+    assert!(refused(&empty).contains("has no intents folder"));
+    files.put_folder("/work/empty/intents");
+    assert!(refused(&empty).contains("has no records"));
+    assert!(refused(&["--catalogue", "nowhere"]).contains("cannot be read"));
 }
 
 /// An entry of a pack, sound unless `more` makes it something else.
@@ -829,7 +792,7 @@ fn packs_are_counted_and_their_checks_are_checks() {
     catalogue.write("packs/README.md", "Words.");
     let output = catalogue.run(&[]);
     assert!(
-        text(&output.stdout).ends_with(
+        output.out.ends_with(
             "The catalogue can be used. It has 4 records, 1 language pack, 3 checks and 3 ecosystems.\n"
         ),
         "{output:?}"
@@ -838,7 +801,6 @@ fn packs_are_counted_and_their_checks_are_checks() {
         catalogue.report(&[])["examined"],
         json!({"records": 4, "packs": 1, "checks": 3, "ecosystems": 3})
     );
-    assert!(!catalogue.root().join("checks/ran").exists());
 }
 
 #[test]
@@ -846,8 +808,7 @@ fn a_pack_that_cannot_be_read_is_reported_and_the_rest_is_looked_at() {
     let problems = after(|catalogue| {
         catalogue.write(RUST_PACK, "a = 1\nchecks = what\n");
         catalogue.write("packs/elixir/pack.toml", "version = 1\nchecks = 'none'\n");
-        fs::create_dir_all(catalogue.root().join("packs/phoenix")).unwrap();
-        fs::write(catalogue.root().join("packs/phoenix/pack.toml"), [0xff, 0xfe]).unwrap();
+        catalogue.write("packs/phoenix/pack.toml", [0xff, 0xfe]);
         catalogue.edit("intents/team/general.toml", "'proposed'", "'done'");
     });
     assert_eq!(problems.len(), 5, "{problems:#?}");
@@ -866,8 +827,7 @@ fn a_pack_that_cannot_be_read_is_reported_and_the_rest_is_looked_at() {
 #[test]
 fn a_pack_is_for_an_ecosystem_that_is_declared() {
     let problems = after(|catalogue| {
-        catalogue
-            .write("packs/fortran/pack.toml", &entry("team/general", "run = 'checks/fine.sh'"));
+        catalogue.write("packs/fortran/pack.toml", entry("team/general", "run = 'checks/fine.sh'"));
         // A folder with no pack in it is no better.
         catalogue.write("packs/cobol/notes.md", "Words.");
         catalogue.write("packs/elixir/notes.md", "Words.");
@@ -888,7 +848,7 @@ fn a_pack_is_for_an_ecosystem_that_is_declared() {
     let used = after(|catalogue| {
         let declared = format!("{ECOSYSTEMS}\n[go]\nsignatures = [{{ file = 'go.mod' }}]\n");
         catalogue.write("ecosystems.toml", &declared);
-        catalogue.write("packs/go/pack.toml", &entry("team/general", "run = 'checks/fine.sh'"));
+        catalogue.write("packs/go/pack.toml", entry("team/general", "run = 'checks/fine.sh'"));
     });
     assert!(used.is_empty(), "{used:?}");
 }
@@ -896,8 +856,8 @@ fn a_pack_is_for_an_ecosystem_that_is_declared() {
 #[test]
 fn without_a_declaration_a_pack_counts_as_naming_its_language() {
     let problems = after(|catalogue| {
-        fs::remove_file(catalogue.root().join("ecosystems.toml")).unwrap();
-        catalogue.write("packs/go/pack.toml", &entry("team/general", "run = 'checks/fine.sh'"));
+        catalogue.remove("ecosystems.toml");
+        catalogue.write("packs/go/pack.toml", entry("team/general", "run = 'checks/fine.sh'"));
     });
     assert_eq!(
         problems,
@@ -952,7 +912,7 @@ fn each_fault_of_an_entry_of_a_pack_is_reported_at_its_field() {
     ] {
         let in_the_pack = after(|catalogue| {
             catalogue.write("checks/plain.sh", "echo\n");
-            catalogue.write(RUST_PACK, &entry("team/general", more));
+            catalogue.write(RUST_PACK, entry("team/general", more));
         });
         let in_the_record = after(|catalogue| {
             catalogue.write("checks/plain.sh", "echo\n");
@@ -1030,11 +990,11 @@ fn a_general_intent_leaves_the_languages_to_the_packs() {
     );
     // Without a declaration, nobody can say that there is a pack to move it to.
     let catalogue = checked("language = 'rust', run = 'checks/fine.sh'");
-    fs::remove_file(catalogue.root().join("ecosystems.toml")).unwrap();
+    catalogue.remove("ecosystems.toml");
     assert_eq!(catalogue.problems().len(), 1);
     // The fix makes the catalogue sound.
     let catalogue = Catalogue::new();
-    catalogue.write(RUST_PACK, &entry("team/general", "run = 'checks/fine.sh'"));
+    catalogue.write(RUST_PACK, entry("team/general", "run = 'checks/fine.sh'"));
     assert!(catalogue.problems().is_empty());
 }
 
@@ -1056,7 +1016,7 @@ fn records_in_packs_are_looked_at_like_any_other() {
     let checked = in_pack("rust", "team/rust/checked");
     catalogue.edit(&checked, "'proposed'", "'done'");
     catalogue
-        .write(&in_pack("elixir", "team/elixir/maps"), &record("team/elixir/lists", REVIEW, ""));
+        .write(&in_pack("elixir", "team/elixir/maps"), record("team/elixir/lists", REVIEW, ""));
     let lists = in_pack("elixir", "team/elixir/lists");
     let maps = in_pack("elixir", "team/elixir/maps");
     assert_eq!(
@@ -1070,7 +1030,7 @@ fn records_in_packs_are_looked_at_like_any_other() {
     // The place for a check of an intent in a pack is the record there.
     let catalogue = Catalogue::new();
     catalogue.move_to_pack("rust", "team/rust/checked");
-    catalogue.write(RUST_PACK, &entry("team/rust/checked", "run = 'checks/fine.sh'"));
+    catalogue.write(RUST_PACK, entry("team/rust/checked", "run = 'checks/fine.sh'"));
     assert_eq!(
         catalogue.report(&[])["problems"][0]["fix"],
         format!("Put the check in the evidence of {checked}, with its language.")
@@ -1097,7 +1057,7 @@ fn a_record_is_in_the_folder_where_it_belongs() {
     catalogue.write("packs/elixir/pack.toml", "");
     assert!(told(&catalogue).is_empty());
     // An empty one does, for what is nested in it too.
-    fs::create_dir(catalogue.root().join("packs/elixir/intents")).unwrap();
+    catalogue.desk.computer.files.put_folder(catalogue.at("packs/elixir/intents"));
     assert_eq!(
         told(&catalogue),
         [lists, streams].map(|key| move_it(format!("intents/{key}.toml"), in_pack("elixir", key)))

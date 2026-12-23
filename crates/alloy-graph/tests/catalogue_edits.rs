@@ -171,7 +171,7 @@ impl Desk {
         Self::open(
             files,
             Inputs {
-                atlas,
+                atlas: Some(atlas),
                 editable: true,
                 repository: Some("/world/sample".into()),
             },
@@ -238,8 +238,13 @@ impl<F: FileGateway + Clone + 'static> Desk<F> {
         GraphStore::build(inputs, env).unwrap()
     }
 
+    /// The root of the catalogue that is open.
+    fn atlas(&self) -> &Path {
+        self.inputs.atlas.as_deref().unwrap()
+    }
+
     fn path(&self, key: &str) -> PathBuf {
-        let root = &self.inputs.atlas;
+        let root = self.atlas();
         let record = format!("intents/{key}.toml");
         let packs = self.files.list(&root.join("packs")).unwrap_or_default();
         packs
@@ -722,7 +727,7 @@ tradeoff = "There are more files."
     );
     let standing = desk.model().standing(&intent(key)).unwrap();
     assert_eq!(standing.kind, StandingKind::NotObserved);
-    let examined = alloy_graph::catalogue::examine(&desk.files, &desk.inputs.atlas).unwrap();
+    let examined = alloy_graph::catalogue::examine(&desk.files, desk.atlas()).unwrap();
     let about = examined
         .problems
         .iter()
@@ -972,9 +977,9 @@ fn with_a_fraction(text: &str) -> String {
 #[test]
 fn a_change_and_the_change_back_leave_the_file_as_it_was() {
     let mut desk = Desk::new();
-    write_claims(&desk.files, &desk.inputs.atlas);
+    write_claims(&desk.files, desk.atlas());
     desk.reopen();
-    let (files, atlas) = (desk.files.clone(), desk.inputs.atlas.clone());
+    let (files, atlas) = (desk.files.clone(), desk.atlas().to_owned());
     let claims =
         || SHARED.map(|(key, _)| files.read(&atlas.join(format!("claims/{key}.toml"))).unwrap());
     let claims_before = claims();
@@ -1367,14 +1372,13 @@ fn nothing_is_written_through_a_link_that_leads_out() {
     assert_eq!(desk.refuses(&[title(GENERAL, "Other")]), refused(GENERAL));
 
     // A folder that is.
-    desk.files
-        .put_link(desk.inputs.atlas.join("intents/craftsperson/python"), outside);
+    desk.files.put_link(desk.atlas().join("intents/craftsperson/python"), outside);
     let key = "craftsperson/python/keep-modules-small";
     let create = Command::CreateIntent(Box::new(new_intent(key, "Keep modules small")));
     assert_eq!(desk.refuses(&[create]), refused(key));
 
     // A pack whose folder of records is.
-    desk.files.put_link(desk.inputs.atlas.join("packs/rust/intents"), outside);
+    desk.files.put_link(desk.atlas().join("packs/rust/intents"), outside);
     desk.reopen();
     let key = "craftsperson/rust/keep-modules-small";
     let create = Command::CreateIntent(Box::new(new_intent(key, "Keep modules small")));
@@ -1478,7 +1482,7 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     }
     write_claims(&DiskFiles, &atlas);
     let inputs = Inputs {
-        atlas,
+        atlas: Some(atlas),
         editable: true,
         repository: None,
     };
@@ -1524,7 +1528,7 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
         }
     }
 
-    let claim_files = files_of(&desk.inputs.atlas.join("claims"));
+    let claim_files = files_of(&desk.atlas().join("claims"));
     let (mut fractions, mut still_cases) = (0, 0);
     let (mut made, mut lines) = (BTreeMap::new(), BTreeMap::new());
     for round in &rounds {

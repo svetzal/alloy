@@ -11,12 +11,12 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
 | Path | What it holds |
 | --- | --- |
 | `src/common.rs` | The options that name the codebase and the catalogue (`Places`), the folders that they lead to (`Folders`), and those of the command lines with `--json` (`Common`) |
-| `src/computer.rs` | What a front end takes from the computer it runs on, behind one gateway (`Computer`): files, the current folder, git, the copy of a commit, the clock |
+| `src/computer.rs` | What a front end takes from the computer it runs on, behind one gateway (`Computer`): files, the current folder, git, the copy of a commit, the clock, and who uses it: their home folder, their name there and their name in git |
 | `src/computer/this.rs` | The real one (`ThisComputer`), with `cache.rs` for the copies on disk and `listing.rs` for what git printed about a commit |
 | `src/computer/memory.rs` | One in memory (`MemoryComputer`), for tests and examples |
 | `src/catalogue.rs` | Which catalogue is read, and whether changes to it were left out |
 | `src/session.rs` | A catalogue read with a codebase or alone, where a reading looked (`Reading`), and edits to the files of both |
-| `src/author.rs` | Who is deciding |
+| `src/author.rs` | Who is deciding (`Session::author`) |
 | `src/settings.rs` | The check tables of `assay.toml` |
 | `src/answer.rs` | How an answer, its notices and its exit code leave the program (`Printed` is what they come to, and `finish` prints it) |
 | `src/names.rs` | Finding an intent by what a person typed |
@@ -50,17 +50,14 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
   give, and what an answer means, is in `catalogue.rs`, `common.rs` and `session.rs`, so
   that it is the same on both computers. What is read from the output of git is a pure
   function in `computer/listing.rs`.
-- Three things do not go through the gateway yet, because only `assay` and the desktop app
-  use them: the name in `author`, the home folder in `Folder`, and the empty catalogue in
-  a temporary folder that `records_alone` makes.
 - The options, `assay.toml` and the folder in the cache are relied on by people
   and by `apps/assay/README.md` and `apps/smelt/README.md`, which describe them. Add to them, and do not
   rename them.
 - **An error says what to do next.**
 - What this library does is tested through a front end
   (`apps/assay/tests/cli.rs`, `apps/smelt/tests/cli.rs`,
-  `apps/desktop/tests/window.rs`), apart from `Computer` (`tests/computer.rs`) and
-  opening a catalogue (`tests/catalogue.rs`).
+  `apps/desktop/tests/window.rs`), apart from `Computer` (`tests/computer.rs`),
+  opening a catalogue (`tests/catalogue.rs`), and what a unit test shows beside the code.
 - **No test that runs by default does I/O.** Use `MemoryComputer`: put files in it, commit
   a folder, go to a folder. When `Computer` gets a new method or behaviour, add a case to
   `tests/computer.rs`. Each case there runs in memory in every build, and with git and a

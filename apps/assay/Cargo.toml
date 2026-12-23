@@ -11,7 +11,7 @@ publish = false
 alloy-graph = { path = "../../crates/alloy-graph" }
 alloy-workbench = { path = "../../crates/alloy-workbench" }
 anyhow = "1"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
 serde = { version = "1", features = ["derive"] }

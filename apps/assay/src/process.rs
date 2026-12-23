@@ -1,44 +1,70 @@
-//! Running one program to its end, or until it has had long enough.
+//! Running the programs that are checks as processes of this computer.
 //!
+//! A program runs to its end, or until it has had long enough.
 //! What it prints is read on threads of its own, up to a limit, so a program
 //! that prints a lot can neither block nor fill the memory. A program that has
 //! to be stopped is stopped with everything it started.
+use crate::programs::{Ending, OUTPUT_KEPT, Order, Programs, Ran};
+use anyhow::{Context, Result};
 use std::{
-    io::Read,
+    io::{IsTerminal, Read},
     process::{Child, Command, Stdio},
     sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-/// The most bytes kept of standard output. A verdict is far smaller.
-pub const OUTPUT_KEPT: u64 = 16 * 1024 * 1024;
 /// The most bytes kept of standard error.
 const ERRORS_KEPT: u64 = 64 * 1024;
 /// How often a running program is looked at.
 const PAUSE: Duration = Duration::from_millis(10);
 
-/// How a program ended.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Ending {
-    /// It ended by itself.
-    Exited {
-        /// Its exit code. `None` when a signal ended it.
-        code: Option<i32>,
-        /// What it printed. `None` when that was more than [`OUTPUT_KEPT`].
-        output: Option<Vec<u8>>,
-        /// What it printed on standard error, as text.
-        errors: String,
-    },
-    /// It was stopped because it had long enough.
-    Stopped,
-    /// It could not be started, and why.
-    NotStarted(String),
+/// The programs that are checks, each started as a process. Progress is drawn on
+/// standard error, when that is a terminal.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Processes;
+
+impl Programs for Processes {
+    fn run(&self, order: &Order<'_>) -> Result<Ran> {
+        // It is taken away with its file when the program has ended.
+        let folder = tempfile::tempdir().context("a temporary folder cannot be made")?;
+        let settings_file = folder.path().join("settings.json");
+        std::fs::write(&settings_file, order.settings)
+            .context("the settings of a check cannot be written to a temporary folder")?;
+        let mut command = Command::new(order.program);
+        command
+            .arg("--workspace")
+            .arg(order.project)
+            .arg("--config")
+            .arg(&settings_file)
+            .current_dir(order.catalogue)
+            // A check in Python would otherwise leave compiled files in the
+            // catalogue, which is only read.
+            .env("PYTHONDONTWRITEBYTECODE", "1");
+        let started = Instant::now();
+        let ending = run(&mut command, || started.elapsed() >= order.time_limit);
+        Ok(Ran {
+            ending,
+            settings_file,
+        })
+    }
+
+    fn show_progress(&self, finished: usize, all: usize) {
+        if std::io::stderr().is_terminal() {
+            eprint!("\rChecked {finished} of {all}");
+        }
+    }
+
+    fn clear_progress(&self) {
+        if std::io::stderr().is_terminal() {
+            eprint!("\r\x1b[K");
+        }
+    }
 }
 
 /// Run a program, and stop it with everything it started once `long_enough`
 /// says so.
-pub fn run(command: &mut Command, long_enough: impl Fn() -> bool) -> Ending {
+fn run(command: &mut Command, long_enough: impl Fn() -> bool) -> Ending {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {

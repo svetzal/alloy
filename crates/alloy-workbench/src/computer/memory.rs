@@ -18,14 +18,15 @@ use std::{
 /// The folder for copies of commits, away from what a test puts in the files.
 const CACHE: &str = "/cache";
 
-/// Midday on 4 December 2026, in seconds. It is always then.
+/// Midday on 4 December 2026, in seconds. It is then until a test says otherwise.
 const NOW: i64 = 1_796_385_600;
 
 /// The fewest letters that name a commit.
 const FEWEST_LETTERS: usize = 4;
 
 /// A computer in memory, which does what a real one does. It reads nothing from
-/// disk, starts no git, and its time stands still.
+/// disk, starts no git, and its time stands still until somebody sets it. Nobody has a
+/// name or a home folder there until one is given.
 ///
 /// A clone is a handle on the same computer. So a test can keep one, give one to
 /// what it tests, and change a file or commit in between.
@@ -63,6 +64,12 @@ struct State {
     current_folder: Option<PathBuf>,
     /// The commits of each checkout, the first one first, by its top folder.
     checkouts: BTreeMap<PathBuf, Vec<Commit>>,
+    /// The name that git has in a checkout, by its top folder.
+    names_in_git: BTreeMap<PathBuf, String>,
+    user_name: Option<String>,
+    home_folder: Option<PathBuf>,
+    /// `None` for [`NOW`].
+    time: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +150,61 @@ impl MemoryComputer {
             files,
         });
         name
+    }
+
+    /// Set the name of whoever commits in a checkout, as `git config user.name` does.
+    ///
+    /// ```
+    /// use alloy_workbench::computer::{Computer, MemoryComputer};
+    /// use std::path::Path;
+    ///
+    /// let computer = MemoryComputer::default();
+    /// computer.start_checkout("/work/rates");
+    /// computer.set_name_in_git("/work/rates", "Robin Example");
+    /// let name = computer.name_in_git(Path::new("/work/rates"));
+    /// assert_eq!(name.as_deref(), Some("Robin Example"));
+    /// ```
+    pub fn set_name_in_git(&self, checkout: impl AsRef<Path>, name: impl Into<String>) {
+        let top = self.in_full(checkout.as_ref());
+        self.state().names_in_git.insert(top, name.into());
+    }
+
+    /// Say who uses the computer: the name that the person has there, and the home
+    /// folder. The folder is made when needed.
+    ///
+    /// ```
+    /// use alloy_workbench::computer::{Computer, MemoryComputer};
+    /// use std::path::Path;
+    ///
+    /// let computer = MemoryComputer::default();
+    /// assert_eq!(computer.home_folder(), None);
+    /// computer.set_user("robin", "/home/robin");
+    /// assert_eq!(computer.user_name().as_deref(), Some("robin"));
+    /// assert_eq!(computer.home_folder().as_deref(), Some(Path::new("/home/robin")));
+    /// ```
+    pub fn set_user(&self, name: impl Into<String>, home_folder: impl Into<PathBuf>) {
+        let home_folder = home_folder.into();
+        self.files.put_folder(&home_folder);
+        let mut state = self.state();
+        state.user_name = Some(name.into());
+        state.home_folder = Some(home_folder);
+    }
+
+    /// Set the time. It stands still there until it is set again, also for a clock that
+    /// somebody has already.
+    ///
+    /// ```
+    /// use alloy_workbench::computer::{Computer, MemoryComputer};
+    /// use chrono::TimeDelta;
+    ///
+    /// let computer = MemoryComputer::default();
+    /// let clock = computer.clock();
+    /// let start = clock.now();
+    /// computer.set_time(start + TimeDelta::hours(1));
+    /// assert_eq!(clock.now() - start, TimeDelta::hours(1));
+    /// ```
+    pub fn set_time(&self, time: DateTime<Utc>) {
+        self.state().time = Some(time);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -238,7 +300,7 @@ impl Computer for MemoryComputer {
     }
 
     fn clock(&self) -> Box<dyn Clock> {
-        Box::new(StoppedClock)
+        Box::new(self.clone())
     }
 
     fn current_folder(&self) -> io::Result<PathBuf> {
@@ -280,6 +342,20 @@ impl Computer for MemoryComputer {
         }
         Ok(Some(copy))
     }
+
+    fn name_in_git(&self, folder: &Path) -> Option<String> {
+        let state = self.state();
+        let (top, _) = self.checkout_of(&state, folder)?;
+        state.names_in_git.get(&top).cloned()
+    }
+
+    fn user_name(&self) -> Option<String> {
+        self.state().user_name.clone()
+    }
+
+    fn home_folder(&self) -> Option<PathBuf> {
+        self.state().home_folder.clone()
+    }
 }
 
 impl RevisionGateway for MemoryComputer {
@@ -314,11 +390,10 @@ impl RevisionGateway for MemoryComputer {
     }
 }
 
-/// A clock on which it is always the same moment.
-struct StoppedClock;
-
-impl Clock for StoppedClock {
+impl Clock for MemoryComputer {
     fn now(&self) -> DateTime<Utc> {
-        DateTime::from_timestamp(NOW, 0).expect("a date in 2026 is in range")
+        self.state().time.unwrap_or_else(|| {
+            DateTime::from_timestamp(NOW, 0).expect("a date in 2026 is in range")
+        })
     }
 }

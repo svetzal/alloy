@@ -1,7 +1,7 @@
 //! The computer that a front end runs on, behind one gateway.
 //!
 //! Everything that opening a catalogue and a codebase needs from outside goes
-//! through a [`Computer`]: files, the current folder, git and the clock.
+//! through a [`Computer`]: files, the current folder, git, the clock and who uses it.
 //! [`ThisComputer`] is the real one. [`MemoryComputer`] is one in memory, for a test
 //! or an example. Whoever opens a session says which it means.
 //!
@@ -54,4 +54,16 @@ pub trait Computer: Send + Sync {
     /// checkout. `None` when git cannot read the folder there. It is an error when
     /// the copy cannot be written.
     fn copy_of_commit(&self, folder: &Path, commit: &str) -> Result<Option<PathBuf>>;
+
+    /// The name that git records for a person who commits in a checkout, as it was
+    /// written. `None` when git has none, or cannot say.
+    fn name_in_git(&self, folder: &Path) -> Option<String>;
+
+    /// The name that the person who uses the computer has there. `None` when it is
+    /// not known.
+    fn user_name(&self) -> Option<String>;
+
+    /// The home folder of that person, as the computer names it. `None` when it is not
+    /// known.
+    fn home_folder(&self) -> Option<PathBuf>;
 }

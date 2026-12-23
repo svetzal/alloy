@@ -45,7 +45,7 @@ fn example() -> Result<GraphStore, alloy_graph::Error> {
         "title = \"Keep modules small\"",
     )]);
     let inputs = Inputs {
-        atlas: "/catalogue".into(),
+        atlas: Some("/catalogue".into()),
         editable: true,
         repository: Some("/rates".into()),
     };

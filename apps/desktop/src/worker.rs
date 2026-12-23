@@ -1,7 +1,7 @@
 //! What takes time: reading the catalogue and the codebase, and saving. The
 //! worker owns what was opened. The app sends requests and receives replies.
 use alloy_graph::{DomainModel, Draft, Written};
-use alloy_workbench::{Folders, Reading, Session, author};
+use alloy_workbench::{Folders, Reading, Session};
 use anyhow::{Error, Result, anyhow};
 use std::sync::mpsc::{Receiver, Sender};
 
@@ -135,7 +135,7 @@ impl Worker {
             model: session.model.clone(),
             folders,
             author: match session.model.codebase() {
-                Some(_) => Some(author(session.root()?)?),
+                Some(_) => Some(session.author()?),
                 None => None,
             },
             uncommitted: session.catalogue.has_uncommitted_changes(),

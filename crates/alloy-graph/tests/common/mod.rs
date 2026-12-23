@@ -162,7 +162,7 @@ pub fn atlas() -> PathBuf {
 /// The fixture atlas, which is never written to.
 pub fn fixture() -> Inputs {
     Inputs {
-        atlas: atlas(),
+        atlas: Some(atlas()),
         editable: false,
         repository: None,
     }

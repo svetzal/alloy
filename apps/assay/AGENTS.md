@@ -37,18 +37,24 @@ settings, exit codes and JSON. Keep it true when you change any of them.
 
 | Path | What it holds |
 | --- | --- |
+| `src/main.rs` | The program: it passes this computer and its processes to the library |
+| `src/lib.rs` | What the library shows: `Cli`, `run` and `programs`, so that a test can run a command in memory |
 | `src/cli.rs` | Commands, options and help |
 | `src/checks.rs` | Which checks run, and what their answers mean |
+| `src/programs.rs` | The gateway for the programs that are checks (`Programs`): what one is given, and how it ended |
+| `src/programs/memory.rs` | Programs that a test describes (`MemoryPrograms`) |
 | `src/lint.rs` | Reads the files with the settings of a linter, and hands their texts on |
 | `src/lint/biome.rs` | What the settings of Biome and the scripts of a `package.json` say about a rule, from texts alone |
 | `src/lint/clippy.rs` | The same for the settings of Clippy |
 | `src/lint/credo.rs` | The same for Credo, whose settings are Elixir code that is parsed and never run |
-| `src/process.rs` | One program, its time limit and its output |
+| `src/process.rs` | The real gateway (`Processes`): one process, its file with settings, its time limit and its output, and the progress on a terminal |
 | `src/commands/` | One module for each command, or for a few of one kind |
 | `src/commands/check/text.rs` | What `assay check` says to a person, from plain data |
 | `src/json.rs`, `src/words.rs` | What every command prints |
-| `tests/cli.rs` | What the program does, run as a person runs it |
-| `tests/validate.rs` | What `assay validate` finds, in temporary catalogues |
+| `tests/cli.rs` | What each command does, run in memory |
+| `tests/validate.rs` | What `assay validate` finds, in catalogues in memory |
+| `tests/program.rs` | The program itself, with real scripts, git and a disk. It runs only on purpose |
+| `tests/common/` | A person at a computer in memory (`Desk`), the small catalogue and what its scripts do |
 | `tests/fixtures/catalogue/` | A catalogue whose checks are shell scripts |
 
 ## Rules
@@ -90,7 +96,24 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   says is a place, and never text inside a sentence.
 - **Record nothing that names a person's computer.** What a check says goes
   through `without_places`.
-- Tests do not depend on how long something takes.
+- **A check runs only through `Programs`.** The gateway says how a program ended. What
+  that means, and the words for it, are in `src/checks.rs`, so that they are the same for
+  a real program and for one in memory. Files, git, the time, the home folder and the name
+  of a person come from the `Computer`.
+- **No test that runs by default does I/O.** Run a command with `Desk` in
+  `tests/common/`. It fails when a command without `--apply`, or a refused one, changes a
+  file, and when a check runs that no test described. A new script in
+  `tests/fixtures/catalogue/` needs a line in `FIXTURE` and an arm in `act`.
+- **What only a real process, git or disk can show is in `tests/program.rs`.** Each test
+  there is marked `#[ignore = "integration: <what it needs>"]`, and what it decides is also
+  tested in memory. The gates do not run them. Run them after a change to
+  `src/process.rs`, `src/main.rs` or the scripts of the fixtures, and before a release:
+
+  ```bash
+  cargo test -p assay --test program -- --ignored
+  ```
+
+- Tests that run by default do not depend on how long something takes.
 
 ## Quality gate
 

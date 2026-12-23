@@ -3,9 +3,10 @@ mod text;
 
 use super::Answer;
 use crate::{
-    checks::{self, Found, Progress, Runner, Selection, ToJudge},
+    checks::{self, Found, Runner, Selection, ToJudge},
     cli::CheckArgs,
     json,
+    programs::Programs,
     words::{self, count},
 };
 use alloy_graph::{
@@ -18,7 +19,6 @@ use alloy_graph::{
 };
 use alloy_workbench::{Common, Session, Settings, computer::Computer, key, session::NO_RECORDS};
 use anyhow::{Result, bail};
-use chrono::Utc;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
@@ -99,7 +99,12 @@ impl Entry {
 }
 
 /// Run the checks a person asked for.
-pub fn run(common: &Common, args: &CheckArgs, computer: &Arc<dyn Computer>) -> Result<Answer> {
+pub fn run(
+    common: &Common,
+    args: &CheckArgs,
+    computer: &Arc<dyn Computer>,
+    programs: &dyn Programs,
+) -> Result<Answer> {
     let before = Session::open(common, computer)?;
     if args.apply.apply {
         before.needs_records()?;
@@ -107,17 +112,16 @@ pub fn run(common: &Common, args: &CheckArgs, computer: &Arc<dyn Computer>) -> R
     let settings = Settings::read(&*computer.files(), before.root()?, &before.model)?;
     let projects = before.projects()?;
     let selection = checks::select(&before.model, &projects, &args.intents)?;
-    let progress = Progress::new(selection.checks.len());
-    let at = Utc::now();
+    let at = computer.clock().now();
     let found = Runner {
         catalogue: &before.catalogue.folder,
         codebase: before.root()?,
         settings: &settings,
         timeout: Duration::from_secs(args.timeout),
+        computer: computer.as_ref(),
+        programs,
     }
-    .run(&selection.checks, |done| progress.at(done));
-    progress.finish();
-    let found = found?;
+    .run(&selection.checks)?;
     let reports: Vec<Report> = found.iter().map(|found| found.report.clone()).collect();
 
     // What was found is recorded against the files that were looked at.

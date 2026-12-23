@@ -160,7 +160,7 @@ impl World {
 
     fn store_at(&self, revisions: FixedRevision) -> GraphStore {
         let inputs = Inputs {
-            atlas: in_catalogue(""),
+            atlas: Some(in_catalogue("")),
             editable: true,
             repository: Some("/world/sample".into()),
         };

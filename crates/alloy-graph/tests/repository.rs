@@ -9,13 +9,14 @@
 mod common;
 
 use alloy_graph::{
-    Draft, Error, GraphStore, Revision, TreeEntry,
+    Draft, Error, GraphStore, Inputs, Revision, TreeEntry,
     domain::{
         ClaimKind, Decision, DomainModel, Doubt, LeftOut, Measure, MeasureValue, Outcome, Standing,
         StandingGroup, StandingKind,
         check::{self, Report, Run, Summary, Verdict as Found},
         commands::{Command, FindingInput, IntentField, stage},
         resolve::{Tree, Verdict},
+        shared::NewClaim,
     },
     files::{FileGateway, MemoryFiles},
     model::NamedNode,
@@ -25,8 +26,8 @@ use alloy_graph::{
 };
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use common::{
-    CountingIds, FixedRevision, ask, atlas, build_to_edit, codebase_with, column, files_in,
-    fixture_codebase, found, passing, quads, reports, run, sample,
+    CountingIds, FixedRevision, ask, atlas, build_to_edit, codebase_with, column, environment_on,
+    files_in, fixture_codebase, found, passing, quads, reports, run, sample,
 };
 use oxigraph::io::{RdfFormat, RdfParser};
 use serde_json::json;
@@ -1024,6 +1025,36 @@ fn the_codebase_can_be_named_and_described() {
         description: String::new(),
     };
     assert!(world.refusal(nameless).contains("needs a name"));
+}
+
+#[test]
+fn the_records_of_a_codebase_can_be_read_and_edited_with_no_catalogue() {
+    let mut world = World::with(&[]);
+    let inputs = Inputs {
+        atlas: None,
+        editable: false,
+        repository: Some(sample()),
+    };
+    world.store = GraphStore::build(&inputs, environment_on(&world.files)).unwrap();
+    assert_eq!(world.store.report().records, 0);
+    assert_eq!(world.model().context().atlas_revision, None);
+    assert_eq!(world.model().codebase().unwrap().title, "sample");
+    let describe = |title: &str| Command::DescribeCodebase {
+        title: title.into(),
+        description: String::new(),
+    };
+    world.apply(describe("Sample service"));
+    assert_eq!(world.model().codebase().unwrap().title, "Sample service");
+    assert!(world.file("codebase.ttl").contains("\"Sample service\""));
+
+    let claim = Command::CreateClaim(Box::new(NewClaim {
+        key: "testing/slow-tests".into(),
+        kind: ClaimKind::Threat,
+        text: "Tests are slow.".into(),
+        case_of: vec![],
+        cases: vec![],
+    }));
+    assert_eq!(world.refusal(claim), "No catalogue is open, so there is nowhere to write this.");
 }
 
 #[test]

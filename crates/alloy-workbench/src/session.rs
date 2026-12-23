@@ -1,9 +1,10 @@
 //! A codebase and a catalogue, read together.
 use crate::{
     Common, Places,
+    author::author,
     catalogue::{Catalogue, State},
     common::{Folder, Folders},
-    computer::{Computer, ThisComputer},
+    computer::Computer,
 };
 use alloy_graph::{
     DomainModel, Draft, Environment, GraphStore, Inputs, Written,
@@ -12,10 +13,10 @@ use alloy_graph::{
         commands::{self, Command},
     },
     ecosystems::{self, Project},
-    env::RandomIds,
+    env::{RandomIds, RevisionGateway},
     model::NamedNode,
 };
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -157,7 +158,15 @@ impl Session {
         if !catalogue.computer.files().is_folder(&catalogue.folder.join("intents")) {
             bail!("the catalogue has no intents folder, so it is not a catalogue of intents");
         }
-        let store = build(root.as_deref(), &catalogue)?;
+        let store = build(
+            &Inputs {
+                atlas: Some(catalogue.folder.clone()),
+                editable: catalogue.is_working_files(),
+                repository: root.clone(),
+            },
+            catalogue.revisions(),
+            catalogue.computer.as_ref(),
+        )?;
         if store.report().records == 0 {
             bail!("the catalogue has no intent that can be read");
         }
@@ -175,14 +184,32 @@ impl Session {
     /// It is an error when the catalogue was read alone.
     ///
     /// ```no_run
-    /// # use alloy_workbench::{Session, author};
-    /// # fn decide(session: &Session) -> anyhow::Result<()> {
-    /// let by = author(session.root()?)?;
+    /// # use alloy_workbench::Session;
+    /// # fn show(session: &Session) -> anyhow::Result<()> {
+    /// println!("The codebase is in {}.", session.root()?.display());
     /// # Ok(())
     /// # }
     /// ```
     pub fn root(&self) -> Result<&Path> {
         self.root.as_deref().ok_or_else(|| anyhow!(NO_CODEBASE))
+    }
+
+    /// The name that a decision about the codebase is recorded with: the one git
+    /// records for commits there, or the user's.
+    ///
+    /// Ask before anything is recorded. With no name to be found, this is an error that
+    /// says how to set one.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::Session;
+    /// # fn decide(session: &Session) -> anyhow::Result<()> {
+    /// let by = session.author()?;
+    /// println!("Adopted, as decided by {by}.");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn author(&self) -> Result<String> {
+        author(self.root()?, self.catalogue.computer.as_ref())
     }
 
     /// The codebase.
@@ -331,18 +358,18 @@ pub const NO_RECORDS: &str = "this codebase has no records yet. Describe it firs
 
 const NO_CODEBASE: &str = "no codebase is open";
 
-/// Read a catalogue, with a codebase when there is one.
-fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
+/// Read a catalogue, a codebase or both. Records that cannot be read are an error.
+fn build(
+    inputs: &Inputs,
+    revisions: Box<dyn RevisionGateway>,
+    computer: &dyn Computer,
+) -> Result<GraphStore> {
     let store = GraphStore::build(
-        &Inputs {
-            atlas: catalogue.folder.clone(),
-            editable: catalogue.is_working_files(),
-            repository: root.map(Path::to_owned),
-        },
+        inputs,
         Environment {
-            clock: catalogue.computer.clock(),
-            revisions: catalogue.revisions(),
-            files: catalogue.computer.files(),
+            clock: computer.clock(),
+            revisions,
+            files: computer.files(),
         },
     )?;
     if let Some(failure) = store.report().repository_failures.first() {
@@ -360,28 +387,27 @@ fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
 /// Use it where no catalogue is needed, such as to describe a codebase for the first
 /// time. A codebase with no records is not an error.
 ///
-/// It always reads this computer, because it makes an empty catalogue in a temporary
-/// folder there.
-///
-/// ```no_run
-/// use alloy_workbench::session::{codebase, records_alone};
+/// ```
+/// use alloy_workbench::{computer::MemoryComputer, session::{codebase, records_alone}};
 /// use std::path::Path;
 ///
-/// let (_store, model) = records_alone(Path::new("rates"))?;
+/// // A program gives a `ThisComputer`. This one is in memory.
+/// let computer = MemoryComputer::default();
+/// computer.files.put_folder("/work/rates");
+/// let (_store, model) = records_alone(Path::new("/work/rates"), &computer)?;
 /// let found = codebase(&model)?;
-/// if !found.declared {
-///     // With no records, the title is the name of the folder.
-///     println!("{} is not described yet.", found.title);
-/// }
+/// assert!(!found.declared);
+/// // With no records, the title is the name of the folder.
+/// assert_eq!(found.title, "rates");
 /// # Ok::<(), anyhow::Error>(())
 /// ```
-pub fn records_alone(root: &Path) -> Result<(GraphStore, DomainModel)> {
-    let nothing = tempfile::tempdir().context("a temporary folder cannot be made")?;
-    std::fs::create_dir(nothing.path().join("intents"))
-        .context("a temporary folder cannot be made")?;
-    let computer: Arc<dyn Computer> = Arc::new(ThisComputer::default());
-    let catalogue = Catalogue::open(nothing.path(), &State::WorkingFiles, &computer)?;
-    let store = build(Some(root), &catalogue)?;
+pub fn records_alone(root: &Path, computer: &dyn Computer) -> Result<(GraphStore, DomainModel)> {
+    let inputs = Inputs {
+        atlas: None,
+        editable: false,
+        repository: Some(root.to_owned()),
+    };
+    let store = build(&inputs, computer.revisions(), computer)?;
     let model = store.domain()?;
     Ok((store, model))
 }
@@ -409,20 +435,21 @@ pub fn codebase(model: &DomainModel) -> Result<&CodebaseView> {
 /// Use it with a store that has no [`Session`], such as that of [`records_alone`].
 /// A draft with no change in it writes nothing, and is not an error.
 ///
-/// ```no_run
+/// ```
 /// use alloy_graph::domain::commands::Command;
-/// use alloy_workbench::{Edit, session::{records_alone, save}};
+/// use alloy_workbench::{Edit, computer::MemoryComputer, session::{records_alone, save}};
 /// use std::path::Path;
 ///
-/// let (mut store, model) = records_alone(Path::new("rates"))?;
+/// let computer = MemoryComputer::default();
+/// computer.files.put_folder("/work/rates");
+/// let (mut store, model) = records_alone(Path::new("/work/rates"), &computer)?;
 /// let mut edit = Edit::new(&model);
 /// edit.make(&Command::DescribeCodebase {
 ///     title: "Rate card".into(),
 ///     description: "Works out what a shipment costs.".into(),
 /// })?;
-/// for file in save(&mut store, &edit.draft, true)?.codebase {
-///     println!("Wrote {file}");
-/// }
+/// let written = save(&mut store, &edit.draft, true)?;
+/// assert_eq!(written.codebase, [".intent/codebase.ttl"]);
 /// # Ok::<(), anyhow::Error>(())
 /// ```
 pub fn save(store: &mut GraphStore, draft: &Draft, apply: bool) -> Result<Written> {

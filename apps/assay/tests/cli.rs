@@ -1,89 +1,56 @@
-//! What `assay` does, run as a person runs it: against a small catalogue whose
-//! checks are shell scripts, and a codebase in a git repository of its own.
+//! What `assay` does: each command runs against a small catalogue whose checks are
+//! scripts, and a codebase in a git repository of its own. All of it is in memory, and
+//! each script is a function that does the same. `program.rs` starts the program itself.
 #![cfg(unix)]
 #![expect(
     clippy::panic,
     clippy::unwrap_used,
     reason = "a helper of a test stops it by failing"
 )]
-use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::{Command, Output},
-    thread,
-    time::{Duration, Instant},
+mod common;
+
+use alloy_graph::{Revision, Scope, files::FileGateway};
+use alloy_workbench::{
+    Printed,
+    computer::{Computer, MemoryComputer},
 };
-use tempfile::TempDir;
+use assay::programs::{Ending, MemoryPrograms, Order};
+use chrono::{TimeZone, Utc};
+use common::{CATALOGUE, Desk, WORK, entry, exited, fixture, note, printed};
+use serde_json::Value;
+use std::{path::Path, time::Duration};
 
 const AUTHOR: &str = "Robin Example";
+const CODEBASE: &str = "/work/rate-card";
 
-/// A catalogue and a codebase, each a git repository with one commit.
+/// A catalogue and a codebase, each a git repository with one commit, on a computer in
+/// memory. A person is in the codebase.
 struct World {
-    folder: TempDir,
+    desk: Desk,
 }
 
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
+/// A path of the catalogue, in full.
+fn in_catalogue(path: &str) -> String {
+    format!("{CATALOGUE}/{path}")
 }
 
-/// A command that does not read the settings of whoever runs the tests.
-fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
-    command
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("ALLOY_CATALOGUE_DIR");
-    for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
-        command.env_remove(variable);
-    }
-    command
-}
-
-fn git(folder: &Path, arguments: &[&str]) -> String {
-    let output = isolated("git").arg("-C").arg(folder).args(arguments).output().unwrap();
-    assert!(output.status.success(), "git {arguments:?}: {}", said(&output.stderr));
-    said(&output.stdout).trim().to_owned()
-}
-
-fn commit(folder: &Path, message: &str) -> String {
-    git(folder, &["add", "--all"]);
-    git(folder, &["commit", "--quiet", "--message", message]);
-    git(folder, &["rev-parse", "HEAD"])
-}
-
-fn said(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
+/// A path of the codebase, in full.
+fn in_codebase(path: &str) -> String {
+    format!("{CODEBASE}/{path}")
 }
 
 impl World {
     /// A codebase in Rust with no records.
     fn new() -> Self {
-        let world = Self {
-            folder: tempfile::tempdir().unwrap(),
-        };
-        copy(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalogue"),
-            &world.catalogue(),
-        );
-        fs::create_dir_all(world.codebase().join("src")).unwrap();
+        let desk = Desk::new(Some(CATALOGUE));
+        desk.put_fixture(CATALOGUE);
+        desk.computer.commit(CATALOGUE);
+        let world = Self { desk };
         world.write("Cargo.toml", "[package]\n");
         world.write("src/main.rs", "fn main() {\n}\n");
-        for folder in [world.catalogue(), world.codebase()] {
-            git(&folder, &["init", "--quiet", "--initial-branch=main"]);
-            git(&folder, &["config", "user.name", AUTHOR]);
-            git(&folder, &["config", "user.email", "robin@example.com"]);
-            commit(&folder, "Start");
-        }
+        world.commit_codebase();
+        world.computer().set_name_in_git(CODEBASE, AUTHOR);
+        world.computer().go_to(CODEBASE);
         world
     }
 
@@ -101,61 +68,71 @@ impl World {
         world
     }
 
-    fn catalogue(&self) -> PathBuf {
-        self.folder.path().join("catalogue")
+    fn computer(&self) -> &MemoryComputer {
+        &self.desk.computer
     }
 
-    fn codebase(&self) -> PathBuf {
-        self.folder.path().join("rate-card")
+    /// Commit the codebase, and say what the commit is called.
+    fn commit_codebase(&self) -> String {
+        self.computer().commit(CODEBASE)
+    }
+
+    /// Commit the catalogue, and say what the commit is called.
+    fn commit_catalogue(&self) -> String {
+        self.computer().commit(CATALOGUE)
+    }
+
+    /// The commit that a checkout is at.
+    fn head(&self, folder: &str) -> String {
+        self.computer().commit_named(Path::new(folder), "HEAD").unwrap()
     }
 
     /// Add intents to the catalogue, each with more lines for its record, and
     /// commit them.
     fn teach(&self, intents: &[(&str, &str)]) {
         for (key, more) in intents {
-            let file = self.catalogue().join("intents").join(format!("{key}.toml"));
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, format!("title = \"The {key} intent\"\n{more}\n")).unwrap();
+            let text = format!("title = \"The {key} intent\"\n{more}\n");
+            self.desk.put(in_catalogue(&format!("intents/{key}.toml")), text);
         }
-        commit(&self.catalogue(), "Add intents");
+        self.commit_catalogue();
     }
 
     /// Add an intent for Rust whose check prints this answer.
     fn teach_check(&self, name: &str, answer: &str) {
-        self.teach_script(name, &format!("echo '{answer}'"));
+        let answer = answer.to_owned();
+        self.teach_program(name, move |_| printed(answer.as_str()));
     }
 
-    /// Add an intent for Rust whose check is this shell script. It is given the
-    /// folder to look at as `$2`.
-    fn teach_script(&self, name: &str, body: &str) {
-        self.teach_program(name, &format!("#!/bin/sh\n{body}\n"));
-    }
-
-    /// Add an intent for Rust whose check is a file with this text.
-    fn teach_program(&self, name: &str, text: &str) {
-        let script = self.catalogue().join(format!("checks/{name}.sh"));
-        // A copy, so it can be run.
-        fs::copy(self.catalogue().join("checks/pass.sh"), &script).unwrap();
-        fs::write(script, text).unwrap();
+    /// Add an intent for Rust whose check is a program that does this.
+    fn teach_program(
+        &self,
+        name: &str,
+        act: impl Fn(&Order<'_>) -> Ending + Send + Sync + 'static,
+    ) {
+        let path = format!("checks/{name}.sh");
+        self.desk.put(in_catalogue(&path), "#!/bin/sh\n");
         let evidence = format!(
-            "evidence = [{{ type = \"static-check\", language = \"rust\", run = \"checks/{name}.sh\" }}]"
+            "evidence = [{{ type = \"static-check\", language = \"rust\", run = \"{path}\" }}]"
         );
+        self.desk.programs.put(path, act);
         self.teach(&[(&format!("team/rust/{name}"), &evidence)]);
     }
 
     /// Put a pack with one check in the catalogue, in place of the one it has for
     /// the language, and commit it.
     fn write_pack(&self, language: &str, check: &str) {
-        let file = self.catalogue().join(format!("packs/{language}/pack.toml"));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, format!("[[checks]]\n{check}")).unwrap();
-        commit(&self.catalogue(), "Write a pack");
+        let file = in_catalogue(&format!("packs/{language}/pack.toml"));
+        self.desk.put(file, format!("[[checks]]\n{check}"));
+        self.commit_catalogue();
     }
 
     fn write(&self, path: &str, text: &str) {
-        let file = self.codebase().join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
+        self.desk.put(in_codebase(path), text);
+    }
+
+    /// Take a file or a folder out of the codebase.
+    fn remove(&self, path: &str) {
+        self.computer().files.take_out(in_codebase(path));
     }
 
     /// Put the Rust code in these folders, in place of the root.
@@ -163,57 +140,42 @@ impl World {
         for folder in folders {
             self.write(&format!("{folder}/Cargo.toml"), "[package]\n");
         }
-        fs::remove_file(self.codebase().join("Cargo.toml")).unwrap();
-        fs::remove_dir_all(self.codebase().join("src")).unwrap();
+        self.remove("Cargo.toml");
+        self.remove("src");
     }
 
-    /// The command, run in the codebase.
-    fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = isolated(env!("CARGO_BIN_EXE_assay"));
-        command
-            .current_dir(self.codebase())
-            .env("XDG_CACHE_HOME", self.folder.path().join("cache"))
-            .env("ALLOY_CATALOGUE_DIR", self.catalogue())
-            .args(arguments);
-        command
+    fn run(&self, arguments: &[&str]) -> Printed {
+        self.desk.run(arguments)
     }
 
-    fn run(&self, arguments: &[&str]) -> Output {
-        self.command(arguments).output().unwrap()
-    }
-
-    /// Standard output of a command that must succeed.
     fn ok(&self, arguments: &[&str]) -> String {
-        let output = self.run(arguments);
-        assert_eq!(output.status.code(), Some(0), "{arguments:?}: {}", said(&output.stderr));
-        said(&output.stdout)
+        self.desk.ok(arguments)
     }
 
-    /// Standard error of a command that must fail, and write nothing on
-    /// standard output.
     fn refused(&self, arguments: &[&str]) -> String {
-        let output = self.run(arguments);
-        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {}", said(&output.stdout));
-        assert_eq!(said(&output.stdout), "");
-        said(&output.stderr)
+        self.desk.refused(arguments)
     }
 
-    /// The exit code and the JSON of a command.
-    fn json(&self, arguments: &[&str]) -> (i32, Value) {
-        let output = self.run(&[arguments, &["--json"]].concat());
-        let value = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{error}: {}", said(&output.stderr)));
-        (output.status.code().unwrap(), value)
+    fn json(&self, arguments: &[&str]) -> (u8, Value) {
+        self.desk.json(arguments)
     }
 
     /// Every record file, in one text.
     fn records(&self) -> String {
-        let Ok(entries) = fs::read_dir(self.codebase().join(".intent")) else {
-            return String::new();
-        };
-        let mut files: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
-        files.sort();
-        files.iter().map(|file| fs::read_to_string(file).unwrap()).collect()
+        let files = &self.computer().files;
+        let paths = files.contents(in_codebase(".intent")).into_keys();
+        paths
+            .map(|path| self.desk.text(Path::new(&in_codebase(".intent")).join(path)))
+            .collect()
+    }
+
+    /// The records may not say where anything is on this computer.
+    fn assert_no_place_is_recorded(&self) {
+        let records = self.records();
+        assert!(!records.is_empty());
+        for place in [WORK, "/cache", MemoryPrograms::SETTINGS_FILE] {
+            assert!(!records.contains(place), "{place} is in {records}");
+        }
     }
 }
 
@@ -233,19 +195,6 @@ fn groups(report: &Value, list: &str) -> Vec<String> {
 /// The intents that nothing is recorded about, as "key: why".
 fn no_record(report: &Value) -> Vec<String> {
     groups(report, "no_record")
-}
-
-fn entry<'a>(report: &'a Value, key: &str) -> &'a Value {
-    report["intents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["key"] == key)
-        .unwrap_or_else(|| panic!("no {key} in {report:#}"))
-}
-
-fn note<'a>(report: &'a Value, key: &str) -> &'a str {
-    entry(report, key)["observation"]["note"].as_str().unwrap()
 }
 
 #[test]
@@ -275,7 +224,7 @@ fn a_run_shows_first_what_was_adopted_and_is_not_held() {
     assert_eq!((code, &report["exit_code"]), (1, &1.into()));
     assert_eq!((&report["report"], &report["version"]), (&"check".into(), &1.into()));
 
-    let text = said(&world.run(&["check"]).stdout);
+    let text = world.run(&["check"]).out;
     let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("no {words} in {text}"));
     assert!(at("Adopted, and not held (1)") < at("Adopted, and the check gave no verdict (1)"));
     assert!(
@@ -310,7 +259,7 @@ fn only_what_the_codebase_adopted_decides_the_exit_code() {
         } else {
             World::adopting(adopted)
         };
-        assert_eq!(world.run(&["check"]).status.code(), Some(code), "{adopted:?}");
+        assert_eq!(world.run(&["check"]).code, code, "{adopted:?}");
     }
 }
 
@@ -359,7 +308,7 @@ fn a_check_that_finds_no_fault_could_not_tell_and_does_not_fail_the_run() {
     let (code, report) = world.json(&["check"]);
     assert_eq!(code, 2);
     assert_eq!(entry(&report, "team/rust/crashes")["gave_verdict"], false);
-    let text = said(&world.run(&["check"]).stdout);
+    let text = world.run(&["check"]).out;
     assert!(text.contains("    No verdict. KeyError: no pattern"), "{text}");
     assert!(
         text.contains("\nNothing was found wrong in 1 other adopted intent. A check can look for faults in it but cannot show that it is held.\n"),
@@ -372,19 +321,17 @@ fn a_check_that_finds_no_fault_could_not_tell_and_does_not_fail_the_run() {
 fn what_a_person_has_to_judge_is_shown_with_its_places_and_not_recorded() {
     let world = World::described();
     world.move_to(&["apps/price"]);
-    world.teach_script(
-        "asks",
-        r#"cat <<VERDICT
-{
-  "applicable": true, "followed": null, "evidence": ["No fault was found"],
-  "to_judge": [{ "text": "Is this input bounded?", "locations": [
-    { "path": "$2/src/a.rs", "line": 1 }, { "path": "src/a.rs", "line": 2 },
-    { "path": "src/a.rs", "line": 3 }, { "path": "src/a.rs", "line": 4 },
-    { "path": "src/a.rs", "line": 5 }, { "path": "src/b.rs" }
-  ]}]
-}
-VERDICT"#,
-    );
+    world.teach_program("asks", |order| {
+        let answer = r#"{
+          "applicable": true, "followed": null, "evidence": ["No fault was found"],
+          "to_judge": [{ "text": "Is this input bounded?", "locations": [
+            { "path": "$2/src/a.rs", "line": 1 }, { "path": "src/a.rs", "line": 2 },
+            { "path": "src/a.rs", "line": 3 }, { "path": "src/a.rs", "line": 4 },
+            { "path": "src/a.rs", "line": 5 }, { "path": "src/b.rs" }
+          ]}]
+        }"#;
+        printed(answer.replace("$2", order.project.to_str().unwrap()))
+    });
     let (_, report) = world.json(&["check", "--apply"]);
     let place = |path: &str, line: Option<u32>| serde_json::json!({"path": path, "line": line});
     let mut places: Vec<Value> =
@@ -595,11 +542,11 @@ fn a_check_with_no_result_recorded_is_said_until_one_is() {
 #[test]
 fn status_is_told_whatever_the_codebase_is_written_in() {
     let world = World::adopting(&["fails"]);
-    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    world.remove("Cargo.toml");
     let output = world.run(&["status", "--all"]);
-    assert_eq!(output.status.code(), Some(0));
-    assert!(said(&output.stdout).contains("team/rust/fails"));
-    let notice = said(&output.stderr);
+    assert_eq!(output.code, 0);
+    assert!(output.out.contains("team/rust/fails"));
+    let notice = output.err;
     assert!(
         notice.contains("Which other intents are for this codebase is not known")
             && notice.contains("ecosystems = [\"rust\"]"),
@@ -629,13 +576,19 @@ fn nothing_is_written_until_it_is_asked_for() {
         &["init", "--name", "Another name"],
     ] {
         let output = world.run(plan);
-        assert_eq!(output.status.code(), Some(0));
-        assert!(said(&output.stderr).contains("run it again with --apply"), "{plan:?}");
-        assert!(said(&output.stdout).contains(".intent/"), "{plan:?}");
+        assert_eq!(output.code, 0);
+        assert!(output.err.contains("run it again with --apply"), "{plan:?}");
+        assert!(output.out.contains(".intent/"), "{plan:?}");
         assert_eq!(world.records(), before, "{plan:?}");
     }
-    assert_eq!(git(&world.codebase(), &["status", "--porcelain"]), "?? .intent/");
-    assert_eq!(git(&world.catalogue(), &["status", "--porcelain"]), "");
+    // Nothing but the records differs from what was committed.
+    let stands = |folder: &str, scope| {
+        world.computer().revisions().revision(Path::new(folder), scope).unwrap()
+    };
+    let at = |folder: &str| Revision::At(world.head(folder));
+    assert_eq!(stands(CODEBASE, Scope::Without(".intent")), at(CODEBASE));
+    assert_eq!(stands(CODEBASE, Scope::Whole), Revision::NextAfter(world.head(CODEBASE)));
+    assert_eq!(stands(CATALOGUE, Scope::Whole), at(CATALOGUE));
 }
 
 #[test]
@@ -648,11 +601,15 @@ fn recording_the_same_run_twice_changes_only_the_time() {
             .map(|l| format!("{l}\n"))
             .collect()
     };
-    assert_eq!(world.run(&["check", "--apply"]).status.code(), Some(1));
+    assert_eq!(world.run(&["check", "--apply"]).code, 1);
     let first = world.records();
-    assert_eq!(world.run(&["check", "--apply"]).status.code(), Some(1));
-    assert_eq!(without_times(&world.records()), without_times(&first));
-    assert!(first.contains("observedAt"));
+    let later = Utc.with_ymd_and_hms(2026, 12, 5, 8, 0, 0).unwrap();
+    world.computer().set_time(later);
+    assert_eq!(world.run(&["check", "--apply"]).code, 1);
+    let second = world.records();
+    assert_eq!(without_times(&second), without_times(&first));
+    assert!(first.contains("observedAt") && !first.contains("2026-12-05T08:00:00Z"));
+    assert!(second.contains("2026-12-05T08:00:00Z") && !second.contains("2026-12-04T12:00:00Z"));
 
     let (_, status) = world.json(&["status"]);
     let observation = &entry(&status, "team/rust/fails")["observation"];
@@ -667,10 +624,7 @@ fn recording_the_same_run_twice_changes_only_the_time() {
 #[test]
 fn a_run_records_where_the_codebase_and_the_catalogue_stood() {
     let world = World::described();
-    let (code, catalogue) = (
-        commit(&world.codebase(), "Describe it"),
-        git(&world.catalogue(), &["rev-parse", "HEAD"]),
-    );
+    let (code, catalogue) = (world.commit_codebase(), world.head(CATALOGUE));
     world.ok(&["check", "--apply"]);
     // A change to the records is not a change to the code.
     world.ok(&["check", "--apply"]);
@@ -682,7 +636,7 @@ fn a_run_records_where_the_codebase_and_the_catalogue_stood() {
     world.write("src/main.rs", "fn main() {\n    run();\n}\n");
     world.ok(&["check", "--apply"]);
     assert_eq!(seen(&world)["revision"]["next_after"], code);
-    let committed = commit(&world.codebase(), "Run it");
+    let committed = world.commit_codebase();
     let settled = world.ok(&["resolve"]);
     assert!(settled.contains("8 of 8 pointers can be settled"), "{settled}");
     assert_eq!(seen(&world)["revision"]["next_after"], code);
@@ -694,9 +648,10 @@ fn a_run_records_where_the_codebase_and_the_catalogue_stood() {
 #[test]
 fn the_catalogue_is_read_from_its_commit_unless_its_files_are_asked_for() {
     let world = World::described();
-    let check = world.catalogue().join("packs/rust/checks/passes.sh");
-    let first = git(&world.catalogue(), &["rev-parse", "HEAD"]);
-    fs::copy(world.catalogue().join("checks/fail.sh"), &check).unwrap();
+    let first = world.head(CATALOGUE);
+    world
+        .desk
+        .put(in_catalogue("packs/rust/checks/passes.sh"), fixture("checks/fail.sh"));
 
     let standing = |arguments: &[&str]| {
         let (_, report) = world.json(&[&["check", "rust/passes"], arguments].concat());
@@ -705,16 +660,16 @@ fn the_catalogue_is_read_from_its_commit_unless_its_files_are_asked_for() {
     };
     assert_eq!(standing(&[]), ("held".into(), serde_json::json!({"at": first})));
     let output = world.run(&["check"]);
-    assert!(said(&output.stderr).contains("not committed. They were not used"));
+    assert!(output.err.contains("not committed. They were not used"));
     assert_eq!(
         standing(&["--working-files"]),
         ("not_held".into(), serde_json::json!({"next_after": first}))
     );
 
-    let second = commit(&world.catalogue(), "Fail it");
+    let second = world.commit_catalogue();
     assert_eq!(standing(&[]), ("not_held".into(), serde_json::json!({"at": second})));
     assert_eq!(
-        standing(&["--catalogue-revision", "HEAD~1"]),
+        standing(&["--catalogue-revision", &first[..7]]),
         ("held".into(), serde_json::json!({"at": first}))
     );
     assert!(
@@ -743,53 +698,40 @@ fn a_reason_that_intents_share_reads_as_one_in_their_own_words() {
     assert!(before.0.contains(words), "{}", before.0);
 
     let claim = |text: &str| {
-        let file = world.catalogue().join("claims/telling/nobody-can-tell.toml");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let file = in_catalogue("claims/telling/nobody-can-tell.toml");
         let entry = format!(
             "[[reworded]]\nintent = \"team/rust/told\"\nwas = \"{words}\"\nas = \"{words}\"\n"
         );
-        fs::write(file, format!("kind = \"threat\"\ntext = \"{text}\"\n\n{entry}")).unwrap();
+        world.desk.put(file, format!("kind = \"threat\"\ntext = \"{text}\"\n\n{entry}"));
     };
     claim(words);
     // A claim file is a part of the catalogue that is read from its commit.
     let output = world.run(&["status"]);
-    assert!(said(&output.stderr).contains("changes that are not committed"), "{output:?}");
+    assert!(output.err.contains("changes that are not committed"), "{output:?}");
     teach("threat = { claim = \"telling/nobody-can-tell\" }");
     assert_eq!((world.ok(&["show", "told"]), standing(&world)), before);
 
     claim("Nobody can tell anything.");
-    commit(&world.catalogue(), "Say more");
+    world.commit_catalogue();
     assert!(world.ok(&["show", "told"]).contains("Nobody can tell anything."));
     assert_ne!(standing(&world), before.1);
 }
 
 #[test]
-fn a_damaged_copy_in_the_cache_is_written_again() {
-    let world = World::described();
-    world.ok(&["check"]);
-    let copies = world.folder.path().join("cache/assay/catalogues");
-    let copy = fs::read_dir(copies).unwrap().next().unwrap().unwrap().path();
-    fs::write(copy.join("packs/rust/checks/passes.sh"), "#!/bin/sh\nexit 1\n").unwrap();
-    fs::write(copy.join("intents/planted.toml"), "title = \"Planted\"\n").unwrap();
-    let (_, report) = world.json(&["check", "rust/passes"]);
-    assert_eq!(entry(&report, "team/rust/passes")["group"], "undecided_held");
-    assert!(!copy.join("intents/planted.toml").exists());
-}
-
-#[test]
 fn a_catalogue_that_is_not_a_checkout_needs_working_files() {
     let world = World::described();
-    fs::remove_dir_all(world.catalogue().join(".git")).unwrap();
-    assert!(world.refused(&["check"]).contains("add --working-files"));
-    world.ok(&["check", "--working-files"]);
+    let plain = "/work/plain";
+    world.desk.put_fixture(plain);
+    let error = world.refused(&["check", "--catalogue", plain]);
+    assert!(error.contains("add --working-files"), "{error}");
+    world.ok(&["check", "--catalogue", plain, "--working-files"]);
 }
 
 #[test]
 fn a_missing_catalogue_says_how_to_name_one() {
-    let world = World::described();
-    let output = world.command(&["status"]).env_remove("ALLOY_CATALOGUE_DIR").output().unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(said(&output.stderr).contains("--catalogue DIR"));
+    let mut world = World::described();
+    world.desk.catalogue = None;
+    assert!(world.refused(&["status"]).contains("--catalogue DIR"));
 }
 
 #[test]
@@ -831,19 +773,46 @@ fn a_check_that_gives_no_verdict_says_why_without_naming_this_computer() {
         note(&report, "team/rust/leaves-the-catalogue"),
         "The check ../outside.sh is not a path inside the catalogue."
     );
-    let place = world.folder.path().canonicalize().unwrap();
-    assert!(!world.records().contains(place.to_str().unwrap()));
+    world.assert_no_place_is_recorded();
+}
+
+#[test]
+fn what_a_check_says_of_the_home_folder_does_not_name_it() {
+    let world = World::described();
+    world.computer().set_user("robin", "/home/robin");
+    world.teach_check(
+        "homely",
+        r#"{"applicable": true, "followed": true, "evidence": ["It read /home/robin/.config"]}"#,
+    );
+    let (_, report) = world.json(&["check", "homely", "--apply"]);
+    assert_eq!(note(&report, "team/rust/homely"), "It read ~/.config.");
+    assert!(!world.records().contains("/home/robin"));
 }
 
 #[test]
 fn a_check_that_never_ends_is_stopped() {
     let world = World::new();
     world.write("go.mod", "module rate\n");
+    // It is given the time that a person named, and takes all of it.
+    let takes = |seconds: u64| {
+        world.desk.programs.put("checks/hang.sh", move |order| {
+            assert_eq!(order.time_limit, Duration::from_secs(seconds));
+            Ending::Stopped
+        });
+    };
+    takes(1);
     let (code, report) = world.json(&["check", "hangs", "--timeout", "1"]);
     assert_eq!(code, 0);
+    assert_eq!(entry(&report, "team/go/hangs")["gave_verdict"], false);
     assert_eq!(
         note(&report, "team/go/hangs"),
         "The check took longer than 1 second and was stopped."
+    );
+    takes(90);
+    let (_, report) = world.json(&["check", "hangs", "--timeout", "90"]);
+    assert_eq!(
+        note(&report, "team/go/hangs"),
+        "The check took longer than 90 seconds and was stopped."
     );
 }
 
@@ -853,24 +822,33 @@ const HELD: &str = r#"{"applicable": true, "followed": true}"#;
 #[test]
 fn a_check_that_fails_without_a_reason_gives_its_exit_code() {
     let world = World::new();
+    let found = |ending: Ending| {
+        world.teach_program("stumbles", move |_| ending.clone());
+        let (_, report) = world.json(&["check", "stumbles"]);
+        assert_eq!(entry(&report, "team/rust/stumbles")["gave_verdict"], false);
+        note(&report, "team/rust/stumbles").to_owned()
+    };
     // What it printed is no verdict, because it did not end well.
-    world.teach_script("stumbles", &format!("echo '{HELD}'; exit 3"));
-    let (_, report) = world.json(&["check", "stumbles"]);
-    assert_eq!(entry(&report, "team/rust/stumbles")["gave_verdict"], false);
     assert_eq!(
-        note(&report, "team/rust/stumbles"),
+        found(exited(3, HELD, "")),
         "The check ended with exit code 3 and gave no reason."
     );
+    let by_a_signal = Ending::Exited {
+        code: None,
+        output: Some(HELD.into()),
+        errors: String::new(),
+    };
+    assert_eq!(found(by_a_signal), "The check was ended by a signal and gave no reason.");
 }
 
 #[test]
-fn a_check_that_prints_too_much_still_ends_and_gives_no_verdict() {
+fn a_check_that_prints_too_much_gives_no_verdict() {
     let world = World::new();
-    // A verdict with 20 MB of spaces after it, which would be read if it was kept.
-    world.teach_script(
-        "floods",
-        &format!("echo '{HELD}'; head -c 20000000 /dev/zero | tr '\\0' ' '"),
-    );
+    world.teach_program("floods", |_| Ending::Exited {
+        code: Some(0),
+        output: None,
+        errors: String::new(),
+    });
     let (_, report) = world.json(&["check", "floods"]);
     assert_eq!(entry(&report, "team/rust/floods")["gave_verdict"], false);
     assert_eq!(note(&report, "team/rust/floods"), "The check printed more than 16 MB.");
@@ -879,67 +857,27 @@ fn a_check_that_prints_too_much_still_ends_and_gives_no_verdict() {
 #[test]
 fn a_check_that_cannot_be_started_says_so() {
     let world = World::new();
-    world.teach_program("unstartable", "#!/no/such/program\n");
+    // The words of a system can have a place of this computer in them.
+    world.teach_program("unstartable", |order| {
+        Ending::NotStarted(format!("{} has no interpreter", order.program.display()))
+    });
     let (_, report) = world.json(&["check", "unstartable"]);
     assert_eq!(entry(&report, "team/rust/unstartable")["gave_verdict"], false);
     assert_eq!(
         note(&report, "team/rust/unstartable"),
-        "The check checks/unstartable.sh could not be started: No such file or directory (os error 2)."
+        "The check checks/unstartable.sh could not be started: checks/unstartable.sh has no interpreter."
     );
-}
 
-/// The process a script named in a file, once it has.
-fn named_in(file: &Path) -> Option<rustix::process::Pid> {
-    let text = fs::read_to_string(file).ok()?;
-    rustix::process::Pid::from_raw(text.strip_suffix('\n')?.parse().ok()?)
-}
-
-/// Wait until a process is gone, and fail when it stays. One that was stopped
-/// goes at once, so the limit is only ever reached by one that was not.
-fn wait_for_the_end_of(process: rustix::process::Pid) {
-    // An orphan that ended can stay as a zombie until it is reaped.
-    let zombie = || {
-        let stat = format!("/proc/{}/stat", process.as_raw_nonzero());
-        fs::read_to_string(stat).is_ok_and(|stat| stat.contains(") Z"))
-    };
-    let started = Instant::now();
-    while rustix::process::test_kill_process(process).is_ok() && !zombie() {
-        assert!(started.elapsed() < Duration::from_secs(20), "{process:?} still runs");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// Run a check that starts another program and then does this, and expect that
-/// both are stopped.
-fn assert_stopped_with_what_it_started(then: &str) {
-    let world = World::new();
-    let file = world.folder.path().join("process");
-    world.teach_script(
-        "starts-another",
-        &format!("sleep 1000 & echo $! > '{}'; {then}", file.display()),
+    world
+        .computer()
+        .files
+        .set_executable(in_catalogue("checks/unstartable.sh"), false);
+    world.commit_catalogue();
+    let (_, report) = world.json(&["check", "unstartable"]);
+    assert_eq!(
+        note(&report, "team/rust/unstartable"),
+        "The check checks/unstartable.sh could not be started: permission denied."
     );
-    // On a busy computer it can be stopped before it started the other one.
-    // Then it is given longer.
-    let started = ["1", "10", "60"].into_iter().find_map(|seconds| {
-        let (_, report) = world.json(&["check", "starts-another", "--timeout", seconds]);
-        let note = note(&report, "team/rust/starts-another");
-        assert!(
-            note.starts_with("The check took longer than") && note.ends_with("and was stopped."),
-            "{note}"
-        );
-        named_in(&file)
-    });
-    wait_for_the_end_of(started.expect("the check started nothing"));
-}
-
-#[test]
-fn stopping_a_check_stops_what_it_started() {
-    assert_stopped_with_what_it_started("wait");
-}
-
-#[test]
-fn a_check_that_ends_is_stopped_when_what_it_started_holds_its_output() {
-    assert_stopped_with_what_it_started("exit 0");
 }
 
 #[test]
@@ -994,9 +932,9 @@ fn the_ecosystems_come_from_the_catalogue_or_from_the_settings() {
     world.write("assay.toml", "ecosystems = [\"uv\"]\n");
     assert_eq!(ecosystems(&world), serde_json::json!(["python", "uv"]));
 
-    fs::remove_file(world.codebase().join("assay.toml")).unwrap();
-    fs::remove_file(world.codebase().join("uv.lock")).unwrap();
-    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    world.remove("assay.toml");
+    world.remove("uv.lock");
+    world.remove("Cargo.toml");
     assert!(world.refused(&["check"]).contains("ecosystems = [\"rust\"]"));
     // Reading about an intent does not need to know.
     assert!(world.ok(&["show", "fails"]).contains("Whether it runs here is not known"));
@@ -1058,19 +996,17 @@ fn places_in_a_project_below_the_root_are_told_from_the_root() {
     let world = World::described();
     world.move_to(&["apps/price"]);
     // It names its places in full, which a check should not do, and in part.
-    world.teach_script(
-        "places",
-        r#"cat <<VERDICT
-{
-  "applicable": true, "followed": false,
-  "signals": { "print_macros": [
-    { "macro": "print", "where": "$2/src/a.rs:3" }, { "macro": "dbg", "where": "src/b.rs:4" }
-  ] },
-  "evidence": ["$2/src/a.rs prints, in $2"],
-  "locations": [{ "path": "$2/src/a.rs", "line": 3 }, { "path": "src/b.rs", "line": 4 }]
-}
-VERDICT"#,
-    );
+    world.teach_program("places", |order| {
+        let answer = r#"{
+          "applicable": true, "followed": false,
+          "signals": { "print_macros": [
+            { "macro": "print", "where": "$2/src/a.rs:3" }, { "macro": "dbg", "where": "src/b.rs:4" }
+          ] },
+          "evidence": ["$2/src/a.rs prints, in $2"],
+          "locations": [{ "path": "$2/src/a.rs", "line": 3 }, { "path": "src/b.rs", "line": 4 }]
+        }"#;
+        printed(answer.replace("$2", order.project.to_str().unwrap()))
+    });
     let (_, report) = world.json(&["check", "places", "--apply"]);
     let found = &entry(&report, "team/rust/places")["observation"];
     let finding = |path, line, value| {
@@ -1086,8 +1022,7 @@ VERDICT"#,
         ])
     );
     assert_eq!(found["note"], "In apps/price: src/a.rs prints, in apps/price.");
-    let place = world.folder.path().canonicalize().unwrap();
-    assert!(!world.records().contains(place.to_str().unwrap()));
+    world.assert_no_place_is_recorded();
     let text = world.ok(&["check", "places"]);
     assert!(text.contains("\nLooked in:\n  apps/price: rust\n"), "{text}");
 
@@ -1176,8 +1111,7 @@ fn the_settings_of_a_project_below_the_root_are_told_from_the_root() {
         said.starts_with("In apps/price: apps/price/Cargo.toml cannot be used: "),
         "{said}"
     );
-    let place = world.folder.path().canonicalize().unwrap();
-    assert!(!world.records().contains(place.to_str().unwrap()));
+    world.assert_no_place_is_recorded();
 }
 
 #[test]
@@ -1232,10 +1166,9 @@ fn rules_of_credo_are_looked_for_in_the_files_that_credo_puts_together() {
 #[test]
 fn rules_of_biome_are_looked_for_in_its_settings_and_in_the_scripts_of_a_package() {
     let world = World::described();
-    let ecosystems = world.catalogue().join("ecosystems.toml");
-    let known = fs::read_to_string(&ecosystems).unwrap();
+    let known = fixture("ecosystems.toml");
     let typescript = "\n[typescript]\nsignatures = [{ file = \"tsconfig.json\" }]\n";
-    fs::write(&ecosystems, known + typescript).unwrap();
+    world.desk.put(in_catalogue("ecosystems.toml"), format!("{known}{typescript}"));
     let rule = "suspicious/noExplicitAny";
     let evidence = format!(
         "evidence = [{{ type = \"lint\", language = \"typescript\", tool = \"biome\", rules = [\"{rule}\"] }}]"
@@ -1438,8 +1371,8 @@ fn a_part_of_a_pack_that_is_left_out_is_said() {
     let world = World::described();
     world.write_pack("rust", "intent = \"team/gone\"\nrun = \"checks/pass.sh\"\n");
     let output = world.run(&["status"]);
-    assert_eq!(output.status.code(), Some(0));
-    let told = said(&output.stderr);
+    assert_eq!(output.code, 0);
+    let told = output.err;
     assert!(
         told.contains(
             "packs/rust/pack.toml: checks[1].intent is left out. The catalogue has no intent 'team/gone'."
@@ -1452,14 +1385,14 @@ fn a_part_of_a_pack_that_is_left_out_is_said() {
 fn an_intent_is_held_only_when_every_project_holds_it() {
     let world = World::described();
     world.move_to(&["a", "b", "c"]);
-    world.teach_script(
-        "quiet",
-        r#"if [ -f "$2/loud.rs" ]; then
-  echo '{"applicable": true, "followed": false, "signals": {"prints": [{"where": "loud.rs:1"}], "files": 2, "traced": false}, "evidence": ["it prints", "Twice."], "locations": [{"path": "loud.rs", "line": 1}]}'
-else
-  echo '{"applicable": true, "followed": true, "signals": {"prints": [], "files": 1, "traced": true}, "evidence": ["nothing prints"]}'
-fi"#,
-    );
+    let files = world.computer().files.clone();
+    world.teach_program("quiet", move |order| {
+        printed(if files.is_there(&order.project.join("loud.rs")) {
+            r#"{"applicable": true, "followed": false, "signals": {"prints": [{"where": "loud.rs:1"}], "files": 2, "traced": false}, "evidence": ["it prints", "Twice."], "locations": [{"path": "loud.rs", "line": 1}]}"#
+        } else {
+            r#"{"applicable": true, "followed": true, "signals": {"prints": [], "files": 1, "traced": true}, "evidence": ["nothing prints"]}"#
+        })
+    });
     let found = |world: &World| {
         let (_, report) = world.json(&["check", "quiet"]);
         let found = entry(&report, "team/rust/quiet")["observation"].clone();
@@ -1580,8 +1513,8 @@ fn a_new_project_sees_every_intent_for_it_and_then_adopts_them_all() {
     let world = World::described();
     let before = world.records();
     let output = world.run(&["adopt", "--all"]);
-    assert_eq!(output.status.code(), Some(0));
-    let plan = said(&output.stdout);
+    assert_eq!(output.code, 0);
+    let plan = output.out;
     assert!(
         plan.starts_with(
             "Would adopt 9 intents, as decided by Robin Example. 8 have a check here.\n\n"
@@ -1598,10 +1531,7 @@ fn a_new_project_sees_every_intent_for_it_and_then_adopts_them_all() {
         "{plan}"
     );
     assert!(!plan.contains("Before:"), "{plan}");
-    assert_eq!(
-        said(&output.stderr),
-        "Nothing was written. To write this, run it again with --apply.\n"
-    );
+    assert_eq!(output.err, "Nothing was written. To write this, run it again with --apply.\n");
     assert_eq!(world.records(), before);
 
     assert_eq!(
@@ -1682,12 +1612,12 @@ fn a_catalogue_that_grew_adds_only_what_is_new() {
     let before = world.records();
     for arguments in [&["adopt", "--all"][..], &["adopt", "--all", "--apply"]] {
         let output = world.run(arguments);
-        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(output.code, 0);
         assert_eq!(
-            said(&output.stdout),
+            output.out,
             "Nothing is left to adopt. Each intent for this codebase has a decision, or a person said that it does not apply.\n"
         );
-        assert_eq!(said(&output.stderr), "");
+        assert_eq!(output.err, "");
     }
     assert_eq!(world.records(), before);
     world.teach(&[("team/rust/new", "")]);
@@ -1703,12 +1633,12 @@ fn a_catalogue_that_grew_adds_only_what_is_new() {
 #[test]
 fn a_project_with_no_code_yet_gets_the_general_intents_and_is_told() {
     let world = World::described();
-    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    world.remove("Cargo.toml");
     let output = world.run(&["adopt", "--all", "--json"]);
-    assert_eq!(output.status.code(), Some(0));
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.code, 0);
+    let report: Value = serde_json::from_str(&output.out).unwrap();
     assert_eq!(changed(&report), ["team/general", "team/unchecked"]);
-    let told = said(&output.stderr);
+    let told = output.err;
     assert!(
         told.starts_with(
             "Only the general intents are here: the catalogue does not recognize what this codebase is written in"
@@ -1724,7 +1654,7 @@ fn a_project_with_no_code_yet_gets_the_general_intents_and_is_told() {
     let language: Vec<&str> =
         FOR_RUST.into_iter().filter(|key| key.starts_with("team/rust/")).collect();
     assert_eq!(changed(&report), language);
-    fs::remove_file(world.codebase().join("Cargo.toml")).unwrap();
+    world.remove("Cargo.toml");
     // Settings that cannot be used are a mistake to correct, not an empty project.
     world.write("assay.toml", "ecosystems = [\"rusty\"]\n");
     assert!(world.refused(&["adopt", "--all"]).contains("rusty"));
@@ -1771,12 +1701,12 @@ fn a_codebase_states_its_own_terms_for_what_it_decided_about() {
 fn a_codebase_with_no_records_can_be_checked_and_not_recorded() {
     let world = World::new();
     let output = world.run(&["check"]);
-    assert_eq!(output.status.code(), Some(0));
-    assert!(said(&output.stderr).contains("assay init --name"));
+    assert_eq!(output.code, 0);
+    assert!(output.err.contains("assay init --name"));
     for write in [&["check", "--apply"][..], &["adopt", "fails", "--apply"]] {
         assert!(world.refused(write).contains("assay init --name"), "{write:?}");
     }
-    assert!(!world.codebase().join(".intent").exists());
+    assert!(!world.computer().files.is_there(Path::new(&in_codebase(".intent"))));
 
     world.ok(&["init", "--description", "Works out a price.", "--apply"]);
     assert!(world.records().starts_with('#'));
@@ -1790,10 +1720,28 @@ fn a_codebase_with_no_records_can_be_checked_and_not_recorded() {
 fn nothing_is_recorded_of_code_that_changed_while_the_checks_ran() {
     let world = World::described();
     world.write("Gemfile", "");
-    commit(&world.codebase(), "Add Ruby");
-    let before = world.records();
-    assert!(world.refused(&["check", "--apply"]).contains("changed while the checks ran"));
-    assert_eq!(world.records(), before);
+    world.commit_codebase();
+    let mut expected = world.desk.everything();
+    let stopped = world.desk.run_freely(&["check", "--apply"]);
+    assert_eq!((stopped.code, stopped.out.as_str()), (2, ""));
+    assert!(stopped.err.contains("changed while the checks ran"), "{}", stopped.err);
+    // The check changed this one, and nothing else is different.
+    assert_eq!(world.desk.text(in_codebase("src/main.rs")), "changed\n");
+    let changed = Path::new("rate-card/src/main.rs");
+    let now = world.desk.everything();
+    expected.insert(changed.into(), now[changed].clone());
+    assert!(now == expected, "a record was written");
+
+    // A person who only looks is told, and sees what was found.
+    world.write("src/main.rs", "fn main() {\n}\n");
+    let told = world.desk.run_freely(&["check"]);
+    assert_eq!(told.code, 0);
+    assert!(
+        told.err
+            .starts_with("The codebase or the catalogue changed while the checks ran"),
+        "{}",
+        told.err
+    );
 }
 
 #[test]
@@ -1806,34 +1754,13 @@ fn a_record_that_cannot_be_read_stops_every_command() {
 }
 
 #[test]
-fn a_git_hook_can_run_it_on_another_repository() {
-    let world = World::described();
-    let elsewhere = tempfile::tempdir().unwrap();
-    let output = world
-        .command(&["check", "--json", "--repo"])
-        .arg(world.codebase())
-        .current_dir(elsewhere.path())
-        .env("GIT_DIR", world.catalogue().join(".git"))
-        .env("GIT_INDEX_FILE", world.catalogue().join(".git/index"))
-        .output()
-        .unwrap();
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let head = git(&world.codebase(), &["rev-parse", "HEAD"]);
-    assert_eq!(report["codebase"]["revision"]["at"], head);
-}
-
-#[test]
 fn outside_a_repository_the_codebase_must_be_named() {
     let world = World::described();
-    let elsewhere = tempfile::tempdir().unwrap();
-    let output = world
-        .command(&["status"])
-        .current_dir(elsewhere.path())
-        .env("GIT_CEILING_DIRECTORIES", elsewhere.path())
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(said(&output.stderr).contains("--repo DIR"));
+    world.computer().files.put_folder("/work/elsewhere");
+    world.computer().go_to("/work/elsewhere");
+    assert!(world.refused(&["status"]).contains("--repo DIR"));
+    let (_, report) = world.json(&["check", "--repo", CODEBASE]);
+    assert_eq!(report["codebase"]["revision"]["at"], world.head(CODEBASE));
 }
 
 #[test]

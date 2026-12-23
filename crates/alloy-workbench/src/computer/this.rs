@@ -87,6 +87,21 @@ impl Computer for ThisComputer {
         };
         cache::write_once(&cache.join(cache::COPIES), &tree, &files).map(Some)
     }
+
+    fn name_in_git(&self, folder: &Path) -> Option<String> {
+        line(git::read(folder, &["config", "user.name"], b"")?)
+    }
+
+    fn user_name(&self) -> Option<String> {
+        ["USER", "USERNAME"]
+            .into_iter()
+            .filter_map(|variable| std::env::var(variable).ok())
+            .find(|name| !name.trim().is_empty())
+    }
+
+    fn home_folder(&self) -> Option<PathBuf> {
+        std::env::home_dir()
+    }
 }
 
 /// The full name that git gives something.

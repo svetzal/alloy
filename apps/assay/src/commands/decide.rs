@@ -10,9 +10,8 @@ use alloy_graph::{
     domain::{Decision, Standing, StandingKind, Undecided, commands::Command, humanise},
     ecosystems::Project,
 };
-use alloy_workbench::{Common, Edit, Names, Session, author, computer::Computer, key};
+use alloy_workbench::{Common, Edit, Names, Session, computer::Computer, key};
 use anyhow::{Context, Result};
-use chrono::Utc;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -59,8 +58,8 @@ pub fn run(common: &Common, request: &Request<'_>, computer: &Arc<dyn Computer>)
         vec![]
     };
     intents.extend(undecided.iter().map(|one| one.intent.clone()));
-    let by = author(session.root()?)?;
-    let at = Utc::now();
+    let by = session.author()?;
+    let at = computer.clock().now();
     let mut edit = Edit::new(&session.model);
     let (mut changed, mut unchanged) = (vec![], vec![]);
     for intent in intents {

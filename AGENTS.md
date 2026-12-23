@@ -77,7 +77,7 @@ alloy/
 ├── apps/
 │   ├── assay/              # Rust CLI (`assay` command): checks code, keeps .intent/
 │   │   ├── src/            # checks, commands, output
-│   │   ├── tests/          # the program run against a small catalogue
+│   │   ├── tests/          # each command run in memory, and the program on purpose
 │   │   └── AGENTS.md       # rules of the tool
 │   ├── smelt/              # Rust CLI (`smelt` command): guidance for coding agents
 │   │   ├── src/            # the section, the words, the files

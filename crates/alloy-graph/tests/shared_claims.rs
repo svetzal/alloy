@@ -112,7 +112,7 @@ impl Desk {
             files.put(atlas.join(path), *text);
         }
         let inputs = Inputs {
-            atlas,
+            atlas: Some(atlas),
             editable: true,
             repository: None,
         };
@@ -125,8 +125,13 @@ impl Desk {
         }
     }
 
+    /// The root of the catalogue that is open.
+    fn atlas(&self) -> &Path {
+        self.inputs.atlas.as_deref().unwrap()
+    }
+
     fn path(&self, file: &str) -> PathBuf {
-        self.inputs.atlas.join(file)
+        self.atlas().join(file)
     }
 
     fn text(&self, file: &str) -> String {
@@ -214,7 +219,7 @@ impl Desk {
     /// The problems with the shared claims. The fixture has others.
     fn problems(&self) -> Vec<Problem> {
         let first = examine_fixture();
-        let mut problems = catalogue::examine(&self.files, &self.inputs.atlas).unwrap().problems;
+        let mut problems = catalogue::examine(&self.files, self.atlas()).unwrap().problems;
         problems.retain(|problem| !first.contains(problem));
         problems
     }
@@ -297,7 +302,7 @@ fn no_intent_can_have_the_name_of_a_claim_file() {
 fn a_claim_that_nothing_uses_is_no_problem() {
     let desk = Desk::new();
     assert_eq!(desk.problems(), []);
-    let examined = catalogue::examine(&desk.files, &desk.inputs.atlas).unwrap();
+    let examined = catalogue::examine(&desk.files, desk.atlas()).unwrap();
     assert_eq!((examined.claims, examined.records), (3, 6));
 }
 

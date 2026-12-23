@@ -58,6 +58,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 - **Never leave a record with a problem that it did not have.** The rules are those of
   `catalogue::examine`. Do not write a second set. A problem that was there before does
   not stop an edit of something else.
+- The records of a codebase can be read and edited with no catalogue open (`Inputs::atlas`
+  is `None`). An edit to the catalogue is refused then.
 - Only a catalogue that was opened as working files can be changed (`Inputs::editable`).
   Only `.toml` files below the catalogue's `intents/`, the `intents/` of its packs and
   `claims/` are written or

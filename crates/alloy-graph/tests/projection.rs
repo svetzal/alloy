@@ -262,7 +262,7 @@ fn a_missing_atlas_is_an_error() {
     files.put_folder("/world");
     let result = GraphStore::build(
         &alloy_graph::Inputs {
-            atlas: "/world/nowhere".into(),
+            atlas: Some("/world/nowhere".into()),
             editable: false,
             repository: None,
         },

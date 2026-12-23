@@ -22,7 +22,6 @@ pub mod session;
 pub mod settings;
 
 pub use answer::{Answer, Printed, finish};
-pub use author::author;
 pub use common::{Common, Folder, Folders, Places};
 pub use names::{Names, key};
 pub use session::{Edit, Reading, Session};

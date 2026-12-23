@@ -14,7 +14,7 @@ use crate::{
     env::Environment,
     error::Error,
     files,
-    projection::{self, CatalogueFile, ParseFailure},
+    projection::{self, AtlasProjection, CatalogueFile, ParseFailure},
     record_homes::RecordHomes,
     repository::{self, RecordFile},
     revision::{self, Revision, Scope},
@@ -32,7 +32,7 @@ use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -45,8 +45,8 @@ const OBSERVATION_TTL: &str = include_str!("../ontology/observation.ttl");
 pub struct Inputs {
     /// Root of the atlas checkout. Records are under `intents/`, the claims
     /// with a file of their own under `claims/`, and the language packs under
-    /// `packs/`.
-    pub atlas: PathBuf,
+    /// `packs/`. `None` reads the open repository's own records alone.
+    pub atlas: Option<PathBuf>,
     /// True when `atlas` holds the files that people edit, so that an edit to
     /// the catalogue is written to them. A copy of what a commit holds is only
     /// read.
@@ -228,7 +228,7 @@ const CHECKED: Scope<'static> = Scope::OnlyCode {
 /// the next commit after the one it names.
 fn pending_fingerprint(
     env: &Environment,
-    tree: &std::path::Path,
+    tree: &Path,
     stands: Option<&Revision>,
     scope: Scope<'_>,
 ) -> Option<String> {
@@ -243,7 +243,7 @@ fn pending_fingerprint(
 /// commit after one.
 fn standing_fingerprint(
     env: &Environment,
-    tree: &std::path::Path,
+    tree: &Path,
     stands: &Revision,
     scope: Scope<'_>,
 ) -> Option<String> {
@@ -279,7 +279,7 @@ impl GraphStore {
     ///
     /// let store = GraphStore::build(
     ///     &Inputs {
-    ///         atlas: "catalogue".into(),
+    ///         atlas: Some("catalogue".into()),
     ///         // These are the files that people edit, so a save may write to them.
     ///         editable: true,
     ///         repository: Some("rates".into()),
@@ -304,7 +304,7 @@ impl GraphStore {
     /// ]);
     /// let store = GraphStore::build(
     ///     &Inputs {
-    ///         atlas: "/catalogue".into(),
+    ///         atlas: Some("/catalogue".into()),
     ///         editable: false,
     ///         repository: None,
     ///     },
@@ -341,7 +341,11 @@ impl GraphStore {
             })?;
         }
 
-        let projection = projection::project_atlas(&*env.files, &inputs.atlas)?;
+        let atlas = inputs.atlas.as_deref();
+        let projection = match atlas {
+            Some(atlas) => projection::project_atlas(&*env.files, atlas)?,
+            None => AtlasProjection::default(),
+        };
         let provenance = GraphName::from(vocab::provenance_graph());
         let activity = vocab::import_activity();
         let rdf_type = vocab::rdf("type");
@@ -355,7 +359,7 @@ impl GraphStore {
             vocab::prov("startedAtTime"),
             timestamp_literal(&env.clock.now()).into(),
         );
-        let atlas_revision = env.revisions.revision(&inputs.atlas, Scope::Whole);
+        let atlas_revision = atlas.and_then(|atlas| env.revisions.revision(atlas, Scope::Whole));
         if let Some(revision) = &atlas_revision {
             record(
                 &activity,
@@ -413,9 +417,9 @@ impl GraphStore {
         quads.extend(loaded);
         store.extend(quads).map_err(Error::store)?;
 
-        let atlas_checks = atlas_revision
-            .as_ref()
-            .and_then(|stands| standing_fingerprint(&env, &inputs.atlas, stands, CHECKED));
+        let atlas_checks = atlas
+            .zip(atlas_revision.as_ref())
+            .and_then(|(atlas, stands)| standing_fingerprint(&env, atlas, stands, CHECKED));
         let atlas_fingerprint = atlas_checks
             .clone()
             .filter(|_| atlas_revision.as_ref().is_some_and(|stands| !stands.is_clean()));
@@ -715,45 +719,23 @@ impl GraphStore {
     fn plan(&self, draft: &Draft) -> Result<SavePlan, Error> {
         let homes = self.homes(draft)?;
         let Changes { files, concepts } = &homes.catalogue;
-        let (planned, renamed) = if files.is_empty() && concepts.is_empty() {
-            (vec![], HashMap::new())
-        } else {
+        let mut catalogue = vec![];
+        let mut renamed = HashMap::new();
+        if !(files.is_empty() && concepts.is_empty()) {
+            let Some(atlas) = &self.inputs.atlas else {
+                return Err(Error::Command(
+                    "No catalogue is open, so there is nowhere to write this.".into(),
+                ));
+            };
             if !self.inputs.editable {
                 return Err(Error::Command(
                     "The catalogue was read from a commit, which cannot be changed. Open its working files to edit it.".into(),
                 ));
             }
-            let plan = catalogue_files::plan(
-                &*self.env.files,
-                &self.inputs.atlas,
-                &self.texts,
-                &homes.catalogue,
-            )?;
-            (plan.files, plan.renamed)
-        };
-
-        let mut catalogue = vec![];
-        for planned in planned {
-            let shown = planned.file.path();
-            let path =
-                catalogue_files::path_of(&*self.env.files, &self.inputs.atlas, &planned.file)?;
-            let on_disk = files::text_if_there(&*self.env.files, &path)
-                .map_err(|error| Error::io(&path, error))?;
-            let read = self.texts.get(&planned.file).and_then(|text| text.as_ref().ok());
-            if on_disk.as_ref() != read {
-                return Err(Error::Command(if read.is_none() {
-                    format!(
-                        "{shown} is there already, so nothing was written. Read the catalogue again, or choose another name for the file."
-                    )
-                } else {
-                    changed_on_disk(&shown)
-                }));
-            }
-            catalogue.push(FileToWrite {
-                shown,
-                path,
-                text: planned.text,
-            });
+            let plan =
+                catalogue_files::plan(&*self.env.files, atlas, &self.texts, &homes.catalogue)?;
+            catalogue = self.catalogue_files_to_write(atlas, plan.files)?;
+            renamed = plan.renamed;
         }
 
         let (mut adds, removes) = (homes.codebase_adds, homes.codebase_removes);
@@ -769,6 +751,38 @@ impl GraphStore {
             catalogue,
             codebase,
         })
+    }
+
+    /// Where each planned file of the catalogue goes. A file that holds something
+    /// else than what was read is refused.
+    fn catalogue_files_to_write(
+        &self,
+        atlas: &Path,
+        planned: Vec<catalogue_files::Planned>,
+    ) -> Result<Vec<FileToWrite>, Error> {
+        let mut files = vec![];
+        for planned in planned {
+            let shown = planned.file.path();
+            let path = catalogue_files::path_of(&*self.env.files, atlas, &planned.file)?;
+            let on_disk = files::text_if_there(&*self.env.files, &path)
+                .map_err(|error| Error::io(&path, error))?;
+            let read = self.texts.get(&planned.file).and_then(|text| text.as_ref().ok());
+            if on_disk.as_ref() != read {
+                return Err(Error::Command(if read.is_none() {
+                    format!(
+                        "{shown} is there already, so nothing was written. Read the catalogue again, or choose another name for the file."
+                    )
+                } else {
+                    changed_on_disk(&shown)
+                }));
+            }
+            files.push(FileToWrite {
+                shown,
+                path,
+                text: planned.text,
+            });
+        }
+        Ok(files)
     }
 
     /// Edits to the codebase's records with the names that evidence has once
@@ -1045,7 +1059,8 @@ impl GraphStore {
             .filter_map(|commit| {
                 let known = self.checks_at.remove(&commit);
                 let checks = known.or_else(|| {
-                    let entries = self.env.revisions.committed_tree(&self.inputs.atlas, &commit)?;
+                    let atlas = self.inputs.atlas.as_deref()?;
+                    let entries = self.env.revisions.committed_tree(atlas, &commit)?;
                     Some(revision::fingerprint(&entries, CHECKED))
                 })?;
                 Some((commit, checks))
@@ -1085,7 +1100,7 @@ impl GraphStore {
     /// of its files. `None` when the tree is not open.
     fn followers(&self, tree: Tree, commit: &str) -> Option<Vec<Candidate>> {
         let (root, scope) = match tree {
-            Tree::Atlas => (&self.inputs.atlas, CHECKED),
+            Tree::Atlas => (self.inputs.atlas.as_ref()?, CHECKED),
             Tree::Codebase => (&self.repository.as_ref()?.root, CODE),
         };
         let gateway = &self.env.revisions;
