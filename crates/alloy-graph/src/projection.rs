@@ -253,7 +253,7 @@ impl CatalogueFile {
     }
 
     /// The path of the file from the root of the catalogue.
-    pub fn path(&self) -> String {
+    pub(crate) fn path(&self) -> String {
         match self {
             Self::Pack(pack) => format!("{PACKS}/{pack}/{PACK_FILE}"),
             Self::Claim(key) | Self::Intent { key, .. } => format!("{}/{key}.toml", self.folder()),
@@ -342,7 +342,7 @@ pub(crate) const THREAT_CASE_OF: &str = "threat_case_of";
 /// The IRI of the intent with the given record key. Fails when the key
 /// cannot be an identifier, and when its first folder is one whose names are
 /// kept for the claims that have a file of their own or for language packs.
-pub fn intent_iri(key: &str) -> Result<NamedNode, Error> {
+pub(crate) fn intent_iri(key: &str) -> Result<NamedNode, Error> {
     let intent = vocab::mint(Kind::Intent, &[key])?;
     if let Some(other) = vocab::kept_for(key) {
         return Err(Error::InvalidTerm(format!(

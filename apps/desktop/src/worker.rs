@@ -79,7 +79,7 @@ impl Worker {
 
     /// Answer until the window goes away. `wake` is called after each answer, so
     /// that the window shows it.
-    pub fn run(mut self, wake: impl Fn()) {
+    pub(crate) fn run(mut self, wake: impl Fn()) {
         while let Ok(request) = self.requests.recv() {
             let reply = self.carry_out(request);
             if self.replies.send(reply).is_err() {

@@ -180,7 +180,7 @@ pub struct Summary {
 
 /// A signal name in plain words, as it was given: `public_items` is "public
 /// items". This is the name of a measure.
-pub fn name_words(signal: &str) -> String {
+pub(crate) fn name_words(signal: &str) -> String {
     signal
         .split(['_', '-'])
         .filter(|word| !word.is_empty())
@@ -223,7 +223,7 @@ fn singular(word: &str) -> Option<String> {
 ///
 /// A name that this cannot say as one thing is left as it is. One with "that"
 /// is such a name, because the verb after it would have to change too.
-pub fn kind_words(signal: &str) -> String {
+pub(crate) fn kind_words(signal: &str) -> String {
     const JOINERS: [&str; 9] = [
         "with", "without", "in", "of", "for", "at", "per", "by", "not",
     ];
@@ -252,7 +252,7 @@ pub fn kind_words(signal: &str) -> String {
 /// gives how many things it holds, a number gives the number and a yes or no
 /// gives itself. A signal that is plain text or empty counts nothing and
 /// gives no measure.
-pub fn measures(signals: &Map<String, Value>) -> Vec<Measure> {
+pub(crate) fn measures(signals: &Map<String, Value>) -> Vec<Measure> {
     signals
         .iter()
         .filter_map(|(signal, value)| {
@@ -325,7 +325,7 @@ fn of_item(kind: &str, fields: &serde_json::Map<String, Value>) -> FindingInput 
 /// check points at. When a signal item names the same place in its
 /// `where`, the finding takes that item's kind, name and detail. Otherwise
 /// its kind is [`LOCATION`].
-pub fn findings(signals: &Map<String, Value>, locations: &[Location]) -> Vec<FindingInput> {
+pub(crate) fn findings(signals: &Map<String, Value>, locations: &[Location]) -> Vec<FindingInput> {
     // What the signals say about each place, in the order they say it.
     let mut said: HashMap<&str, VecDeque<FindingInput>> = HashMap::new();
     for (signal, value) in signals {

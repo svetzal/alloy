@@ -327,7 +327,7 @@ impl ClaimKind {
     }
 
     /// The kind inside a sentence, with its article.
-    pub fn noun(self) -> &'static str {
+    pub(crate) fn noun(self) -> &'static str {
         match self {
             Self::Threat => "a threat",
             Self::Expectation => "an expectation",
@@ -515,7 +515,7 @@ impl Status {
     }
 
     /// False for an intent that should no longer guide work.
-    pub fn guides_work(self) -> bool {
+    pub(crate) fn guides_work(self) -> bool {
         !matches!(self, Self::Deprecated | Self::Contradicted | Self::Superseded)
     }
 
@@ -944,7 +944,7 @@ pub struct DomainModel {
 
 /// Text reduced to what makes two statements the same idea: lower case
 /// letters and digits, single spaces.
-pub fn normalise(text: &str) -> String {
+pub(crate) fn normalise(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for word in text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()) {
         if !out.is_empty() {
@@ -963,7 +963,7 @@ fn intent_key(iri: &NamedNode) -> Option<String> {
 
 /// The ecosystem of a record key: the folder under the collection, or
 /// [`GENERAL`] when the record sits directly in the collection.
-pub fn ecosystem_of_key(key: &str) -> String {
+pub(crate) fn ecosystem_of_key(key: &str) -> String {
     folders_of_key(key).first().map_or(GENERAL, |folder| *folder).to_owned()
 }
 

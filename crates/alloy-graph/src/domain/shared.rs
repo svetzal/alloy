@@ -124,11 +124,6 @@ impl DomainModel {
         (self.is_intent(&intent) && self.claim_kind(claim).is_some()).then_some(intent)
     }
 
-    /// The folders that hold claims, sorted.
-    pub fn claim_folders(&self) -> Vec<String> {
-        self.claims_by_folder().into_keys().collect()
-    }
-
     fn claims_by_folder(&self) -> BTreeMap<String, usize> {
         let mut folders = BTreeMap::new();
         for key in self.claim_rows().iter().filter_map(|row| vocab::shared_claim_key(&row.iri)) {
@@ -154,7 +149,7 @@ impl DomainModel {
 
     /// The name of a new claim that stands on its own. It fails when none can
     /// have this key.
-    pub fn check_new_claim_key(&self, key: &str) -> Result<NamedNode, Error> {
+    pub(crate) fn check_new_claim_key(&self, key: &str) -> Result<NamedNode, Error> {
         let Ok(claim) = vocab::shared_claim(key) else {
             let name = key.rsplit('/').next().unwrap_or(key);
             return refuse(format!(

@@ -763,7 +763,11 @@ impl<'a> Change<'a> {
 
 /// Tell a set of adds and removes as sentences. `model` supplies names for
 /// resources the change does not name itself.
-pub fn describe(adds: &[Statement], removes: &[Statement], model: &DomainModel) -> Vec<Sentence> {
+pub(crate) fn describe(
+    adds: &[Statement],
+    removes: &[Statement],
+    model: &DomainModel,
+) -> Vec<Sentence> {
     let mut change = Change {
         adds,
         removes,

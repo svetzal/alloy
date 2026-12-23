@@ -100,7 +100,7 @@ impl Places {
     /// The root of the codebase, for a front end that can do without one. A
     /// codebase that is named is opened whatever it holds. One that is not
     /// named is the git repository of the current folder, when it has records.
-    pub fn codebase_with_records(&self) -> Result<Option<PathBuf>> {
+    pub(crate) fn codebase_with_records(&self) -> Result<Option<PathBuf>> {
         if let Some(root) = self.named_codebase()? {
             return Ok(Some(root));
         }

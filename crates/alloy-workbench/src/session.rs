@@ -88,7 +88,7 @@ impl Session {
     }
 
     /// Read a catalogue, with the codebase at a root or on its own.
-    pub fn read(root: Option<PathBuf>, catalogue: Catalogue) -> Result<Self> {
+    pub(crate) fn read(root: Option<PathBuf>, catalogue: Catalogue) -> Result<Self> {
         if !catalogue.folder.join("intents").is_dir() {
             bail!("the catalogue has no intents folder, so it is not a catalogue of intents");
         }

@@ -19,7 +19,7 @@ pub enum Revision {
 impl Revision {
     /// The pointer for a commit: at it when `clean`, the next after it when
     /// the tree had changes not yet committed.
-    pub fn new(commit: impl Into<String>, clean: bool) -> Self {
+    pub(crate) fn new(commit: impl Into<String>, clean: bool) -> Self {
         if clean {
             Self::At(commit.into())
         } else {
@@ -28,7 +28,7 @@ impl Revision {
     }
 
     /// The commit the pointer names, in full.
-    pub fn commit(&self) -> &str {
+    pub(crate) fn commit(&self) -> &str {
         match self {
             Self::At(commit) | Self::NextAfter(commit) => commit,
         }
@@ -56,14 +56,14 @@ impl Revision {
     }
 
     /// True when the two pointers name different commits.
-    pub fn differs_from(&self, other: &Self) -> bool {
+    pub(crate) fn differs_from(&self, other: &Self) -> bool {
         self.commit() != other.commit()
     }
 
     /// True when both trees were the same commit, clean. A commit not yet
     /// made could be anything, so the next after a commit never counts as
     /// the same as it, or as another next after it.
-    pub fn is_exactly(&self, other: &Self) -> bool {
+    pub(crate) fn is_exactly(&self, other: &Self) -> bool {
         self.is_clean() && self == other
     }
 }
@@ -101,7 +101,7 @@ fn is_in(path: &str, folder: &str) -> bool {
 
 impl Scope<'_> {
     /// True when the path, relative to the root of the tree, is in scope.
-    pub fn holds(self, path: &str) -> bool {
+    pub(crate) fn holds(self, path: &str) -> bool {
         let under = |folder: &str| {
             path.strip_prefix(folder)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

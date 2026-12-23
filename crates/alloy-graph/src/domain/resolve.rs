@@ -75,7 +75,7 @@ impl Verdict {
 
     /// What the verdict means for the observation, as a sentence a reader of
     /// the observation can use. `None` while the commit is still to come.
-    pub fn note(&self, tree: Tree, next_after: &str) -> Option<String> {
+    pub(crate) fn note(&self, tree: Tree, next_after: &str) -> Option<String> {
         let named = Revision::At(next_after.to_owned());
         let (place, short) = (tree.words(), named.short());
         match self {
@@ -142,7 +142,7 @@ impl Resolution {
 
 /// Decide one pointer. `candidates` are the commits that follow the named
 /// one, or `None` when that could not be looked up.
-pub fn verdict(fingerprint: Option<&str>, candidates: Option<&[Candidate]>) -> Verdict {
+pub(crate) fn verdict(fingerprint: Option<&str>, candidates: Option<&[Candidate]>) -> Verdict {
     let Some(fingerprint) = fingerprint else {
         return Verdict::NoFingerprint;
     };
@@ -158,7 +158,7 @@ pub fn verdict(fingerprint: Option<&str>, candidates: Option<&[Candidate]>) -> V
 
 impl DomainModel {
     /// Every "next after" pointer an observation carries, in a fixed order.
-    pub fn pending_pointers(&self) -> Vec<Pointer> {
+    pub(crate) fn pending_pointers(&self) -> Vec<Pointer> {
         let mut observations: Vec<&NamedNode> =
             self.facts.keys().filter(|iri| self.is_observation(iri)).collect();
         observations.sort();
@@ -193,7 +193,7 @@ impl DomainModel {
 /// The edits that record every resolved pointer: the "next after" statement
 /// and its fingerprint are removed, and an "at" statement for the commit is
 /// added. Pointers with any other verdict are left alone.
-pub fn draft(model: &DomainModel, resolutions: &[Resolution]) -> Draft {
+pub(crate) fn draft(model: &DomainModel, resolutions: &[Resolution]) -> Draft {
     let mut draft = Draft::default();
     for resolution in resolutions {
         let Verdict::Resolved(commit) = &resolution.verdict else {

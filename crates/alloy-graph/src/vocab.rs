@@ -81,7 +81,7 @@ impl Kind {
     ];
 
     /// The prefix of the kind's namespace.
-    pub const fn prefix(self) -> &'static str {
+    pub(crate) const fn prefix(self) -> &'static str {
         match self {
             Self::Intent => "intent",
             Self::Claim => "claim",
@@ -101,7 +101,7 @@ impl Kind {
     }
 
     /// The namespace every identifier of the kind starts with.
-    pub const fn namespace(self) -> &'static str {
+    pub(crate) const fn namespace(self) -> &'static str {
         match self {
             Self::Intent => instance_namespace!("intent"),
             Self::Claim => instance_namespace!("claim"),
@@ -192,7 +192,7 @@ pub fn rdfs(local: &str) -> NamedNode {
 }
 
 /// A term in XML Schema datatypes.
-pub fn xsd(local: &str) -> NamedNode {
+pub(crate) fn xsd(local: &str) -> NamedNode {
     term(XSD_NS, local)
 }
 
@@ -202,12 +202,12 @@ pub fn dcterms(local: &str) -> NamedNode {
 }
 
 /// A term in SKOS.
-pub fn skos(local: &str) -> NamedNode {
+pub(crate) fn skos(local: &str) -> NamedNode {
     term(SKOS_NS, local)
 }
 
 /// A term in PROV-O.
-pub fn prov(local: &str) -> NamedNode {
+pub(crate) fn prov(local: &str) -> NamedNode {
     term(PROV_NS, local)
 }
 
@@ -217,7 +217,7 @@ pub const LOCAL_PART: &str = "local.";
 
 /// The identifier of something that belongs to one codebase, such as its own
 /// intent or the reason it gave for a decision.
-pub fn local(kind: Kind, codebase: &NamedNode, parts: &[&str]) -> NamedNode {
+pub(crate) fn local(kind: Kind, codebase: &NamedNode, parts: &[&str]) -> NamedNode {
     let owner = split(codebase).map_or("codebase", |(_, name)| name);
     let mut all = vec!["local", owner];
     all.extend(parts);
@@ -225,7 +225,7 @@ pub fn local(kind: Kind, codebase: &NamedNode, parts: &[&str]) -> NamedNode {
 }
 
 /// True for the identifier of something that belongs to one codebase.
-pub fn is_local(iri: &NamedNode) -> bool {
+pub(crate) fn is_local(iri: &NamedNode) -> bool {
     split(iri).is_some_and(|(_, name)| name.starts_with(LOCAL_PART))
 }
 
@@ -265,7 +265,7 @@ pub(crate) fn pack_evidence(pack: &str, intent_key: &str, place: usize) -> Named
 
 /// The language pack that a piece of evidence is from. `None` when it is from
 /// the record of the intent.
-pub fn pack_of(evidence: &NamedNode) -> Option<String> {
+pub(crate) fn pack_of(evidence: &NamedNode) -> Option<String> {
     let name = key(evidence, Kind::Evidence)?;
     let (pack, _) = name.strip_prefix(PACK_PART)?.strip_prefix('/')?.split_once('/')?;
     Some(pack.to_owned())
@@ -289,7 +289,7 @@ fn is_name_char(c: char) -> bool {
 /// digits, `_`, `-` and `.`, not starting with `-` or `.`, not ending with
 /// `.`, and with no empty part between dots. This is narrower than Turtle's
 /// `PN_LOCAL`, which also takes other letters.
-pub fn is_valid_local(local: &str) -> bool {
+pub(crate) fn is_valid_local(local: &str) -> bool {
     !local.starts_with('-')
         && !local.is_empty()
         && local.split('.').all(|part| !part.is_empty() && part.chars().all(is_name_char))
@@ -303,7 +303,7 @@ fn parts_of<'a>(parts: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
 /// several path segments separated by `/`, as a record key does. The segments
 /// are joined with a dot. Fails when a segment is empty or has a character
 /// other than a letter, a digit, `_` or `-`, so nothing is silently renamed.
-pub fn mint(kind: Kind, parts: &[&str]) -> Result<NamedNode, Error> {
+pub(crate) fn mint(kind: Kind, parts: &[&str]) -> Result<NamedNode, Error> {
     let local = parts_of(parts).collect::<Vec<_>>().join(".");
     let whole_segments = parts_of(parts).all(|segment| !segment.contains('.'));
     if whole_segments && is_valid_local(&local) {
@@ -318,13 +318,13 @@ pub fn mint(kind: Kind, parts: &[&str]) -> Result<NamedNode, Error> {
 
 /// Text as one part of an identifier: every other character becomes `-`.
 /// Different text can give the same part, so use this for names, not for keys.
-pub fn slug(text: &str) -> String {
+pub(crate) fn slug(text: &str) -> String {
     let slug: String = text.trim().chars().map(|c| if is_name_char(c) { c } else { '-' }).collect();
     if slug.is_empty() { "x".into() } else { slug }
 }
 
 /// The identifier of a thing whose name is free text or is known to be safe.
-/// Unlike [`mint`] this never fails: each segment goes through [`slug`].
+/// This never fails: a character that an identifier cannot have becomes `-`.
 pub fn instance(kind: Kind, parts: &[&str]) -> NamedNode {
     let mut local = parts_of(parts).map(slug).collect::<Vec<_>>().join(".");
     if local.starts_with('-') || local.is_empty() {
@@ -334,7 +334,7 @@ pub fn instance(kind: Kind, parts: &[&str]) -> NamedNode {
 }
 
 /// The kind and local name of an instance identifier.
-pub fn split(iri: &NamedNode) -> Option<(Kind, &str)> {
+pub(crate) fn split(iri: &NamedNode) -> Option<(Kind, &str)> {
     Kind::ALL
         .into_iter()
         .find_map(|kind| iri.as_str().strip_prefix(kind.namespace()).map(|local| (kind, local)))
@@ -347,55 +347,55 @@ pub fn key(iri: &NamedNode, kind: Kind) -> Option<String> {
 }
 
 /// The named graph that holds the ontologies.
-pub fn ontology_graph() -> NamedNode {
+pub(crate) fn ontology_graph() -> NamedNode {
     instance(Kind::Graph, &["ontology"])
 }
 
 /// The named graph that holds PROV-O statements about every other graph.
-pub fn provenance_graph() -> NamedNode {
+pub(crate) fn provenance_graph() -> NamedNode {
     instance(Kind::Graph, &["provenance"])
 }
 
 /// The named graph that holds category and tag concepts shared by records.
-pub fn concepts_graph() -> NamedNode {
+pub(crate) fn concepts_graph() -> NamedNode {
     instance(Kind::Graph, &["concepts"])
 }
 
 /// The named graph of one imported atlas record.
-pub fn import_graph(key: &str) -> NamedNode {
+pub(crate) fn import_graph(key: &str) -> NamedNode {
     instance(Kind::Graph, &["import", key])
 }
 
 /// The named graph of one claim file of the catalogue.
-pub fn claim_graph(key: &str) -> NamedNode {
+pub(crate) fn claim_graph(key: &str) -> NamedNode {
     instance(Kind::Graph, &["claims", key])
 }
 
 /// The named graph of one language pack of the catalogue.
-pub fn pack_graph(pack: &str) -> NamedNode {
+pub(crate) fn pack_graph(pack: &str) -> NamedNode {
     instance(Kind::Graph, &["packs", pack])
 }
 
 /// The named graph of one Turtle file of the open repository. `stem` is the
 /// path under the repository's `.intent` folder without `.ttl`.
-pub fn repository_graph(stem: &str) -> NamedNode {
+pub(crate) fn repository_graph(stem: &str) -> NamedNode {
     instance(Kind::Graph, &["repository", stem])
 }
 
 /// The activity that imported the atlas in this build.
-pub fn import_activity() -> NamedNode {
+pub(crate) fn import_activity() -> NamedNode {
     instance(Kind::Activity, &["import"])
 }
 
 /// The activity that read the open repository's records in this build.
-pub fn repository_activity() -> NamedNode {
+pub(crate) fn repository_activity() -> NamedNode {
     instance(Kind::Activity, &["read-repository"])
 }
 
 /// The property that states a revision pointer: one for a clean commit and
 /// one for the pending next commit after a commit. `atlas` picks the pair an
 /// observation uses for the atlas it was checked against.
-pub fn revision_property(revision: &crate::Revision, atlas: bool) -> NamedNode {
+pub(crate) fn revision_property(revision: &crate::Revision, atlas: bool) -> NamedNode {
     o(match (revision.is_clean(), atlas) {
         (true, false) => "atRevision",
         (false, false) => "nextAfterRevision",
@@ -405,7 +405,7 @@ pub fn revision_property(revision: &crate::Revision, atlas: bool) -> NamedNode {
 }
 
 /// The agent node for a person or tool name.
-pub fn agent(name: &str) -> NamedNode {
+pub(crate) fn agent(name: &str) -> NamedNode {
     instance(Kind::Agent, &[&name.trim().to_lowercase()])
 }
 

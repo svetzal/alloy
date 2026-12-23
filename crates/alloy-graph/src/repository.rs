@@ -53,7 +53,7 @@ pub struct RecordFile {
 
 impl RecordFile {
     /// A file that does not exist yet.
-    pub fn new(stem: &str) -> Self {
+    pub(crate) fn new(stem: &str) -> Self {
         Self {
             stem: stem.to_owned(),
             graph: vocab::repository_graph(stem),
@@ -64,7 +64,7 @@ impl RecordFile {
     }
 
     /// The path of the file relative to the repository root.
-    pub fn relative_path(&self) -> String {
+    pub(crate) fn relative_path(&self) -> String {
         format!("{FOLDER}/{}.ttl", self.stem)
     }
 }
@@ -124,7 +124,7 @@ fn header_of(text: &str) -> String {
 /// Parse one standalone Turtle file into the given graph. A blank node is
 /// refused: every resource in these records has a name, so an edit can
 /// address it.
-pub fn parse(text: &str, graph: &NamedNode) -> Result<Vec<Quad>, String> {
+pub(crate) fn parse(text: &str, graph: &NamedNode) -> Result<Vec<Quad>, String> {
     let parser = RdfParser::from_format(RdfFormat::Turtle)
         .without_named_graphs()
         .with_default_graph(graph.clone());
@@ -187,7 +187,7 @@ pub fn read(root: &Path) -> Result<Records, Error> {
 
 /// Where a record file lives on disk. Fails for any path that would leave the
 /// repository's `.intent` folder.
-pub fn path_of(root: &Path, stem: &str) -> Result<PathBuf, Error> {
+pub(crate) fn path_of(root: &Path, stem: &str) -> Result<PathBuf, Error> {
     let relative = PathBuf::from(format!("{stem}.ttl"));
     let inside =
         !stem.is_empty() && relative.components().all(|part| matches!(part, Component::Normal(_)));
@@ -201,7 +201,7 @@ pub fn path_of(root: &Path, stem: &str) -> Result<PathBuf, Error> {
 }
 
 /// What a record file holds now. `None` when there is no such file.
-pub fn text_on_disk(root: &Path, stem: &str) -> Result<Option<String>, Error> {
+pub(crate) fn text_on_disk(root: &Path, stem: &str) -> Result<Option<String>, Error> {
     disk::text(&path_of(root, stem)?)
 }
 
@@ -359,7 +359,7 @@ fn rank(predicate: &NamedNode) -> usize {
 ///   value per line.
 ///
 /// The same statements always give the same text.
-pub fn render(header: &str, quads: &[Quad]) -> String {
+pub(crate) fn render(header: &str, quads: &[Quad]) -> String {
     let mut used = BTreeSet::new();
     let rdf_type = vocab::rdf("type");
     let has_part = [vocab::o("hasMeasure"), vocab::o("hasFinding")];
@@ -452,7 +452,7 @@ pub fn render(header: &str, quads: &[Quad]) -> String {
 
 /// Render the statements and check that the text reads back as the same
 /// statements, so a file is never written that would load differently.
-pub fn render_checked(file: &RecordFile, quads: &[Quad]) -> Result<String, Error> {
+pub(crate) fn render_checked(file: &RecordFile, quads: &[Quad]) -> Result<String, Error> {
     let text = render(&file.header, quads);
     let wanted: BTreeSet<String> = quads
         .iter()
@@ -474,7 +474,7 @@ pub fn render_checked(file: &RecordFile, quads: &[Quad]) -> Result<String, Error
 }
 
 /// The file a new resource is written to, from what kind of thing it is.
-pub fn home_file(subject: &NamedNode) -> &'static str {
+pub(crate) fn home_file(subject: &NamedNode) -> &'static str {
     match vocab::split(subject).map(|(kind, _)| kind) {
         // The people and tools that work on the codebase are described with it.
         Some(Kind::Codebase | Kind::Agent) => CODEBASE_FILE,

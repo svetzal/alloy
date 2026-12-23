@@ -44,7 +44,7 @@ impl Decision {
     }
 
     /// The stance in a word or two.
-    pub fn words(self) -> &'static str {
+    pub(crate) fn words(self) -> &'static str {
         match self {
             Self::Adopted => "Adopted",
             Self::Deferred => "Put off for later",
@@ -691,7 +691,7 @@ pub(super) fn words(
 
 impl DomainModel {
     /// The identifier of the open codebase.
-    pub fn codebase_iri(&self) -> Option<&NamedNode> {
+    pub(crate) fn codebase_iri(&self) -> Option<&NamedNode> {
         self.context.codebase.as_ref().map(|codebase| &codebase.iri)
     }
 
@@ -726,7 +726,7 @@ impl DomainModel {
     }
 
     /// True when the resource is an observation.
-    pub fn is_observation(&self, iri: &NamedNode) -> bool {
+    pub(crate) fn is_observation(&self, iri: &NamedNode) -> bool {
         self.nodes(iri, &T.rdf_type).any(|class| *class == T.observation)
     }
 

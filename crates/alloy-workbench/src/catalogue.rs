@@ -89,7 +89,7 @@ impl Catalogue {
     }
 
     /// What tells the graph where the catalogue and the codebase stand.
-    pub fn revisions(&self) -> Box<dyn RevisionGateway> {
+    pub(crate) fn revisions(&self) -> Box<dyn RevisionGateway> {
         Box::new(Revisions(self.clone()))
     }
 
@@ -106,7 +106,7 @@ impl Catalogue {
 
     /// True when the checkout holds changes to the catalogue that are not in
     /// the commit that is read.
-    pub fn leaves_changes_out(&self) -> bool {
+    pub(crate) fn leaves_changes_out(&self) -> bool {
         self.commit.is_some() && self.has_uncommitted_changes()
     }
 
