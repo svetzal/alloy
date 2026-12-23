@@ -156,7 +156,10 @@ impl Session {
     /// Read a catalogue, with the codebase at a root or on its own.
     pub(crate) fn read(root: Option<PathBuf>, catalogue: Catalogue) -> Result<Self> {
         if !catalogue.computer.files().is_folder(&catalogue.folder.join("intents")) {
-            bail!("the catalogue has no intents folder, so it is not a catalogue of intents");
+            bail!(
+                "the catalogue has no intents folder, so it is not a catalogue of intents. Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one{}",
+                only_committed(&catalogue)
+            );
         }
         let store = build(
             &Inputs {
@@ -168,7 +171,10 @@ impl Session {
             catalogue.computer.as_ref(),
         )?;
         if store.report().records == 0 {
-            bail!("the catalogue has no intent that can be read");
+            bail!(
+                "the catalogue has no intent that can be read. To see what is wrong with its files, run: assay validate --catalogue DIR{}",
+                only_committed(&catalogue)
+            );
         }
         let model = store.domain()?;
         Ok(Self {
@@ -358,6 +364,16 @@ pub const NO_RECORDS: &str = "this codebase has no records yet. Describe it firs
 
 /// What to do when only a catalogue was read. Every front end takes this option.
 const NO_CODEBASE: &str = "no codebase is open. Start again with --repo DIR to open one";
+
+/// What to add when a catalogue that was read at a commit holds nothing to use. The
+/// files on disk can hold it already.
+fn only_committed(catalogue: &Catalogue) -> &'static str {
+    if catalogue.is_working_files() {
+        ""
+    } else {
+        ". Only what is committed was read. To read the files as they are, add --working-files"
+    }
+}
 
 /// Read a catalogue, a codebase or both. Records that cannot be read are an error.
 fn build(

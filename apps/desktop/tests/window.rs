@@ -1034,7 +1034,7 @@ mod reading_again {
         world.rename(&intents, &aside);
         let mut window = world.window();
         window.expect("Nothing could be read");
-        window.expect("The catalogue has no intents folder, so it is not a catalogue of intents");
+        window.expect("The catalogue has no intents folder, so it is not a catalogue of intents. Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one");
         assert!(!window.is_enabled("Intents"));
         world.rename(&aside, &intents);
         window.press("Read again");

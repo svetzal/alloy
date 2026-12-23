@@ -750,6 +750,34 @@ fn a_missing_catalogue_says_how_to_name_one() {
 }
 
 #[test]
+fn what_cannot_be_opened_says_what_to_name_in_its_place() {
+    let world = World::described();
+    world.write("notes.md", "Ours");
+    let file = in_codebase("notes.md");
+    assert_eq!(
+        world.refused(&["status", "--repo", &file]),
+        format!("error: {file} is not a folder. Name the folder of the codebase with --repo DIR\n")
+    );
+
+    let files = &world.computer().files;
+    files.put("/work/empty/README.md", "Nothing yet.");
+    let empty = ["status", "--catalogue", "/work/empty"];
+    let on_disk = [&empty[..], &["--working-files"]].concat();
+    const NO_FOLDER: &str = "error: the catalogue has no intents folder, so it is not a catalogue of intents. Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one";
+    const UNREADABLE: &str = "error: the catalogue has no intent that can be read. To see what is wrong with its files, run: assay validate --catalogue DIR";
+    // What is not committed can be what is missing.
+    const COMMITTED: &str =
+        ". Only what is committed was read. To read the files as they are, add --working-files";
+    world.computer().commit("/work/empty");
+    assert_eq!(world.refused(&empty), format!("{NO_FOLDER}{COMMITTED}\n"));
+    assert_eq!(world.refused(&on_disk), format!("{NO_FOLDER}\n"));
+    files.put("/work/empty/intents/team/broken.toml", "title = ");
+    world.computer().commit("/work/empty");
+    assert_eq!(world.refused(&empty), format!("{UNREADABLE}{COMMITTED}\n"));
+    assert_eq!(world.refused(&on_disk), format!("{UNREADABLE}\n"));
+}
+
+#[test]
 fn what_was_set_aside_is_not_checked_unless_it_is_named() {
     let world = World::described();
     world.ok(&[

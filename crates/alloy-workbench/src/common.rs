@@ -162,7 +162,10 @@ impl Places {
             .resolve(named)
             .with_context(|| format!("the folder {} cannot be read", named.display()))?;
         if !files.is_folder(&root) {
-            bail!("{} is not a folder", named.display());
+            bail!(
+                "{} is not a folder. Name the folder of the codebase with --repo DIR",
+                named.display()
+            );
         }
         Ok(Some(root))
     }
