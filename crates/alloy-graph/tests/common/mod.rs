@@ -12,6 +12,7 @@ use alloy_graph::{
     },
     ecosystems::Project,
     env::{Clock, IdSource, RevisionGateway},
+    files::{DiskFiles, MemoryFiles},
     model::{NamedNode, Term},
     repository::FOLDER,
     store::{ExportFormat, QueryOutcome},
@@ -118,7 +119,46 @@ pub fn environment() -> Environment {
     Environment {
         clock: Box::new(FixedClock),
         revisions: Box::new(FixedRevision::at(Some("abc123"))),
+        files: Box::new(DiskFiles),
     }
+}
+
+/// The same effects, on files in memory. A test that builds its stores with this
+/// does no I/O.
+pub fn environment_on(files: &MemoryFiles) -> Environment {
+    Environment {
+        files: Box::new(files.clone()),
+        ..environment()
+    }
+}
+
+/// Each file with this path in `tests/fixtures`, and its text.
+macro_rules! fixture_files {
+    ($($path:literal),* $(,)?) => {
+        [$(($path, include_str!(concat!("../fixtures/", $path)))),*]
+    };
+}
+
+/// Every file of the fixture atlas and the fixture repository. A test in
+/// `tests/files.rs` says when one is missing.
+pub const FIXTURES: [(&str, &str); 9] = fixture_files![
+    "atlas/intents/craftsperson/broken.toml",
+    "atlas/intents/craftsperson/document-public-items.toml",
+    "atlas/intents/craftsperson/isolate-functional-core.toml",
+    "atlas/intents/craftsperson/odd-relation.toml",
+    "atlas/intents/craftsperson/rust/isolate-functional-core.toml",
+    "atlas/intents/craftsperson/rust/sparse.toml",
+    "repo/.intent/codebase.ttl",
+    "repo/.intent/intents.ttl",
+    "repo/.intent/observations.ttl",
+];
+
+/// The fixture atlas and the fixture repository in memory, at the paths that
+/// they have on disk, so [`fixture`] and [`fixture_repo`] name them. They are the
+/// caller's own, and safe to write to.
+pub fn fixtures_in_memory() -> MemoryFiles {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    MemoryFiles::new(FIXTURES.map(|(path, text)| (folder.join(path), text)))
 }
 
 pub fn atlas() -> PathBuf {

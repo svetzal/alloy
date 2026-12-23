@@ -1,6 +1,9 @@
-//! Effects the core needs from outside: time, identifiers and the revisions of
-//! the checkouts. Tests supply fixed versions.
-use crate::revision::{Revision, Scope, TreeEntry};
+//! Effects the core needs from outside: files, time, identifiers and the
+//! revisions of the checkouts. Tests supply fixed versions.
+use crate::{
+    files::FileGateway,
+    revision::{Revision, Scope, TreeEntry},
+};
 use chrono::{DateTime, Utc};
 use std::path::Path;
 use uuid::Uuid;
@@ -44,6 +47,8 @@ pub struct Environment {
     pub clock: Box<dyn Clock>,
     /// The atlas revision reader.
     pub revisions: Box<dyn RevisionGateway>,
+    /// The files of the catalogue and of the open repository.
+    pub files: Box<dyn FileGateway>,
 }
 
 /// The system clock.

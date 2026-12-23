@@ -7,6 +7,7 @@
 mod common;
 use alloy_graph::{
     Error, GraphStore,
+    files::DiskFiles,
     projection::{project_atlas, project_record},
 };
 use common::{INTENT, RUST_INTENT, SPARSE, ask, column};
@@ -216,8 +217,8 @@ fn each_record_has_its_own_named_graph() {
 
 #[test]
 fn projection_is_deterministic_and_uses_no_blank_nodes() {
-    let first = project_atlas(&common::atlas()).unwrap();
-    let second = project_atlas(&common::atlas()).unwrap();
+    let first = project_atlas(&DiskFiles, &common::atlas()).unwrap();
+    let second = project_atlas(&DiskFiles, &common::atlas()).unwrap();
     assert_eq!(first, second);
     assert!(!first.quads.is_empty());
     assert!(first.quads.iter().all(|quad| !quad.to_string().contains("_:")));

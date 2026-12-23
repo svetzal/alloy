@@ -13,6 +13,7 @@ use crate::{
     domain::{ClaimKind, NamedCheck},
     ecosystems,
     error::Error,
+    files::FileGateway,
     pack_files::{self, Known},
     record_homes::RecordHomes,
     vocab::{self, Kind},
@@ -24,7 +25,6 @@ use serde::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -736,11 +736,14 @@ pub(crate) fn project(key: &str, path: &str, record: &Record) -> Projected {
     }
 }
 
-fn collect_records(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
-    for entry in fs::read_dir(dir).map_err(|e| Error::io(dir, e))? {
-        let path = entry.map_err(|e| Error::io(dir, e))?.path();
-        if path.is_dir() {
-            collect_records(&path, found)?;
+fn collect_records(
+    files: &dyn FileGateway,
+    dir: &Path,
+    found: &mut Vec<PathBuf>,
+) -> Result<(), Error> {
+    for path in files.list(dir).map_err(|e| Error::io(dir, e))? {
+        if files.is_folder(&path) {
+            collect_records(files, &path, found)?;
         } else if path.extension().is_some_and(|extension| extension == "toml") {
             found.push(path);
         }
@@ -750,12 +753,13 @@ fn collect_records(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
 
 /// The files under one folder of the catalogue, in order of key.
 fn files_in(
+    files: &dyn FileGateway,
     folder: &Path,
     named: impl Fn(String) -> CatalogueFile,
 ) -> Result<Vec<(CatalogueFile, PathBuf)>, Error> {
-    let mut files = vec![];
-    collect_records(folder, &mut files)?;
-    let mut keyed: Vec<_> = files
+    let mut found = vec![];
+    collect_records(files, folder, &mut found)?;
+    let mut keyed: Vec<_> = found
         .into_iter()
         .filter_map(|path| {
             let relative = path.strip_prefix(folder).ok()?.with_extension("");
@@ -773,16 +777,18 @@ fn files_in(
 
 /// The name of every folder for a language pack, in order. A catalogue need not
 /// have any.
-pub(crate) fn pack_folders(atlas_root: &Path) -> Result<Vec<String>, Error> {
+pub(crate) fn pack_folders(
+    files: &dyn FileGateway,
+    atlas_root: &Path,
+) -> Result<Vec<String>, Error> {
     let packs = atlas_root.join(PACKS);
-    if !packs.is_dir() {
+    if !files.is_folder(&packs) {
         return Ok(vec![]);
     }
     let mut names = vec![];
-    for entry in fs::read_dir(&packs).map_err(|e| Error::io(&packs, e))? {
-        let entry = entry.map_err(|e| Error::io(&packs, e))?;
-        if entry.path().is_dir() {
-            names.push(entry.file_name().to_string_lossy().into_owned());
+    for path in files.list(&packs).map_err(|e| Error::io(&packs, e))? {
+        if files.is_folder(&path) {
+            names.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned());
         }
     }
     names.sort();
@@ -806,22 +812,24 @@ pub(crate) struct Files {
 
 /// The files under the atlas root. A catalogue need not have claims or packs,
 /// and a pack need not have records or a `pack.toml`.
-pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Files, Error> {
+pub(crate) fn catalogue_files(files: &dyn FileGateway, atlas_root: &Path) -> Result<Files, Error> {
     let claims = atlas_root.join(CLAIMS);
-    let mut used = if claims.is_dir() {
-        files_in(&claims, CatalogueFile::Claim)?
+    let mut used = if files.is_folder(&claims) {
+        files_in(files, &claims, CatalogueFile::Claim)?
     } else {
         vec![]
     };
-    let mut records =
-        files_in(&atlas_root.join(INTENTS), |key| CatalogueFile::Intent { pack: None, key })?;
-    let packs = pack_folders(atlas_root)?;
+    let mut records = files_in(files, &atlas_root.join(INTENTS), |key| CatalogueFile::Intent {
+        pack: None,
+        key,
+    })?;
+    let packs = pack_folders(files, atlas_root)?;
     let mut with_records = BTreeSet::new();
     for pack in &packs {
         let folder = atlas_root.join(PACKS).join(pack).join(INTENTS);
-        if folder.is_dir() {
+        if files.is_folder(&folder) {
             with_records.insert(pack.clone());
-            records.extend(files_in(&folder, |key| CatalogueFile::Intent {
+            records.extend(files_in(files, &folder, |key| CatalogueFile::Intent {
                 pack: Some(pack.clone()),
                 key,
             })?);
@@ -838,7 +846,7 @@ pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Files, Error> {
     for pack in &packs {
         let path = atlas_root.join(PACKS).join(pack).join(PACK_FILE);
         // A link that leads nowhere is there too, and cannot be read.
-        if path.symlink_metadata().is_ok() {
+        if files.is_there(&path) {
             used.push((CatalogueFile::Pack(pack.clone()), path));
         }
     }
@@ -851,53 +859,55 @@ pub(crate) fn catalogue_files(atlas_root: &Path) -> Result<Files, Error> {
 }
 
 /// True when a folder has a folder of records.
-pub(crate) fn has_records(folder: &Path) -> bool {
-    folder.join(INTENTS).is_dir()
+pub(crate) fn has_records(files: &dyn FileGateway, folder: &Path) -> bool {
+    files.is_folder(&folder.join(INTENTS))
 }
 
 /// True when a folder is that of a language pack.
-pub(crate) fn is_pack(folder: &Path) -> bool {
+pub(crate) fn is_pack(files: &dyn FileGateway, folder: &Path) -> bool {
     folder
         .parent()
         .filter(|packs| packs.ends_with(PACKS))
         .and_then(Path::parent)
-        .is_some_and(has_records)
+        .is_some_and(|catalogue| has_records(files, catalogue))
 }
 
 /// Project every record, every claim file and every `pack.toml` under the atlas
 /// root. A file that fails to parse is reported and skipped, and so is a record
 /// of an intent that has one already. A missing `intents` directory is an error.
 ///
-/// ```no_run
-/// use alloy_graph::projection::project_atlas;
+/// ```
+/// use alloy_graph::{files::MemoryFiles, projection::project_atlas};
 /// use std::path::Path;
 ///
-/// let projection = project_atlas(Path::new("catalogue"))?;
-/// println!("{} intents, {} claims", projection.records, projection.claims);
-/// // These files are left out, and are not in the counts.
-/// for failure in &projection.failures {
-///     eprintln!("{}: {}", failure.path, failure.message);
-/// }
+/// let files = MemoryFiles::new([
+///     ("/catalogue/intents/team/small-modules.toml", "title = \"Keep modules small\""),
+///     ("/catalogue/intents/team/broken.toml", "title = "),
+/// ]);
+/// let projection = project_atlas(&files, Path::new("/catalogue"))?;
+/// // A file that cannot be used is left out, and is not in the counts.
+/// assert_eq!((projection.records, projection.claims), (1, 0));
+/// assert_eq!(projection.failures[0].path, "intents/team/broken.toml");
 /// # Ok::<(), alloy_graph::Error>(())
 /// ```
-pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
+pub fn project_atlas(files: &dyn FileGateway, atlas_root: &Path) -> Result<AtlasProjection, Error> {
     let mut projection = AtlasProjection::default();
-    let files = catalogue_files(atlas_root)?;
+    let found = catalogue_files(files, atlas_root)?;
     projection
         .failures
-        .extend(files.unused.into_iter().map(|(file, fault)| ParseFailure {
+        .extend(found.unused.into_iter().map(|(file, fault)| ParseFailure {
             path: file.path(),
             message: fault.what,
         }));
     let known = Known {
-        homes: files.homes,
-        ecosystems: catalogue::declaration(atlas_root)
+        homes: found.homes,
+        ecosystems: catalogue::declaration(files, atlas_root)
             .and_then(Result::ok)
             .and_then(|text| ecosystems::examine(&text).ok())
             .map(|(declared, _)| declared.names),
     };
-    for (file, path) in files.used {
-        let text = fs::read_to_string(&path).map_err(|e| e.to_string());
+    for (file, path) in found.used {
+        let text = files.read(&path).map_err(|e| e.to_string());
         let outcome =
             text.as_ref().map_err(Clone::clone).and_then(|text| file.project(text, &known));
         match outcome {

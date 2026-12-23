@@ -7,6 +7,7 @@ use crate::{json, words::count};
 use alloy_graph::{
     Revision,
     catalogue::{self, Examined, Problem, examine},
+    files::DiskFiles,
 };
 use alloy_workbench::{
     Common,
@@ -36,7 +37,7 @@ pub fn run(common: &Common) -> Result<Answer> {
     };
     let state = common.catalogue_revision.clone().map_or(State::WorkingFiles, State::Commit);
     let catalogue = Catalogue::open(&checkout, &state, user_cache)?;
-    let examined = examine(&catalogue.folder)?;
+    let examined = examine(&DiskFiles, &catalogue.folder)?;
     let revision = catalogue.revision();
     let code = if examined.problems.is_empty() {
         0
@@ -73,7 +74,7 @@ pub fn run(common: &Common) -> Result<Answer> {
 /// repository that this folder is in.
 fn around(here: &Path) -> Option<PathBuf> {
     for folder in here.ancestors() {
-        if catalogue::is_root(folder) {
+        if catalogue::is_root(&DiskFiles, folder) {
             return Some(folder.to_owned());
         }
         if folder.join(".git").exists() {

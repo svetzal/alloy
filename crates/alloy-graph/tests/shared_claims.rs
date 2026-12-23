@@ -16,6 +16,7 @@ use alloy_graph::{
         commands::{Command, stage},
         shared::NewClaim,
     },
+    files::DiskFiles,
     model::NamedNode,
     vocab::{self, Kind},
 };
@@ -193,14 +194,14 @@ impl Desk {
     /// The problems with the shared claims. The fixture has others.
     fn problems(&self) -> Vec<Problem> {
         let first = examine_fixture();
-        let mut problems = catalogue::examine(&self.inputs.atlas).unwrap().problems;
+        let mut problems = catalogue::examine(&DiskFiles, &self.inputs.atlas).unwrap().problems;
         problems.retain(|problem| !first.contains(problem));
         problems
     }
 }
 
 fn examine_fixture() -> Vec<Problem> {
-    catalogue::examine(&common::atlas()).unwrap().problems
+    catalogue::examine(&DiskFiles, &common::atlas()).unwrap().problems
 }
 
 fn record(key: &str) -> String {
@@ -276,7 +277,7 @@ fn no_intent_can_have_the_name_of_a_claim_file() {
 fn a_claim_that_nothing_uses_is_no_problem() {
     let desk = Desk::new();
     assert_eq!(desk.problems(), []);
-    let examined = catalogue::examine(&desk.inputs.atlas).unwrap();
+    let examined = catalogue::examine(&DiskFiles, &desk.inputs.atlas).unwrap();
     assert_eq!((examined.claims, examined.records), (3, 6));
 }
 

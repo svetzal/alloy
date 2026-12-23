@@ -10,6 +10,7 @@ use crate::{
     domain::{ClaimKind, Status, folders_of_key},
     ecosystems::{self, Declared},
     error::Error,
+    files::{self, FileGateway, FileKind},
     pack_files::{self, Known, PackCheck},
     projection::{
         self, CLAIM, CLAIM_TARGET, CatalogueFile, Evidence, Reason, Record, SPECIALIZES, TARGET,
@@ -21,8 +22,6 @@ use crate::{
 use serde::de::DeserializeOwned;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    fs,
-    io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
 
@@ -130,57 +129,53 @@ pub(crate) fn way_back(start: &str, next: impl Fn(&str) -> Vec<String>) -> Optio
 /// The program that a record names as a check, which must be a file of the
 /// catalogue. `catalogue` is its root, in full.
 ///
-/// ```no_run
-/// use alloy_graph::catalogue::check_program;
-/// use std::{path::Path, process::Command};
+/// ```
+/// use alloy_graph::{catalogue::check_program, files::MemoryFiles};
+/// use std::path::Path;
 ///
-/// # fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// let files = MemoryFiles::new([("/catalogue/packs/rust/checks/lints.sh", "#!/bin/sh")]);
 /// // In full, because the program is compared with it after links are followed.
-/// let catalogue = Path::new("catalogue").canonicalize()?;
-/// let program = check_program(&catalogue, "packs/rust/checks/lints.sh")?;
-/// Command::new(program).current_dir(&catalogue).status()?;
-/// # Ok(())
-/// # }
-/// ```
+/// let catalogue = Path::new("/catalogue");
+/// let program = check_program(&files, catalogue, "packs/rust/checks/lints.sh")?;
+/// assert_eq!(program, Path::new("/catalogue/packs/rust/checks/lints.sh"));
 ///
-/// A path that could lead out of the catalogue is refused before anything is
-/// looked for:
-///
-/// ```
-/// # use alloy_graph::catalogue::check_program;
-/// # use std::path::Path;
-/// let refused = check_program(Path::new("/catalogue"), "../elsewhere/lints.sh");
+/// // A path that could lead out of the catalogue is refused before anything is
+/// // looked for.
 /// assert_eq!(
-///     refused.unwrap_err(),
+///     check_program(&files, catalogue, "../elsewhere/lints.sh").unwrap_err(),
 ///     "The check ../elsewhere/lints.sh is not a path inside the catalogue"
 /// );
+/// # Ok::<(), String>(())
 /// ```
-pub fn check_program(catalogue: &Path, run: &str) -> Result<PathBuf, String> {
+pub fn check_program(
+    files: &dyn FileGateway,
+    catalogue: &Path,
+    run: &str,
+) -> Result<PathBuf, String> {
     let relative = Path::new(run);
     let named =
         !run.is_empty() && relative.components().all(|part| matches!(part, Component::Normal(_)));
     if !named {
         return Err(format!("The check {run} is not a path inside the catalogue"));
     }
-    let program = catalogue
-        .join(relative)
-        .canonicalize()
+    let program = files
+        .resolve(&catalogue.join(relative))
         .map_err(|_| format!("The catalogue has no file {run}"))?;
-    if !program.starts_with(catalogue) || !program.is_file() {
+    if !program.starts_with(catalogue) || files.kind(&program) != Some(FileKind::File) {
         return Err(format!("The check {run} is not a file inside the catalogue"));
     }
     Ok(program)
 }
 
 /// Why a check that a record names cannot be run, and what to do.
-fn check_fault(catalogue: &Path, run: &str) -> Option<(String, String)> {
-    match check_program(catalogue, run) {
+fn check_fault(files: &dyn FileGateway, catalogue: &Path, run: &str) -> Option<(String, String)> {
+    match check_program(files, catalogue, run) {
         Err(why) => Some((
             plain(&why),
             "Name a file of the catalogue by its path from the root, such as packs/rust/checks/name.sh."
                 .into(),
         )),
-        Ok(program) if !is_executable(&program) => Some((
+        Ok(program) if !files.is_executable(&program) => Some((
             format!("The file {run} is not executable, so the check cannot be run."),
             format!("Run: chmod +x {run}"),
         )),
@@ -188,35 +183,26 @@ fn check_fault(catalogue: &Path, run: &str) -> Option<(String, String)> {
     }
 }
 
-#[cfg(unix)]
-fn is_executable(program: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(program).is_ok_and(|about| about.permissions().mode() & 0o111 != 0)
-}
-
-/// There is no such mark on a file here.
-#[cfg(not(unix))]
-fn is_executable(_: &Path) -> bool {
-    true
-}
-
 /// True when the folder is the root of a catalogue. That of a language pack has
 /// records too, and is a part of one.
 ///
 /// Give the folder in full. A pack is known by the folders above it.
 ///
-/// ```no_run
-/// use alloy_graph::catalogue::is_root;
-///
-/// // Find the catalogue that the current folder is in.
-/// let here = std::env::current_dir()?;
-/// if let Some(root) = here.ancestors().find(|folder| is_root(folder)) {
-///     println!("Catalogue: {}", root.display());
-/// }
-/// # Ok::<(), std::io::Error>(())
 /// ```
-pub fn is_root(folder: &Path) -> bool {
-    projection::has_records(folder) && !projection::is_pack(folder)
+/// use alloy_graph::{catalogue::is_root, files::MemoryFiles};
+/// use std::path::Path;
+///
+/// let files = MemoryFiles::new([
+///     ("/catalogue/intents/team/a.toml", ""),
+///     ("/catalogue/packs/rust/intents/team/rust/b.toml", ""),
+/// ]);
+/// // Find the catalogue that a folder is in.
+/// let here = Path::new("/catalogue/packs/rust/intents");
+/// let root = here.ancestors().find(|folder| is_root(&files, folder));
+/// assert_eq!(root, Some(Path::new("/catalogue")));
+/// ```
+pub fn is_root(files: &dyn FileGateway, folder: &Path) -> bool {
+    projection::has_records(files, folder) && !projection::is_pack(files, folder)
 }
 
 /// Look at a whole catalogue. Fails when there is none, when a folder of it
@@ -224,33 +210,33 @@ pub fn is_root(folder: &Path) -> bool {
 ///
 /// What is wrong in the files is not an error. It is in the answer.
 ///
-/// ```no_run
-/// use alloy_graph::catalogue::examine;
+/// ```
+/// use alloy_graph::{catalogue::examine, files::MemoryFiles};
 /// use std::path::Path;
 ///
-/// let examined = examine(Path::new("catalogue"))?;
-/// for problem in &examined.problems {
-///     let field = problem.field.as_deref().unwrap_or("the whole file");
-///     println!("{}, {field}: {} {}", problem.file, problem.problem, problem.fix);
-/// }
-/// if examined.problems.is_empty() {
-///     println!("{} intents, and nothing is wrong.", examined.records);
-/// }
+/// let files = MemoryFiles::new([("/catalogue/intents/team/small-modules.toml", "title = ")]);
+/// let examined = examine(&files, Path::new("/catalogue"))?;
+/// assert_eq!(examined.records, 1);
+/// let problem = &examined.problems[0];
+/// assert_eq!(problem.file, "intents/team/small-modules.toml");
+/// // It is about the file as a whole.
+/// assert_eq!(problem.field, None);
+/// assert!(problem.problem.starts_with("Line 1 is not valid TOML"));
 /// # Ok::<(), alloy_graph::Error>(())
 /// ```
-pub fn examine(root: &Path) -> Result<Examined, Error> {
-    let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
-    if !root.join("intents").is_dir() {
+pub fn examine(files: &dyn FileGateway, root: &Path) -> Result<Examined, Error> {
+    let root = files.resolve(root).map_err(|error| Error::io(root, error))?;
+    if !files.is_folder(&root.join("intents")) {
         return Err(Error::Reading(format!(
             "{} has no intents folder, so it is not a catalogue of intents",
             root.display()
         )));
     }
-    let files = projection::catalogue_files(&root)?;
-    let texts: Texts = files
+    let found = projection::catalogue_files(files, &root)?;
+    let texts: Texts = found
         .used
         .into_iter()
-        .map(|(file, path)| (file, fs::read_to_string(path).map_err(|error| error.to_string())))
+        .map(|(file, path)| (file, files.read(&path).map_err(|error| error.to_string())))
         .collect();
     if !texts.keys().any(|file| matches!(file, CatalogueFile::Intent { .. })) {
         return Err(Error::Reading(format!(
@@ -260,38 +246,42 @@ pub fn examine(root: &Path) -> Result<Examined, Error> {
     }
     let layout = Layout {
         // Those with a pack are among the files.
-        bare_packs: files
+        bare_packs: found
             .packs
             .into_iter()
             .filter(|pack| !texts.contains_key(&CatalogueFile::Pack(pack.clone())))
             .collect(),
-        record_packs: files.homes.packs().cloned().collect(),
-        unused: files.unused,
+        record_packs: found.homes.packs().cloned().collect(),
+        unused: found.unused,
     };
-    Ok(look_at(&texts, layout, declaration(&root), &|run| check_fault(&root, run)))
+    Ok(look_at(&texts, layout, declaration(files, &root), &|run| {
+        check_fault(files, &root, run)
+    }))
 }
 
 /// The declaration of ecosystems as it is on disk, when there is one.
-pub(crate) fn declaration(root: &Path) -> Option<Text> {
-    match fs::read_to_string(root.join(ecosystems::FILE)) {
-        Ok(text) => Some(Ok(text)),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => Some(Err(error.to_string())),
-    }
+pub(crate) fn declaration(files: &dyn FileGateway, root: &Path) -> Option<Text> {
+    files::text_if_there(files, &root.join(ecosystems::FILE))
+        .map_err(|error| error.to_string())
+        .transpose()
 }
 
 /// The problems that a catalogue has with the files of `after` and not with
 /// those of `before`. One that only moved to another entry of its list is not
 /// new.
 pub(crate) fn new_problems(
+    files: &dyn FileGateway,
     root: &Path,
     before: &Texts,
     after: &Texts,
 ) -> Result<Vec<Problem>, Error> {
-    let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
-    let declared = declaration(&root);
-    let problems = |files: &Texts| {
-        look_at(files, Layout::default(), declared.clone(), &|run| check_fault(&root, run)).problems
+    let root = files.resolve(root).map_err(|error| Error::io(root, error))?;
+    let declared = declaration(files, &root);
+    let problems = |texts: &Texts| {
+        look_at(texts, Layout::default(), declared.clone(), &|run| {
+            check_fault(files, &root, run)
+        })
+        .problems
     };
     let same = |one: &Problem, other: &Problem| {
         let unnumbered = |problem: &Problem| {

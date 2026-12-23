@@ -1,17 +1,18 @@
 //! Alloy's intent graph: vocabulary, the TOML to RDF projection, the derived
 //! store, edits and the files they are written to, and the rules for how an
 //! intent stands in a codebase. The command lines and the desktop app use it,
-//! so an intent stands the same way wherever it is looked at. Time and the
-//! revisions of the checkouts are passed in through [`env::Environment`].
+//! so an intent stands the same way wherever it is looked at. Files,
+//! time and the revisions of the checkouts are passed in through
+//! [`env::Environment`].
 pub mod catalogue;
 mod catalogue_files;
 mod claim_files;
-mod disk;
 pub mod domain;
 pub mod ecosystems;
 pub mod edit;
 pub mod env;
 pub mod error;
+pub mod files;
 pub mod git;
 mod pack_files;
 pub mod projection;

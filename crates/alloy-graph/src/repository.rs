@@ -5,8 +5,8 @@
 //! files, and writes them back in a fixed layout so that a diff shows only
 //! what changed. It never writes outside the `.intent` folder.
 use crate::{
-    disk,
     error::Error,
+    files::{self, FileGateway},
     projection::ParseFailure,
     vocab::{self, Kind},
 };
@@ -17,7 +17,6 @@ use oxigraph::{
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Component, Path, PathBuf},
 };
 
@@ -92,11 +91,10 @@ pub struct Records {
     pub failures: Vec<ParseFailure>,
 }
 
-fn collect(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
-    for entry in fs::read_dir(dir).map_err(|e| Error::io(dir, e))? {
-        let path = entry.map_err(|e| Error::io(dir, e))?.path();
-        if path.is_dir() {
-            collect(&path, found)?;
+fn collect(files: &dyn FileGateway, dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), Error> {
+    for path in files.list(dir).map_err(|e| Error::io(dir, e))? {
+        if files.is_folder(&path) {
+            collect(files, &path, found)?;
         } else if path.extension().is_some_and(|extension| extension == "ttl") {
             found.push(path);
         }
@@ -145,28 +143,29 @@ pub(crate) fn parse(text: &str, graph: &NamedNode) -> Result<Vec<Quad>, String> 
 /// order. A missing folder is an empty repository. A file that cannot be
 /// parsed is reported and its statements are left out.
 ///
-/// ```no_run
-/// use alloy_graph::repository;
+/// ```
+/// use alloy_graph::{files::MemoryFiles, repository};
 /// use std::path::Path;
 ///
-/// let records = repository::read(Path::new("rates"))?;
+/// let files = MemoryFiles::default();
+/// files.put_folder("/rates");
 /// // Ask for files and not for statements: a file that cannot be read has none.
-/// if records.files.is_empty() {
-///     println!("This codebase has no records yet.");
-/// }
-/// for failure in &records.failures {
-///     eprintln!("{}: {}", failure.path, failure.message);
-/// }
+/// assert!(repository::read(&files, Path::new("/rates"))?.files.is_empty());
+///
+/// files.put("/rates/.intent/codebase.ttl", "not Turtle");
+/// let records = repository::read(&files, Path::new("/rates"))?;
+/// assert_eq!(records.files.len(), 1);
+/// assert_eq!(records.failures[0].path, ".intent/codebase.ttl");
 /// # Ok::<(), alloy_graph::Error>(())
 /// ```
-pub fn read(root: &Path) -> Result<Records, Error> {
+pub fn read(files: &dyn FileGateway, root: &Path) -> Result<Records, Error> {
     let folder = root.join(FOLDER);
     let mut records = Records::default();
-    if !folder.is_dir() {
+    if !files.is_folder(&folder) {
         return Ok(records);
     }
     let mut paths = vec![];
-    collect(&folder, &mut paths)?;
+    collect(files, &folder, &mut paths)?;
     paths.sort();
     for path in paths {
         let Ok(relative) = path.strip_prefix(&folder) else {
@@ -179,7 +178,7 @@ pub fn read(root: &Path) -> Result<Records, Error> {
             .collect::<Vec<_>>()
             .join("/");
         let mut file = RecordFile::new(&stem);
-        let outcome = fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| {
+        let outcome = files.read(&path).map_err(|e| e.to_string()).and_then(|text| {
             file.header = header_of(&text);
             let quads = parse(&text, &file.graph);
             file.text = Some(text);
@@ -216,8 +215,13 @@ pub(crate) fn path_of(root: &Path, stem: &str) -> Result<PathBuf, Error> {
 }
 
 /// What a record file holds now. `None` when there is no such file.
-pub(crate) fn text_on_disk(root: &Path, stem: &str) -> Result<Option<String>, Error> {
-    disk::text(&path_of(root, stem)?)
+pub(crate) fn text_on_disk(
+    files: &dyn FileGateway,
+    root: &Path,
+    stem: &str,
+) -> Result<Option<String>, Error> {
+    let path = path_of(root, stem)?;
+    files::text_if_there(files, &path).map_err(|error| Error::io(path, error))
 }
 
 /// Text split into runs of digits and other characters, so that `x.2` sorts

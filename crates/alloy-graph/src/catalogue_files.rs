@@ -11,6 +11,7 @@ use crate::{
     domain::{ClaimKind, T},
     edit::Draft,
     error::Error,
+    files::FileGateway,
     pack_files::{Known, written_by_hand},
     projection::{self, CatalogueFile, Reason},
     record_text::{self, Content, EDITED_RELATIONS, Entry},
@@ -458,7 +459,12 @@ fn kinds(files: &Texts) -> Kinds {
 /// Work out what edits make of the files. Nothing is read or written here
 /// but the declaration of ecosystems and the checks that the records name.
 /// `root` is the root of the catalogue.
-pub(crate) fn plan(root: &Path, read: &Texts, changes: &Changes) -> Result<Plan, Error> {
+pub(crate) fn plan(
+    files: &dyn FileGateway,
+    root: &Path,
+    read: &Texts,
+    changes: &Changes,
+) -> Result<Plan, Error> {
     let mut plan = Plan::default();
     let mut concepts: BTreeSet<String> = BTreeSet::new();
     let mut after = read.clone();
@@ -494,7 +500,7 @@ pub(crate) fn plan(root: &Path, read: &Texts, changes: &Changes) -> Result<Plan,
     }
 
     // The rules for a sound catalogue are the ones that `assay validate` has.
-    if let Some(problem) = catalogue::new_problems(root, read, &after)?.into_iter().next() {
+    if let Some(problem) = catalogue::new_problems(files, root, read, &after)?.into_iter().next() {
         let file = &problem.file;
         let who = if file.starts_with("claims/") {
             "a claim"
@@ -521,7 +527,11 @@ pub(crate) fn plan(root: &Path, read: &Texts, changes: &Changes) -> Result<Plan,
 
 /// Where a file of the catalogue is. It fails for anything that is not a file
 /// of the folder for its sort, whatever link leads there.
-pub(crate) fn path_of(root: &Path, file: &CatalogueFile) -> Result<PathBuf, Error> {
+pub(crate) fn path_of(
+    files: &dyn FileGateway,
+    root: &Path,
+    file: &CatalogueFile,
+) -> Result<PathBuf, Error> {
     let shown = file.path();
     let outside = || {
         Error::Command(format!(
@@ -537,11 +547,11 @@ pub(crate) fn path_of(root: &Path, file: &CatalogueFile) -> Result<PathBuf, Erro
     if !named || file.iri().is_err() {
         return Err(outside());
     }
-    let root = root.canonicalize().map_err(|e| Error::io(root, e))?;
+    let root = files.resolve(root).map_err(|e| Error::io(root, e))?;
     let folder = root.join(file.folder());
     // The first claim file makes its folder.
-    let within = if folder.symlink_metadata().is_ok() {
-        folder.canonicalize().map_err(|e| Error::io(folder, e))?
+    let within = if files.is_there(&folder) {
+        files.resolve(&folder).map_err(|e| Error::io(folder, e))?
     } else {
         folder
     };
@@ -557,8 +567,8 @@ pub(crate) fn path_of(root: &Path, file: &CatalogueFile) -> Result<PathBuf, Erro
             path.join(part)
         };
         // A link with nothing at its end is there too, and leads nowhere.
-        path = if next.symlink_metadata().is_ok() {
-            next.canonicalize().map_err(|_| outside())?
+        path = if files.is_there(&next) {
+            files.resolve(&next).map_err(|_| outside())?
         } else {
             next
         };
@@ -567,7 +577,7 @@ pub(crate) fn path_of(root: &Path, file: &CatalogueFile) -> Result<PathBuf, Erro
         }
     }
     let is_record = path.extension().is_some_and(|extension| extension == "toml");
-    if is_record && !path.is_dir() {
+    if is_record && !files.is_folder(&path) {
         Ok(path)
     } else {
         Err(outside())

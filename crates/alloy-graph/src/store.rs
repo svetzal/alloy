@@ -6,7 +6,6 @@
 use crate::{
     catalogue::Texts,
     catalogue_files::{self, Change, Changes},
-    disk,
     domain::{
         self, DomainModel, T,
         resolve::{self, Candidate, Resolution, Tree},
@@ -14,6 +13,7 @@ use crate::{
     edit::Draft,
     env::Environment,
     error::Error,
+    files,
     projection::{self, CatalogueFile, ParseFailure},
     record_homes::RecordHomes,
     repository::{self, RecordFile},
@@ -190,6 +190,9 @@ impl RecordPlan {
 }
 
 /// The derived store, and where its files are.
+///
+/// In the examples, `example()` opens a catalogue with one intent, and a codebase
+/// called "rates" that has no records.
 pub struct GraphStore {
     store: Store,
     inputs: Inputs,
@@ -267,8 +270,12 @@ impl GraphStore {
     /// Build the store: ontology, then the atlas projection, then the open
     /// repository's records.
     ///
+    /// A program reads the files on disk, and asks git where they stand:
+    ///
     /// ```no_run
-    /// use alloy_graph::{Environment, GraphStore, Inputs, env::SystemClock, git::GitRevision};
+    /// use alloy_graph::{
+    ///     Environment, GraphStore, Inputs, env::SystemClock, files::DiskFiles, git::GitRevision,
+    /// };
     ///
     /// let store = GraphStore::build(
     ///     &Inputs {
@@ -280,13 +287,38 @@ impl GraphStore {
     ///     Environment {
     ///         clock: Box::new(SystemClock),
     ///         revisions: Box::new(GitRevision),
+    ///         files: Box::new(DiskFiles),
     ///     },
     /// )?;
-    /// // A file that cannot be read does not stop the build. The report names it.
-    /// for failure in &store.report().parse_failures {
-    ///     eprintln!("{}: {}", failure.path, failure.message);
-    /// }
     /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
+    ///
+    /// A test gives it files in memory, with a clock and a history of its own:
+    ///
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// let files = MemoryFiles::new([
+    ///     ("/catalogue/intents/team/small-modules.toml", "title = \"Keep modules small\""),
+    ///     ("/catalogue/intents/team/broken.toml", "title = "),
+    /// ]);
+    /// let store = GraphStore::build(
+    ///     &Inputs {
+    ///         atlas: "/catalogue".into(),
+    ///         editable: false,
+    ///         repository: None,
+    ///     },
+    ///     Environment {
+    ///         clock: Box::new(Stopped),
+    ///         revisions: Box::new(NoHistory),
+    ///         files: Box::new(files),
+    ///     },
+    /// )?;
+    /// assert_eq!(store.report().records, 1);
+    /// // A file that cannot be read does not stop the build. The report names it.
+    /// assert_eq!(store.report().parse_failures[0].path, "intents/team/broken.toml");
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn build(inputs: &Inputs, env: Environment) -> Result<Self, Error> {
         Self::read(inputs, Arc::new(env))
@@ -309,7 +341,7 @@ impl GraphStore {
             })?;
         }
 
-        let projection = projection::project_atlas(&inputs.atlas)?;
+        let projection = projection::project_atlas(&*env.files, &inputs.atlas)?;
         let provenance = GraphName::from(vocab::provenance_graph());
         let activity = vocab::import_activity();
         let rdf_type = vocab::rdf("type");
@@ -339,7 +371,7 @@ impl GraphStore {
         let mut repository = None;
         let mut loaded: Vec<Quad> = vec![];
         if let Some(root) = &inputs.repository {
-            let records = repository::read(root)?;
+            let records = repository::read(&*env.files, root)?;
             let reading = vocab::repository_activity();
             // The records are about the code. Editing them is not a change
             // to what they describe.
@@ -364,8 +396,9 @@ impl GraphStore {
             }
             loaded.extend(records.quads);
             repository_failures = records.failures;
-            let name = root
-                .canonicalize()
+            let name = env
+                .files
+                .resolve(root)
                 .unwrap_or_else(|_| root.clone())
                 .file_name()
                 .map_or_else(|| "repository".into(), |name| name.to_string_lossy().into_owned());
@@ -421,9 +454,11 @@ impl GraphStore {
     /// writes nothing. When a file cannot be written, the error says which
     /// were.
     ///
-    /// ```no_run
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
     /// use alloy_graph::{Draft, domain::commands::{Command, stage}, env::RandomIds};
-    /// # fn describe(store: &mut alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// let mut store = example()?;
     /// let command = Command::DescribeCodebase {
     ///     title: "Rate card".into(),
     ///     description: "Works out what a shipment costs.".into(),
@@ -431,11 +466,11 @@ impl GraphStore {
     /// let mut draft = Draft::default();
     /// stage(&command, &store.domain()?, &RandomIds, &mut draft)?;
     ///
-    /// for file in store.commit(&draft)?.codebase {
-    ///     println!("Wrote {file}");
-    /// }
+    /// let written = store.commit(&draft)?;
+    /// assert_eq!(written.codebase, [".intent/codebase.ttl"]);
     /// // A model from before the save does not have the change, so take a new one.
     /// let model = store.domain()?;
+    /// assert_eq!(model.codebase().map(|codebase| codebase.title.as_str()), Some("Rate card"));
     /// # Ok(())
     /// # }
     /// ```
@@ -462,17 +497,22 @@ impl GraphStore {
     ///
     /// A draft with no edits, which a commit refuses, gives no files here.
     ///
-    /// ```no_run
-    /// use alloy_graph::Written;
-    /// # use alloy_graph::{Draft, Error, GraphStore};
-    /// # fn plan(store: &GraphStore, draft: &Draft) -> Result<(), Error> {
-    /// let plan = store.would_write(draft)?;
-    /// if plan == Written::default() {
-    ///     println!("The files say this already.");
-    /// }
-    /// for file in &plan.catalogue {
-    ///     println!("Would write {file} in the catalogue");
-    /// }
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
+    /// # use alloy_graph::{Draft, domain::commands::{Command, stage}, env::RandomIds};
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// # let store = example()?;
+    /// # let command = Command::DescribeCodebase {
+    /// #     title: "Rate card".into(),
+    /// #     description: "Works out what a shipment costs.".into(),
+    /// # };
+    /// # let mut draft = Draft::default();
+    /// # stage(&command, &store.domain()?, &RandomIds, &mut draft)?;
+    /// let plan = store.would_write(&draft)?;
+    /// assert_eq!(plan.codebase, [".intent/codebase.ttl"]);
+    /// assert!(plan.catalogue.is_empty());
+    /// // Nothing was written, so it would write the same again.
+    /// assert_eq!(store.would_write(&draft)?, plan);
     /// # Ok(())
     /// # }
     /// ```
@@ -498,14 +538,10 @@ impl GraphStore {
         };
         for (index, (name, file)) in files.iter().enumerate() {
             let done = match &file.text {
-                Some(text) => disk::replace(&file.path, text),
-                None => disk::remove(&file.path),
+                Some(text) => self.env.files.replace(&file.path, text),
+                None => self.env.files.remove(&file.path),
             };
-            if let Err(error) = done {
-                let why = match error {
-                    Error::Io { source, .. } => source.to_string(),
-                    other => other.to_string(),
-                };
+            if let Err(why) = done {
                 return Err(Error::Command(if index == 0 {
                     format!("{name} could not be written, so nothing was saved: {why}.")
                 } else {
@@ -687,15 +723,22 @@ impl GraphStore {
                     "The catalogue was read from a commit, which cannot be changed. Open its working files to edit it.".into(),
                 ));
             }
-            let plan = catalogue_files::plan(&self.inputs.atlas, &self.texts, &homes.catalogue)?;
+            let plan = catalogue_files::plan(
+                &*self.env.files,
+                &self.inputs.atlas,
+                &self.texts,
+                &homes.catalogue,
+            )?;
             (plan.files, plan.renamed)
         };
 
         let mut catalogue = vec![];
         for planned in planned {
             let shown = planned.file.path();
-            let path = catalogue_files::path_of(&self.inputs.atlas, &planned.file)?;
-            let on_disk = disk::text(&path)?;
+            let path =
+                catalogue_files::path_of(&*self.env.files, &self.inputs.atlas, &planned.file)?;
+            let on_disk = files::text_if_there(&*self.env.files, &path)
+                .map_err(|error| Error::io(&path, error))?;
             let read = self.texts.get(&planned.file).and_then(|text| text.as_ref().ok());
             if on_disk.as_ref() != read {
                 return Err(Error::Command(if read.is_none() {
@@ -933,7 +976,7 @@ impl GraphStore {
             }
             let text = repository::render_checked(file, &quads)?;
             // A file that would come out the same is left alone.
-            let on_disk = repository::text_on_disk(&open.root, &file.stem)?;
+            let on_disk = repository::text_on_disk(&*self.env.files, &open.root, &file.stem)?;
             let changes = on_disk.as_deref() != Some(text.as_str());
             if changes && on_disk != file.text {
                 return Err(Error::Command(changed_on_disk(&file.relative_path())));
@@ -1064,15 +1107,13 @@ impl GraphStore {
     /// What became of each "next after" pointer, as of the last build or
     /// save.
     ///
-    /// ```no_run
-    /// use alloy_graph::domain::resolve::Verdict;
-    /// # fn show(store: &alloy_graph::GraphStore) {
-    /// for resolution in store.resolutions() {
-    ///     println!("{}", resolution.line());
-    /// }
-    /// let settled = |verdict: &Verdict| matches!(verdict, Verdict::Resolved(_));
-    /// let count = store.resolutions().iter().filter(|one| settled(&one.verdict)).count();
-    /// println!("{count} can be settled.");
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// let store = example()?;
+    /// // No check was recorded on files that were not committed yet.
+    /// assert!(store.resolutions().is_empty());
+    /// # Ok(())
     /// # }
     /// ```
     pub fn resolutions(&self) -> &[Resolution] {
@@ -1085,12 +1126,15 @@ impl GraphStore {
     /// The draft is empty when no pointer is resolved, and a commit refuses an empty
     /// draft.
     ///
-    /// ```no_run
-    /// # fn settle(store: &mut alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// let mut store = example()?;
     /// let draft = store.resolve_draft()?;
     /// if !draft.is_empty() {
     ///     store.commit(&draft)?;
     /// }
+    /// assert!(store.resolve_draft()?.is_empty());
     /// # Ok(())
     /// # }
     /// ```
@@ -1101,14 +1145,16 @@ impl GraphStore {
     /// What happened when the files were last read: in the build, or in the
     /// latest save that changed the catalogue.
     ///
-    /// ```no_run
-    /// # fn show(store: &alloy_graph::GraphStore) {
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// let store = example()?;
     /// let report = store.report();
-    /// println!("{} intents, {} language packs", report.records, report.packs);
+    /// assert_eq!((report.records, report.packs), (1, 0));
     /// // The records of the codebase are apart from the files of the catalogue.
-    /// for failure in report.parse_failures.iter().chain(&report.repository_failures) {
-    ///     eprintln!("{} cannot be read: {}", failure.path, failure.message);
-    /// }
+    /// assert!(report.parse_failures.is_empty());
+    /// assert!(report.repository_failures.is_empty());
+    /// # Ok(())
     /// # }
     /// ```
     pub fn report(&self) -> &BuildReport {
@@ -1119,18 +1165,20 @@ impl GraphStore {
     /// own dataset with FROM, its default graph is the union of all named
     /// graphs. The common prefixes are declared for the query.
     ///
-    /// ```no_run
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
     /// use alloy_graph::store::QueryOutcome;
-    /// # fn titles(store: &alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// let store = example()?;
     /// let titles = "SELECT ?title WHERE { ?intent a i:Intent ; dcterms:title ?title }";
-    /// if let QueryOutcome::Solutions { rows, .. } = store.query(titles)? {
-    ///     println!("{} titles", rows.len());
-    /// }
+    /// let QueryOutcome::Solutions { variables, rows } = store.query(titles)? else {
+    ///     unreachable!("a SELECT gives solutions");
+    /// };
+    /// assert_eq!(variables, ["title"]);
+    /// assert_eq!(rows.len(), 1);
     /// // An ASK gives one answer, and no rows.
     /// let replaced = store.query("ASK { ?new i:supersedes ?old }")?;
-    /// if replaced == QueryOutcome::Boolean(true) {
-    ///     println!("An intent was replaced.");
-    /// }
+    /// assert_eq!(replaced, QueryOutcome::Boolean(false));
     /// # Ok(())
     /// # }
     /// ```
@@ -1169,16 +1217,21 @@ impl GraphStore {
     /// That includes the ontology and the provenance records, which
     /// [`GraphStore::domain`] leaves out.
     ///
-    /// ```no_run
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
     /// use alloy_graph::store::ExportFormat;
-    /// # fn lines(store: &alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// # fn main() -> Result<(), alloy_graph::Error> {
     /// // N-Quads has one statement to a line, in no fixed order. Sort the lines to
     /// // compare two stores.
-    /// let mut out = vec![];
-    /// store.export(ExportFormat::NQuads, &mut out)?;
-    /// let text = String::from_utf8_lossy(&out);
-    /// let mut lines: Vec<&str> = text.lines().collect();
-    /// lines.sort_unstable();
+    /// let lines = |store: &GraphStore| -> Result<Vec<String>, alloy_graph::Error> {
+    ///     let mut out = vec![];
+    ///     store.export(ExportFormat::NQuads, &mut out)?;
+    ///     let mut lines: Vec<String> =
+    ///         String::from_utf8_lossy(&out).lines().map(str::to_owned).collect();
+    ///     lines.sort_unstable();
+    ///     Ok(lines)
+    /// };
+    /// assert_eq!(lines(&example()?)?, lines(&example()?)?);
     /// # Ok(())
     /// # }
     /// ```
@@ -1203,14 +1256,15 @@ impl GraphStore {
     /// Each call reads the whole store, so keep the model. It does not change when
     /// the store does.
     ///
-    /// ```no_run
-    /// # fn show(store: &alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// ```
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/example.rs"));
+    /// # fn main() -> Result<(), alloy_graph::Error> {
+    /// let store = example()?;
     /// let model = store.domain()?;
-    /// println!("{} intents", model.intent_rows().len());
-    /// // With no repository open, there is no codebase.
-    /// if let Some(codebase) = model.codebase() {
-    ///     println!("{}: {} need attention", codebase.title, codebase.needs_attention().count());
-    /// }
+    /// assert_eq!(model.intent_rows().len(), 1);
+    /// // With no repository open, there is no codebase. One with no records has the name
+    /// // of its folder.
+    /// assert_eq!(model.codebase().map(|codebase| codebase.title.as_str()), Some("rates"));
     /// # Ok(())
     /// # }
     /// ```

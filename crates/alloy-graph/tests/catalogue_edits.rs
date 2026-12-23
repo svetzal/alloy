@@ -712,7 +712,9 @@ tradeoff = "There are more files."
     );
     let standing = desk.model().standing(&intent(key)).unwrap();
     assert_eq!(standing.kind, StandingKind::NotObserved);
-    let examined = alloy_graph::catalogue::examine(&desk.inputs.atlas).unwrap();
+    let examined =
+        alloy_graph::catalogue::examine(&alloy_graph::files::DiskFiles, &desk.inputs.atlas)
+            .unwrap();
     let about = examined
         .problems
         .iter()

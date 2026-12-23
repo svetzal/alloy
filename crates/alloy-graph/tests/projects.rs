@@ -7,7 +7,7 @@
 )]
 mod common;
 
-use alloy_graph::{Error, GraphStore, Inputs, ecosystems};
+use alloy_graph::{Error, GraphStore, Inputs, ecosystems, files::DiskFiles};
 use common::environment;
 use std::{fs, path::Path};
 
@@ -49,7 +49,7 @@ fn projects(declared: &str, root: &Path) -> Result<Vec<ecosystems::Project>, Err
         repository: Some(root.into()),
     };
     let model = GraphStore::build(&inputs, environment()).unwrap().domain().unwrap();
-    ecosystems::of_codebase(atlas.path(), root, &model)
+    ecosystems::of_codebase(&DiskFiles, atlas.path(), root, &model)
 }
 
 /// Each project as "folder: ecosystems", with those checked elsewhere in
@@ -261,7 +261,7 @@ fn files_of_a_name_are_found_in_the_folders_that_are_entered() {
             (".cache/.credo.exs", ""),
         ],
     );
-    let found = ecosystems::files_named(root.path(), "Cargo.toml").unwrap();
+    let found = ecosystems::files_named(&DiskFiles, root.path(), "Cargo.toml").unwrap();
     let expected = [
         "Cargo.toml",
         "crates/a/Cargo.toml",
@@ -269,10 +269,10 @@ fn files_of_a_name_are_found_in_the_folders_that_are_entered() {
         "prototypes/Cargo.toml",
     ];
     assert_eq!(found, expected.map(std::path::PathBuf::from));
-    let found = ecosystems::files_named(root.path(), ".credo.exs").unwrap();
+    let found = ecosystems::files_named(&DiskFiles, root.path(), ".credo.exs").unwrap();
     assert_eq!(found, [".credo.exs", "config/.credo.exs"].map(std::path::PathBuf::from));
     assert!(matches!(
-        ecosystems::files_named(&root.path().join("nowhere"), "x"),
+        ecosystems::files_named(&DiskFiles, &root.path().join("nowhere"), "x"),
         Err(Error::Io { .. })
     ));
 }

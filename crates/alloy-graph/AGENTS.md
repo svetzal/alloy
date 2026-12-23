@@ -325,8 +325,9 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 - The outermost folder with an ecosystem stands for it in everything below it. An
   inner folder is a project only when it adds an ecosystem, and `Project::checked`
   has only those it adds.
-- Which folders are entered is decided in `ecosystems/files.rs` and nowhere else. A
-  check that reads files of the codebase itself gets them from
+- Which folders are entered is decided in `ecosystems/files.rs` and nowhere else. The walk
+  itself is `FileGateway::walk`, which also leaves out what the codebase's `.gitignore`
+  files name. A check that reads files of the codebase itself gets them from
   `ecosystems::files_named`. Do not write another walk.
   The answer depends on the files of the codebase alone: never on git being there or
   on what a person set for themselves.
@@ -404,10 +405,27 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 ### Code
 
 - `unsafe_code` is denied.
-- Time and git come in through `env::Environment`, and identifiers through
-  `env::IdSource`. Tests pass fixed ones.
-- Tests never write to `tests/fixtures/`. They copy what they change to a
-  temporary folder.
+- Files, time and git come in through `env::Environment`, and identifiers through
+  `env::IdSource`. Tests pass fixed ones. A public function that reads files without a
+  store takes the `files::FileGateway` as its first parameter.
+- **Every read and every write goes through `files::FileGateway`.** `std::fs`, and the
+  methods of `Path` that look at the disk, are used in `files/disk.rs` and `git.rs` and
+  nowhere else in `src/`. Do not add a way around it, or a default that a caller does not see.
+  Neither gateway holds a rule: what an answer means is decided by what asks.
+- `files::MemoryFiles` is for tests and examples, also those of the front ends. When a
+  gateway gets a new method or behaviour, add a case to `tests/files.rs`. Each case there
+  runs on files in memory in every build, and on disk when somebody asks for it:
+
+  ```bash
+  cargo test -p alloy-graph --test files -- --ignored
+  ```
+- New tests use files in memory: `common::environment_on` gives the effects, and
+  `common::fixtures_in_memory` the fixtures. `tests/undecided.rs` shows how. The tests that
+  still use files on disk are being moved over. `MemoryFiles` does not read `.gitignore`
+  files, so a test about them needs the disk and is marked `#[ignore]`.
+- Tests never write to `tests/fixtures/`. The fixtures in memory are a test's own to
+  change. A test on disk copies what it changes to a temporary folder. A new fixture file
+  also goes in the list `common::FIXTURES`.
 - After a change to how records are written, try every edit on every record of a real
   catalogue. The test makes its own copy and changes nothing in the folder you name:
 
@@ -431,8 +449,8 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   `claim_files` (what a claim file says, and TOML to RDF for it),
   `pack_files` (the same for a language pack),
   `record_homes` (which file each record is in, and where one belongs),
-  `record_text` (changing a field of a file and nothing else), `disk` (replacing a
-  file whole),
+  `record_text` (changing a field of a file and nothing else), `files` (the gateway
+  to files: `files/disk.rs` is the file system, `files/memory.rs` holds them in memory),
   `revision` (the two-form pointer and the tree fingerprint), `git` (the gateway
   that reads them), `env` (injected effects), `ecosystems` (the projects of a
   codebase and what each is written in), `catalogue` (what is wrong in a
@@ -446,6 +464,8 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   that nothing is recorded about, and `guidance` for what was decided, as guidance
   for whoever changes the code, and `named_check` for what makes a piece of evidence a
   check.
+- `tests/common/example.rs` is what the examples in the documentation of the store start
+  from.
 - `tests/fixtures/atlas/` is a small catalogue with one broken record.
   `tests/fixtures/repo/` is a repository with an intent that changed after it
   was checked, a drifted intent that is scoped to one path, one held and not

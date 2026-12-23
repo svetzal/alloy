@@ -20,13 +20,13 @@ use crate::{
     catalogue::{Fault, plain, way_back},
     domain::DomainModel,
     error::Error,
+    files::FileGateway,
 };
 use files::Files;
 use glob::Pattern;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Component, Path, PathBuf},
 };
 
@@ -141,21 +141,27 @@ pub fn of_all(projects: &[Project]) -> BTreeSet<String> {
 /// that everything else does. What `leave_out` names is entered: that keeps
 /// projects from being looked for there, and hides nothing from a check.
 ///
-/// ```no_run
-/// use alloy_graph::ecosystems::files_named;
-/// use std::{fs, path::Path};
+/// ```
+/// use alloy_graph::{ecosystems::files_named, files::MemoryFiles};
+/// use std::path::{Path, PathBuf};
 ///
-/// let codebase = Path::new("rates");
-/// for path in files_named(codebase, "Cargo.toml")? {
-///     // The path is from the root of the codebase, so join it to read the file.
-///     let text = fs::read_to_string(codebase.join(&path));
-///     println!("{}: {}", path.display(), text.is_ok());
-/// }
+/// let files = MemoryFiles::new([
+///     ("/rates/Cargo.toml", ""),
+///     ("/rates/crates/tax/Cargo.toml", ""),
+///     ("/rates/target/package/tax/Cargo.toml", ""),
+/// ]);
+/// let found = files_named(&files, Path::new("/rates"), "Cargo.toml")?;
+/// // Each path is from the root of the codebase, so join it to read the file.
+/// assert_eq!(found, ["Cargo.toml", "crates/tax/Cargo.toml"].map(PathBuf::from));
 /// # Ok::<(), alloy_graph::Error>(())
 /// ```
-pub fn files_named(codebase: &Path, name: &str) -> Result<Vec<PathBuf>, Error> {
-    let root = codebase.canonicalize().map_err(|error| Error::io(codebase, error))?;
-    Ok(Files::of(&root, BTreeSet::new()).named(name))
+pub fn files_named(
+    files: &dyn FileGateway,
+    codebase: &Path,
+    name: &str,
+) -> Result<Vec<PathBuf>, Error> {
+    let root = files.resolve(codebase).map_err(|error| Error::io(codebase, error))?;
+    Ok(Files::of(files, &root, BTreeSet::new()).named(name))
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,13 +236,12 @@ impl Signature {
 
 impl Predicate<'_> {
     /// True when a folder has what this looks for.
-    fn is_in(&self, files: &Files, folder: &Path) -> bool {
+    fn is_in(&self, files: &Files<'_>, folder: &Path) -> bool {
         match self {
             Self::File(file, None) => files.find(folder, file).is_some(),
-            Self::File(file, Some(text)) => files
-                .find(folder, file)
-                .and_then(|file| fs::read_to_string(file).ok())
-                .is_some_and(|content| content.contains(text)),
+            Self::File(file, Some(text)) => {
+                files.text(folder, file).is_some_and(|content| content.contains(text))
+            }
             Self::Glob(name) => files.has(folder, name),
             Self::Holds(name) => files.holds(folder, name),
             Self::All(all) => all.iter().all(|one| one.is_in(files, folder)),
@@ -263,13 +268,14 @@ fn unusable_declaration(why: impl std::fmt::Display) -> Error {
 
 /// A TOML file, or the default when there is none.
 fn read<T: Default + DeserializeOwned>(
+    files: &dyn FileGateway,
     path: &Path,
     problem: impl Fn(String) -> Error,
 ) -> Result<T, Error> {
-    if !path.exists() {
+    if files.kind(path).is_none() {
         return Ok(T::default());
     }
-    let text = fs::read_to_string(path).map_err(|error| problem(error.to_string()))?;
+    let text = files.read(path).map_err(|error| problem(error.to_string()))?;
     toml::from_str(&text).map_err(|error| problem(error.to_string()))
 }
 
@@ -389,9 +395,9 @@ fn signature_fault(field: &str, value: toml::Value) -> Vec<Fault> {
 
 impl Ecosystems {
     /// Read what a catalogue declares. One that declares none recognizes none.
-    fn read(catalogue: &Path) -> Result<Self, Error> {
+    fn read(files: &dyn FileGateway, catalogue: &Path) -> Result<Self, Error> {
         let declared: BTreeMap<String, Ecosystem> =
-            read(&catalogue.join(FILE), unusable_declaration)?;
+            read(files, &catalogue.join(FILE), unusable_declaration)?;
         for (name, ecosystem) in &declared {
             if let Some(unknown) =
                 ecosystem.implies.iter().find(|name| !declared.contains_key(*name))
@@ -405,7 +411,7 @@ impl Ecosystems {
     }
 
     /// The projects of a codebase with these files, the outer before the inner.
-    fn projects(&self, files: &Files) -> Result<Vec<Project>, Error> {
+    fn projects(&self, files: &Files<'_>) -> Result<Vec<Project>, Error> {
         let mut signatures = vec![];
         for (name, ecosystem) in &self.0 {
             for signature in &ecosystem.signatures {
@@ -449,7 +455,11 @@ impl Ecosystems {
 
 /// The folders in which a person said to look for no project, in full. `root` is
 /// in full too.
-fn left_out(root: &Path, named: &[String]) -> Result<BTreeSet<PathBuf>, Error> {
+fn left_out(
+    files: &dyn FileGateway,
+    root: &Path,
+    named: &[String],
+) -> Result<BTreeSet<PathBuf>, Error> {
     named
         .iter()
         .map(|name| {
@@ -465,14 +475,14 @@ fn left_out(root: &Path, named: &[String]) -> Result<BTreeSet<PathBuf>, Error> {
                 return Err(refused("which is not a path from the root of the codebase"));
             }
             let folder =
-                root.join(name).canonicalize().map_err(|_| refused("which does not exist"))?;
+                files.resolve(&root.join(name)).map_err(|_| refused("which does not exist"))?;
             if folder == root {
                 return Err(refused("which is the root itself"));
             }
             if !folder.starts_with(root) {
                 return Err(refused("which is not inside the codebase"));
             }
-            if !folder.is_dir() {
+            if !files.is_folder(&folder) {
                 return Err(refused("which is not a folder"));
             }
             Ok(folder)
@@ -489,33 +499,35 @@ fn left_out(root: &Path, named: &[String]) -> Result<BTreeSet<PathBuf>, Error> {
 /// named an ecosystem that the catalogue does not have or a folder that cannot
 /// be left out, and when either file cannot be used.
 ///
-/// ```no_run
-/// use alloy_graph::{DomainModel, Error, ecosystems::of_codebase};
+/// ```
+/// use alloy_graph::{DomainModel, Error, ecosystems::of_codebase, files::MemoryFiles};
 /// use std::path::Path;
 ///
-/// # fn show(model: &DomainModel) -> Result<(), Error> {
-/// let projects = match of_codebase(Path::new("catalogue"), Path::new("rates"), model) {
-///     // A caller that can go on without projects does so only for this error.
-///     Err(Error::NotRecognized(why)) => {
-///         eprintln!("{why}");
-///         vec![]
-///     }
-///     found => found?,
-/// };
-/// for project in &projects {
-///     println!("{}: {:?}", project.place(), project.ecosystems);
-/// }
-/// # Ok(())
-/// # }
+/// let files = MemoryFiles::new([
+///     ("/catalogue/ecosystems.toml", "[rust]\nsignatures = [{ file = 'Cargo.toml' }]"),
+///     ("/rates/server/Cargo.toml", "[package]"),
+///     ("/notes/README.md", "Notes"),
+/// ]);
+/// let catalogue = Path::new("/catalogue");
+/// let model = DomainModel::default();
+/// let projects = of_codebase(&files, catalogue, Path::new("/rates"), &model)?;
+/// assert_eq!(projects.len(), 1);
+/// assert_eq!(projects[0].place(), "server");
+///
+/// // A caller that can go on without projects does so only for this error.
+/// let unknown = of_codebase(&files, catalogue, Path::new("/notes"), &model);
+/// assert!(matches!(unknown, Err(Error::NotRecognized(_))));
+/// # Ok::<(), alloy_graph::Error>(())
 /// ```
 pub fn of_codebase(
+    files: &dyn FileGateway,
     catalogue: &Path,
     codebase: &Path,
     model: &DomainModel,
 ) -> Result<Vec<Project>, Error> {
-    let declared = Ecosystems::read(catalogue)?;
+    let declared = Ecosystems::read(files, catalogue)?;
     let settings: Settings =
-        read(&codebase.join(SETTINGS), |error: String| unusable(SETTINGS, error))?;
+        read(files, &codebase.join(SETTINGS), |error: String| unusable(SETTINGS, error))?;
     if let Some(named) = settings.ecosystems {
         if !settings.leave_out.is_empty() {
             return Err(unusable(
@@ -534,9 +546,9 @@ pub fn of_codebase(
         }
         return Ok(vec![Project::at_root(declared.with_implied(named))]);
     }
-    let root = codebase.canonicalize().map_err(|error| Error::io(codebase, error))?;
-    let left_out = left_out(&root, &settings.leave_out)?;
-    let projects = declared.projects(&Files::of(&root, left_out))?;
+    let root = files.resolve(codebase).map_err(|error| Error::io(codebase, error))?;
+    let left_out = left_out(files, &root, &settings.leave_out)?;
+    let projects = declared.projects(&Files::of(files, &root, left_out))?;
     if projects.is_empty() {
         return Err(Error::NotRecognized(format!(
             "the catalogue does not recognize what this codebase is written in, at its root or in a folder below it, so there is no telling which intents and checks are for it. To name it, write a line such as ecosystems = [\"rust\"] in {SETTINGS} at the root of the codebase"

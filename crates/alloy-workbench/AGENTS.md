@@ -38,6 +38,9 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
   `ecosystems.toml`, a `pack.toml` or its checks, and never run a git command that writes there. Read
   its git with `alloy_graph::git::read`, which takes no locks and ignores what a git
   hook sets.
+- **A front end gives `alloy-graph` the files on disk**, `alloy_graph::files::DiskFiles`.
+  `Session` does it for a store. A front end that calls a function of the library itself
+  passes it there.
 - The options, `assay.toml` and the folder in the cache are relied on by people
   and by `apps/assay/README.md` and `apps/smelt/README.md`, which describe them. Add to them, and do not
   rename them.

@@ -14,17 +14,18 @@ use alloy_graph::{
         commands::{Command, stage},
     },
     ecosystems::Project,
+    files::MemoryFiles,
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
-use common::{environment, project};
-use std::{collections::BTreeSet, fs};
+use common::{environment_on, project};
+use std::collections::BTreeSet;
 
 const CHECKED: &str = "evidence = [{ language = \"rust\", run = \"checks/x\" }]";
 
-/// A codebase called "sample", and a catalogue.
+/// A codebase in `/world/sample`, and a catalogue in `/world/atlas`.
 struct World {
-    folder: tempfile::TempDir,
+    files: MemoryFiles,
     ids: common::CountingIds,
 }
 
@@ -35,29 +36,28 @@ fn specializes(key: &str) -> String {
 impl World {
     fn new(records: &[(&str, &str)]) -> Self {
         let world = Self {
-            folder: tempfile::tempdir().unwrap(),
+            files: MemoryFiles::default(),
             ids: common::ids(3),
         };
-        fs::create_dir_all(world.folder.path().join("sample")).unwrap();
+        world.files.put_folder("/world/sample");
         world.teach(records);
         world
     }
 
     fn teach(&self, records: &[(&str, &str)]) {
         for (key, more) in records {
-            let file = self.folder.path().join("atlas/intents").join(format!("{key}.toml"));
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, format!("title = \"{key}\"\n{more}\n")).unwrap();
+            let file = format!("/world/atlas/intents/{key}.toml");
+            self.files.put(file, format!("title = \"{key}\"\n{more}\n"));
         }
     }
 
     fn store(&self) -> GraphStore {
         let inputs = Inputs {
-            atlas: self.folder.path().join("atlas"),
+            atlas: "/world/atlas".into(),
             editable: false,
-            repository: Some(self.folder.path().join("sample")),
+            repository: Some("/world/sample".into()),
         };
-        GraphStore::build(&inputs, environment()).unwrap()
+        GraphStore::build(&inputs, environment_on(&self.files)).unwrap()
     }
 
     fn model(&self) -> DomainModel {

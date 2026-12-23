@@ -23,6 +23,7 @@ use alloy_graph::{
         check::{Location, Report, Verdict, WHERE},
     },
     ecosystems::Project,
+    files::DiskFiles,
     model::NamedNode,
 };
 use alloy_workbench::{Names, Settings, key};
@@ -432,7 +433,7 @@ impl Runner<'_> {
     /// Run a program that is a check and read its answer, or say why there is
     /// none.
     fn answer(&self, check: &Check, run: &str, settings: &Path) -> Result<Answered, String> {
-        let program = check_program(self.catalogue, run)?;
+        let program = check_program(&DiskFiles, self.catalogue, run)?;
         let workspace = self.workspace(&check.project);
         let mut command = Command::new(program);
         command

@@ -14,6 +14,7 @@ use crate::checks::Answered;
 use alloy_graph::{
     domain::check::Location,
     ecosystems::{self, Project},
+    files::DiskFiles,
 };
 use std::{
     fs,
@@ -173,7 +174,7 @@ impl<'a> Linters<'a> {
             .get_or_init(|| {
                 let mut files = vec![];
                 for name in names {
-                    let paths = ecosystems::files_named(self.codebase, name)
+                    let paths = ecosystems::files_named(&DiskFiles, self.codebase, name)
                         .map_err(|_| "The folders of the codebase cannot be read".to_owned())?;
                     files.extend(paths.into_iter().map(|path| File::read(self.codebase, path)));
                 }

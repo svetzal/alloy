@@ -1,5 +1,5 @@
 //! The options that say which codebase and which catalogue.
-use alloy_graph::{git, repository};
+use alloy_graph::{files::DiskFiles, git, repository};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use std::path::{Path, PathBuf};
@@ -123,7 +123,7 @@ impl Places {
         let Some(root) = repository_here()? else {
             return Ok(None);
         };
-        let has_records = !repository::read(&root)?.files.is_empty();
+        let has_records = !repository::read(&DiskFiles, &root)?.files.is_empty();
         Ok(has_records.then_some(root))
     }
 

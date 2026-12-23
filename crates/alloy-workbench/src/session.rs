@@ -12,6 +12,7 @@ use alloy_graph::{
     },
     ecosystems::{self, Project},
     env::{RandomIds, SystemClock},
+    files::DiskFiles,
     model::NamedNode,
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -232,7 +233,12 @@ impl Session {
     /// # }
     /// ```
     pub fn projects(&self) -> Result<Vec<Project>> {
-        Ok(ecosystems::of_codebase(&self.catalogue.folder, self.root()?, &self.model)?)
+        Ok(ecosystems::of_codebase(
+            &DiskFiles,
+            &self.catalogue.folder,
+            self.root()?,
+            &self.model,
+        )?)
     }
 
     /// Things to tell the person about what was read.
@@ -325,6 +331,7 @@ fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
         Environment {
             clock: Box::new(SystemClock),
             revisions: catalogue.revisions(),
+            files: Box::new(DiskFiles),
         },
     )?;
     if let Some(failure) = store.report().repository_failures.first() {
