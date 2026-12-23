@@ -4,11 +4,14 @@ use crate::{
     cli::{DEFAULT_FILE, Target},
     files, section, words,
 };
-use alloy_graph::{domain::Guidance, repository::FOLDER};
-use alloy_workbench::{Common, Session, key, session::NO_RECORDS};
+use alloy_graph::{domain::Guidance, files::FileGateway, repository::FOLDER};
+use alloy_workbench::{Common, Session, computer::Computer, key, session::NO_RECORDS};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// The version of the shape of the JSON reports. README.md describes them.
 const VERSION: u32 = 1;
@@ -61,11 +64,11 @@ pub struct File {
 }
 
 impl File {
-    fn write(&self) -> Result<()> {
+    fn write(&self, files: &dyn FileGateway) -> Result<()> {
         match &self.after {
             _ if self.before == self.after => Ok(()),
-            Some(text) => files::write(&self.path, &self.shown, text),
-            None => files::remove(&self.path, &self.shown),
+            Some(text) => files::write(files, &self.path, &self.shown, text),
+            None => files::remove(files, &self.path, &self.shown),
         }
     }
 }
@@ -85,8 +88,8 @@ pub struct Plan {
 
 impl Plan {
     /// Work out what the files should hold.
-    pub fn make(common: &Common, target: &Target) -> Result<Self> {
-        let session = Session::open(common)?;
+    pub fn make(common: &Common, target: &Target, computer: &Arc<dyn Computer>) -> Result<Self> {
+        let session = Session::open(common, computer)?;
         let codebase = session.codebase()?;
         // With no records there is no decision, whatever the code is written in.
         let projects = if codebase.declared {
@@ -120,13 +123,15 @@ impl Plan {
 
         let details = format!("{FOLDER}/guidance.md");
         let command = words::command(&target.file, DEFAULT_FILE);
+        let (gateway, root) = (computer.files(), session.root()?);
         let files = [
             section_file(
-                &session,
+                &*gateway,
+                root,
                 &target.file,
                 words::section(&guidance, &details, &command).as_deref(),
             )?,
-            details_file(&session, details, words::details(&guidance, &command).as_deref())?,
+            details_file(&*gateway, root, details, words::details(&guidance, &command).as_deref())?,
         ];
         Ok(Self {
             title: codebase.title.clone(),
@@ -148,14 +153,14 @@ impl Plan {
 
     /// Write the files that differ. The details are there before anything
     /// points at them, and are taken away after.
-    pub fn write(&self) -> Result<()> {
+    pub fn write(&self, files: &dyn FileGateway) -> Result<()> {
         let [section, details] = &self.files;
         let order = if details.after.is_some() {
             [details, section]
         } else {
             [section, details]
         };
-        order.into_iter().try_for_each(File::write)
+        order.into_iter().try_for_each(|file| file.write(files))
     }
 
     /// Whose guidance it is and how much there is, as the first line.
@@ -211,9 +216,14 @@ impl Plan {
     }
 }
 
-fn section_file(session: &Session, shown: &str, section: Option<&str>) -> Result<File> {
-    let path = files::place_for_section(session.root()?, shown)?;
-    let before = files::read(&path, shown)?;
+fn section_file(
+    files: &dyn FileGateway,
+    root: &Path,
+    shown: &str,
+    section: Option<&str>,
+) -> Result<File> {
+    let path = files::place_for_section(files, root, shown)?;
+    let before = files::read(files, &path, shown)?;
     let after = section::put(before.as_deref(), section)
         .map_err(|why| anyhow!("{shown} cannot be used: {why}"))?;
     // Without its section, the file is what it would be if smelt had not been
@@ -230,15 +240,19 @@ fn section_file(session: &Session, shown: &str, section: Option<&str>) -> Result
     })
 }
 
-fn details_file(session: &Session, shown: String, text: Option<&str>) -> Result<File> {
-    let folder = session.root()?.join(FOLDER);
-    let path = if folder.is_dir() {
-        files::place(session.root()?, &shown)?
+fn details_file(
+    files: &dyn FileGateway,
+    root: &Path,
+    shown: String,
+    text: Option<&str>,
+) -> Result<File> {
+    let path = if files.is_folder(&root.join(FOLDER)) {
+        files::place(files, root, &shown)?
     } else {
         // With no records there is nothing to say and no file.
-        session.root()?.join(&shown)
+        root.join(&shown)
     };
-    let before = files::read(&path, &shown)?;
+    let before = files::read(files, &path, &shown)?;
     let after = text.map(|text| section::with_endings_of(before.as_deref(), text));
     Ok(File {
         state: state(before == after, before.is_some(), after.is_some()),

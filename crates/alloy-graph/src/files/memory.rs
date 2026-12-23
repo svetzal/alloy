@@ -40,6 +40,20 @@ const MOST_LINKS: usize = 40;
 #[derive(Debug, Clone, Default)]
 pub struct MemoryFiles(Arc<Mutex<Tree>>);
 
+/// What one path of [`MemoryFiles`] holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    /// A file.
+    File {
+        /// What is in it.
+        bytes: Vec<u8>,
+        /// True when it can be run as a program.
+        executable: bool,
+    },
+    /// A link, with the path that it was given.
+    Link(PathBuf),
+}
+
 #[derive(Debug)]
 enum Node {
     Folder,
@@ -171,6 +185,44 @@ impl MemoryFiles {
         if let Ok(at) = tree.place(path.as_ref()) {
             tree.take_out(&at);
         }
+    }
+
+    /// Every file and link in a folder and below it, by its path from there. Two of
+    /// these are the same when nothing was written, made or removed between them.
+    ///
+    /// It has also what this program may not read.
+    ///
+    /// ```
+    /// use alloy_graph::files::{FileGateway, MemoryFiles};
+    /// use std::path::Path;
+    ///
+    /// let files = MemoryFiles::new([("/rates/src/main.rs", "fn main() {}")]);
+    /// let before = files.contents("/rates");
+    /// assert!(before.contains_key(Path::new("src/main.rs")));
+    ///
+    /// files.replace(Path::new("/rates/README.md"), "Rates")?;
+    /// assert_ne!(files.contents("/rates"), before);
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn contents(&self, folder: impl AsRef<Path>) -> BTreeMap<PathBuf, Content> {
+        let tree = self.tree();
+        let Ok(folder) = tree.follow(folder.as_ref(), MOST_LINKS) else {
+            return BTreeMap::new();
+        };
+        tree.nodes
+            .iter()
+            .filter_map(|(at, node)| {
+                let content = match node {
+                    Node::Folder => return None,
+                    Node::File(bytes) => Content::File {
+                        bytes: bytes.clone(),
+                        executable: tree.executable.contains(at),
+                    },
+                    Node::Link(target) => Content::Link(target.clone()),
+                };
+                Some((at.strip_prefix(&folder).ok()?.to_owned(), content))
+            })
+            .collect()
     }
 
     /// Say whether a file can be run as a program. One that was just put here
@@ -378,6 +430,13 @@ impl Tree {
 
 impl FileGateway for MemoryFiles {
     fn read(&self, path: &Path) -> io::Result<String> {
+        // In the words of the standard library, because people are shown them.
+        String::from_utf8(self.read_bytes(path)?).map_err(|_| {
+            io::Error::new(ErrorKind::InvalidData, "stream did not contain valid UTF-8")
+        })
+    }
+
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
         let tree = self.tree();
         let at = tree.resolve(path)?;
         if tree.unreadable.contains(&at) {
@@ -386,10 +445,7 @@ impl FileGateway for MemoryFiles {
         let Some(Node::File(content)) = tree.nodes.get(&at) else {
             return Err(ErrorKind::IsADirectory.into());
         };
-        // In the words of the standard library, because people are shown them.
-        String::from_utf8(content.clone()).map_err(|_| {
-            io::Error::new(ErrorKind::InvalidData, "stream did not contain valid UTF-8")
-        })
+        Ok(content.clone())
     }
 
     fn list(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {

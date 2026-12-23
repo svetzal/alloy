@@ -10,17 +10,18 @@ mod validate;
 
 use crate::cli::{Cli, Command};
 use alloy_graph::domain::Decision;
-use alloy_workbench::Answer;
+use alloy_workbench::{Answer, computer::Computer};
 use anyhow::Result;
 use clap::CommandFactory;
+use std::sync::Arc;
 
 /// Run the command a person gave.
-pub fn run(cli: &Cli) -> Result<Answer> {
+pub fn run(cli: &Cli, computer: &Arc<dyn Computer>) -> Result<Answer> {
     let common = &cli.common;
     match &cli.command {
-        Command::Check(args) => check::run(common, args),
-        Command::Status { all } => status::run(common, *all),
-        Command::Show { intent } => show::run(common, intent),
+        Command::Check(args) => check::run(common, args, computer),
+        Command::Status { all } => status::run(common, *all, computer),
+        Command::Show { intent } => show::run(common, intent, computer),
         Command::Adopt(args) => decide::run(
             common,
             &decide::Request {
@@ -31,13 +32,16 @@ pub fn run(cli: &Cli) -> Result<Answer> {
                 reason: args.reason.as_deref(),
                 apply: args.apply.apply,
             },
+            computer,
         ),
-        Command::Decline(args) => decide::run(common, &set_aside(Decision::Declined, args)),
-        Command::Defer(args) => decide::run(common, &set_aside(Decision::Deferred, args)),
-        Command::Specialize(args) => specialize::run(common, args),
-        Command::Init(args) => init::run(common, args),
-        Command::Resolve(apply) => resolve::run(common, apply.apply),
-        Command::Validate => validate::run(common),
+        Command::Decline(args) => {
+            decide::run(common, &set_aside(Decision::Declined, args), computer)
+        }
+        Command::Defer(args) => decide::run(common, &set_aside(Decision::Deferred, args), computer),
+        Command::Specialize(args) => specialize::run(common, args, computer),
+        Command::Init(args) => init::run(common, args, computer),
+        Command::Resolve(apply) => resolve::run(common, apply.apply, computer),
+        Command::Validate => validate::run(common, computer),
         Command::Completions { shell } => {
             let mut script = vec![];
             clap_complete::generate(*shell, &mut Cli::command(), "assay", &mut script);

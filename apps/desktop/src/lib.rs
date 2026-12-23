@@ -23,13 +23,18 @@ pub use app::AlloyApp;
 pub use worker::{Opener, Worker};
 
 use alloy_graph::env::{Clock, SystemClock};
-use alloy_workbench::{Places, Reading};
+use alloy_workbench::{
+    Places, Reading,
+    computer::{Computer, ThisComputer},
+};
 use eframe::egui;
+use std::sync::Arc;
 
-/// What opens the catalogue, with a codebase when there is one. It reads the
-/// catalogue's files as they are on disk, each time it is called.
+/// What opens the catalogue, with a codebase when there is one, on this computer. It
+/// reads the catalogue's files as they are on disk, each time it is called.
 pub fn opener(places: Places, no_repo: bool) -> Opener {
-    Box::new(move || Reading::of_working_files(&places, no_repo))
+    let computer: Arc<dyn Computer> = Arc::new(ThisComputer::default());
+    Box::new(move || Reading::of_working_files(&places, no_repo, &computer))
 }
 
 /// Show the window until it is closed.

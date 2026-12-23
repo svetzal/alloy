@@ -9,15 +9,19 @@
 //! a command leaves the program. How an intent stands, and which projects a
 //! codebase has, is for `alloy-graph` to say. What a front end does, prints and
 //! shows is for the front end itself.
+//!
+//! What it takes from outside goes through a [`computer::Computer`], which a front end
+//! passes in.
 mod answer;
 mod author;
 pub mod catalogue;
 mod common;
+pub mod computer;
 pub mod names;
 pub mod session;
 pub mod settings;
 
-pub use answer::{Answer, finish};
+pub use answer::{Answer, Printed, finish};
 pub use author::author;
 pub use common::{Common, Folder, Folders, Places};
 pub use names::{Names, key};

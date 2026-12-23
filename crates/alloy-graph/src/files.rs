@@ -12,7 +12,7 @@ mod disk;
 mod memory;
 
 pub use disk::DiskFiles;
-pub use memory::MemoryFiles;
+pub use memory::{Content, MemoryFiles};
 
 /// What is at a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +42,9 @@ pub type Closed = Box<dyn Fn(&Path, bool) -> bool + Send + Sync>;
 pub trait FileGateway: Send + Sync {
     /// The whole text of a file.
     fn read(&self, path: &Path) -> io::Result<String>;
+
+    /// What a file holds, which need not be text.
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>>;
 
     /// Everything directly in a folder, each as the folder with a name added,
     /// in no set order.

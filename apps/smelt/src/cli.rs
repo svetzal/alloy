@@ -3,7 +3,7 @@ use alloy_workbench::Common;
 use clap::{Args, Parser, Subcommand};
 
 /// The file that coding agents read, unless another is named.
-pub const DEFAULT_FILE: &str = "AGENTS.md";
+pub(crate) const DEFAULT_FILE: &str = "AGENTS.md";
 
 /// Turn what a codebase decided about its intents into guidance for its agents.
 ///
@@ -31,14 +31,14 @@ Exit codes:
 )]
 pub struct Cli {
     #[command(flatten)]
-    pub common: Common,
+    pub(crate) common: Common,
     #[command(subcommand)]
-    pub command: Command,
+    pub(crate) command: Command,
 }
 
 /// The commands.
 #[derive(Debug, Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Write the guidance for coding agents [writes with --apply]
     ///
     /// Smelt changes only its own section of the file, between the lines that
@@ -83,7 +83,7 @@ Exit codes:
 
 /// Which file holds the section.
 #[derive(Debug, Args)]
-pub struct Target {
+pub(crate) struct Target {
     /// The file that agents read, by its path from the root of the codebase
     #[arg(long, value_name = "PATH", default_value = DEFAULT_FILE)]
     pub file: String,

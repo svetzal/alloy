@@ -80,8 +80,8 @@ settings, exit codes and JSON. Keep it true when you change any of them.
   raise the version or keep the old form working.
 - **No command writes to the catalogue today.** One that does has to save an edit
   with `Session::save`, as the desktop app does, and hold no rule of its own. Read the
-  catalogue's git with `alloy_graph::git::read`, which takes no locks and ignores what
-  a git hook sets.
+  catalogue's git through the `Computer` that `main` passes on. It takes no locks and
+  ignores what a git hook sets.
 - **Never stop a program through the `kill` command.** Use the process group in
   `src/process.rs`. Some versions of that command read a negative number as an
   option, and one such mistake ended every process of a user.

@@ -184,6 +184,7 @@ version = "0.1.0"
 dependencies = [
  "alloy-graph",
  "anyhow",
+ "chrono",
  "clap",
  "serde",
  "serde_json",

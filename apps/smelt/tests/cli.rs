@@ -1,5 +1,6 @@
-//! What `smelt` does, run as a person runs it: against a small catalogue, and a
-//! codebase in a git repository of its own whose decisions are in its records.
+//! What `smelt` does: each command runs against a small catalogue, and a codebase in
+//! a git repository of its own whose decisions are in its records. All of it is in
+//! memory. `program.rs` starts the program itself.
 #![cfg(unix)]
 #![expect(
     clippy::panic,
@@ -8,19 +9,22 @@
 )]
 use alloy_graph::{
     domain::{Decision, Outcome, commands::Command as Change},
+    files::{Content, FileGateway},
     model::NamedNode,
     vocab::{self, Kind},
 };
-use alloy_workbench::{Common, Edit, Places, Session};
-use chrono::{DateTime, TimeZone, Utc};
-use serde_json::Value;
-use std::{
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-    path::{Path, PathBuf},
-    process::{Command, Output},
+use alloy_workbench::{
+    Common, Edit, Places, Printed, Session,
+    computer::{Computer, MemoryComputer},
 };
-use tempfile::TempDir;
+use chrono::{DateTime, TimeZone, Utc};
+use clap::Parser;
+use serde_json::Value;
+use smelt::Cli;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const FAKES: &str = "team/rust/prefer-fakes";
 const TRACING: &str = "team/use-tracing";
@@ -28,36 +32,15 @@ const GATEWAYS: &str = "team/put-gateways";
 
 const DETAILS: &str = ".intent/guidance.md";
 
-/// A catalogue and a codebase, each a git repository with one commit.
+/// Everything a person has. The copies of the catalogue's commits are not in it.
+const WORK: &str = "/work";
+const CATALOGUE: &str = "/work/catalogue";
+const CODEBASE: &str = "/work/rate-card";
+
+/// A catalogue and a codebase, each a git repository with one commit, on a computer
+/// in memory. A person is in the codebase.
 struct World {
-    folder: TempDir,
-}
-
-/// A command that does not read the settings of whoever runs the tests.
-fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
-    command
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("ALLOY_CATALOGUE_DIR");
-    for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
-        command.env_remove(variable);
-    }
-    command
-}
-
-fn git(folder: &Path, arguments: &[&str]) {
-    let output = isolated("git").arg("-C").arg(folder).args(arguments).output().unwrap();
-    assert!(output.status.success(), "git {arguments:?}: {}", said(&output.stderr));
-}
-
-fn commit(folder: &Path) {
-    git(folder, &["add", "--all"]);
-    git(folder, &["commit", "--quiet", "--message", "Change"]);
-}
-
-fn said(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
+    computer: MemoryComputer,
 }
 
 fn intent(key: &str) -> NamedNode {
@@ -72,22 +55,13 @@ impl World {
     /// A codebase in Rust with no records.
     fn new() -> Self {
         let world = Self {
-            folder: tempfile::tempdir().unwrap(),
+            computer: MemoryComputer::default(),
         };
-        for folder in [world.catalogue().join("intents"), world.codebase()] {
-            fs::create_dir_all(folder).unwrap();
-        }
         world.write("Cargo.toml", "[package]\n");
-        fs::write(
-            world.catalogue().join("ecosystems.toml"),
+        world.put_in_catalogue(
+            "ecosystems.toml",
             "[rust]\nsignatures = [{ file = \"Cargo.toml\" }]\n",
-        )
-        .unwrap();
-        for folder in [world.catalogue(), world.codebase()] {
-            git(&folder, &["init", "--quiet", "--initial-branch=main"]);
-            git(&folder, &["config", "user.name", "Robin Example"]);
-            git(&folder, &["config", "user.email", "robin@example.com"]);
-        }
+        );
         world.teach(
             FAKES,
             r#"
@@ -107,7 +81,8 @@ good = "struct FakeMailer;"
             GATEWAYS,
             "title = \"Put gateways at boundaries\"\ncategory = \"architecture\"\nstrategy = \"Wrap what others own.\"\n",
         );
-        commit(&world.codebase());
+        world.computer.commit(CODEBASE);
+        world.computer.go_to(CODEBASE);
         world
     }
 
@@ -135,34 +110,43 @@ good = "struct FakeMailer;"
         world
     }
 
-    fn catalogue(&self) -> PathBuf {
-        self.folder.path().join("catalogue")
+    fn put_in_catalogue(&self, path: &str, text: &str) {
+        self.computer.files.put(Path::new(CATALOGUE).join(path), text);
     }
 
-    fn codebase(&self) -> PathBuf {
-        self.folder.path().join("rate-card")
+    fn commit_catalogue(&self) {
+        self.computer.commit(CATALOGUE);
     }
 
     /// Put an intent in the catalogue, and commit it.
     fn teach(&self, key: &str, text: &str) {
-        let file = self.catalogue().join("intents").join(format!("{key}.toml"));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
-        commit(&self.catalogue());
+        self.put_in_catalogue(&record_of(key), text);
+        self.commit_catalogue();
+    }
+
+    /// The record of an intent in the catalogue.
+    fn taught(&self, key: &str) -> String {
+        self.computer.files.read(&Path::new(CATALOGUE).join(record_of(key))).unwrap()
+    }
+
+    /// Take an intent out of the catalogue, and commit that.
+    fn forget(&self, key: &str) {
+        self.computer.files.take_out(Path::new(CATALOGUE).join(record_of(key)));
+        self.commit_catalogue();
     }
 
     /// Change the codebase's records, as another tool does.
     fn record(&self, changes: &[Change]) {
-        let mut session = Session::open(&Common {
+        let common = Common {
             places: Places {
-                repo: Some(self.codebase()),
-                catalogue: Some(self.catalogue()),
+                repo: Some(CODEBASE.into()),
+                catalogue: Some(CATALOGUE.into()),
             },
             catalogue_revision: None,
             working_files: true,
             json: false,
-        })
-        .unwrap();
+        };
+        let mut session = Session::open(&common, &self.computer()).unwrap();
         let mut edit = Edit::new(&session.model);
         for change in changes {
             edit.make(change).unwrap();
@@ -180,57 +164,85 @@ good = "struct FakeMailer;"
         }]);
     }
 
+    fn computer(&self) -> Arc<dyn Computer> {
+        Arc::new(self.computer.clone())
+    }
+
     fn write(&self, path: &str, text: &str) {
-        fs::write(self.codebase().join(path), text).unwrap();
+        self.computer.files.put(self.at(path), text);
+    }
+
+    /// A path of the codebase, in full.
+    fn at(&self, path: &str) -> PathBuf {
+        Path::new(CODEBASE).join(path)
     }
 
     /// What a file of the codebase holds.
     fn file(&self, path: &str) -> String {
-        fs::read_to_string(self.codebase().join(path)).unwrap()
+        self.computer.files.read(&self.at(path)).unwrap()
     }
 
     fn has(&self, path: &str) -> bool {
-        self.codebase().join(path).exists()
+        self.computer.files.is_there(&self.at(path))
     }
 
-    /// The command, run in the codebase.
-    fn run(&self, arguments: &[&str]) -> Output {
-        isolated(env!("CARGO_BIN_EXE_smelt"))
-            .current_dir(self.codebase())
-            .env("XDG_CACHE_HOME", self.folder.path().join("cache"))
-            .env("ALLOY_CATALOGUE_DIR", self.catalogue())
-            .args(arguments)
-            .output()
-            .unwrap()
+    /// Every file a person has.
+    fn everything(&self) -> impl PartialEq + use<> {
+        self.computer.files.contents(WORK)
+    }
+
+    /// The command, run in the codebase. The catalogue is named when the arguments do
+    /// not, so what the environment names does not matter. Without `--apply` no file
+    /// may change.
+    fn run(&self, arguments: &[&str]) -> Printed {
+        let mut line = [&["smelt"], arguments].concat();
+        if !arguments.contains(&"--catalogue") {
+            line.extend(["--catalogue", CATALOGUE]);
+        }
+        let before = self.everything();
+        let printed =
+            Printed::of(smelt::run(&Cli::try_parse_from(line).unwrap(), &self.computer()));
+        if !arguments.contains(&"--apply") {
+            assert!(self.everything() == before, "{arguments:?} changed a file");
+        }
+        printed
     }
 
     /// Standard output of a command that must succeed.
     fn ok(&self, arguments: &[&str]) -> String {
-        let output = self.run(arguments);
-        assert_eq!(output.status.code(), Some(0), "{arguments:?}: {}", said(&output.stderr));
-        said(&output.stdout)
+        let printed = self.run(arguments);
+        assert_eq!(printed.code, 0, "{arguments:?}: {}", printed.err);
+        printed.out
     }
 
-    /// Standard error of a command that must fail, and print no answer.
+    /// Standard error of a command that must fail, print no answer and change no
+    /// file.
     fn refused(&self, arguments: &[&str]) -> String {
-        let output = self.run(arguments);
-        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {}", said(&output.stdout));
-        assert_eq!(said(&output.stdout), "");
-        said(&output.stderr)
+        let before = self.everything();
+        let printed = self.run(arguments);
+        assert_eq!(printed.code, 2, "{arguments:?}: {}", printed.out);
+        assert_eq!(printed.out, "");
+        assert!(self.everything() == before, "{arguments:?} changed a file");
+        printed.err
     }
 
     /// The exit code of `status`, and the state of each file.
-    fn status(&self) -> (i32, [String; 2]) {
-        let output = self.run(&["status", "--json"]);
-        let report: Value = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{error}: {}", said(&output.stderr)));
-        let code = output.status.code().unwrap();
-        assert_eq!(report["exit_code"], code);
-        (code, [0, 1].map(|at| report["files"][at]["state"].as_str().unwrap().to_owned()))
+    fn status(&self) -> (u8, [String; 2]) {
+        let printed = self.run(&["status", "--json"]);
+        let report: Value = serde_json::from_str(&printed.out)
+            .unwrap_or_else(|error| panic!("{error}: {}", printed.err));
+        assert_eq!(report["exit_code"], printed.code);
+        let state = |at: usize| report["files"][at]["state"].as_str().unwrap().to_owned();
+        (printed.code, [0, 1].map(state))
     }
 }
 
-fn up_to_date() -> (i32, [String; 2]) {
+/// The file of an intent, from the root of the catalogue.
+fn record_of(key: &str) -> String {
+    format!("intents/{key}.toml")
+}
+
+fn up_to_date() -> (u8, [String; 2]) {
     (0, ["up_to_date".into(), "up_to_date".into()])
 }
 
@@ -241,18 +253,15 @@ fn a_plan_shows_what_would_be_written_and_writes_nothing() {
 
     let output = world.run(&["write"]);
 
-    assert_eq!(output.status.code(), Some(0));
-    let plan = said(&output.stdout);
+    assert_eq!(output.code, 0);
+    let plan = output.out;
     assert!(
         plan.contains("Would change AGENTS.md:\nline 2:\n+\n+ <!-- smelt:start "),
         "{plan}"
     );
     assert!(plan.contains("+ - Prefer fakes. Write in-memory fakes.\n"), "{plan}");
     assert!(plan.contains("Would create .intent/guidance.md:\n"), "{plan}");
-    assert_eq!(
-        said(&output.stderr),
-        "Nothing was written. To write this, run it again with --apply.\n"
-    );
+    assert_eq!(output.err, "Nothing was written. To write this, run it again with --apply.\n");
     assert_eq!(world.file("AGENTS.md"), "# Ours\n");
     assert!(!world.has(DETAILS));
 }
@@ -413,8 +422,8 @@ fn the_rules_of_a_linter_are_in_the_details_and_change_nothing_else() {
     let world = World::written();
     let before = (world.file("AGENTS.md"), world.file(DETAILS));
     let judged = "Test doubles implement our own traits.";
-    let record = fs::read_to_string(world.catalogue().join(format!("intents/{FAKES}.toml")))
-        .unwrap()
+    let record = world
+        .taught(FAKES)
         .replace(
             &format!("\"{judged}\" }}"),
             &format!("\"{judged}\", language = \"rust\", tool = \"clippy\", rules = [\"unwrap_used\", \"panic\"] }}"),
@@ -434,19 +443,16 @@ fn the_checks_of_a_language_pack_are_in_the_details_for_that_language() {
     world.ok(&["write", "--apply"]);
     let (section, details) = (world.file("AGENTS.md"), world.file(DETAILS));
     let pack = |language: &str, linter: &str| {
-        let folder = world.catalogue().join("packs").join(language);
-        fs::create_dir_all(&folder).unwrap();
         let text = format!(
             "[[checks]]\nintent = \"{GATEWAYS}\"\ntool = \"{linter}\"\nrules = [\"one\"]\ndescription = \"Judged by {linter}.\"\n"
         );
-        fs::write(folder.join("pack.toml"), text).unwrap();
-        commit(&world.catalogue());
+        world.put_in_catalogue(&format!("packs/{language}/pack.toml"), &text);
+        world.commit_catalogue();
     };
-    fs::write(
-        world.catalogue().join("ecosystems.toml"),
+    world.put_in_catalogue(
+        "ecosystems.toml",
         "[rust]\nsignatures = [{ file = \"Cargo.toml\" }]\n[elixir]\nsignatures = [{ file = \"mix.exs\" }]\n",
-    )
-    .unwrap();
+    );
     // Nothing here is in Elixir.
     pack("elixir", "credo");
     world.ok(&["write", "--apply"]);
@@ -468,12 +474,13 @@ fn a_reason_that_intents_share_is_written_like_one_in_their_own_words() {
         ("brittle-tests", "threat", "Mocks make tests brittle."),
         ("fakes-are-code", "tradeoff", "Fakes are code to keep."),
     ] {
-        let file = world.catalogue().join(format!("claims/testing/{key}.toml"));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, format!("kind = \"{kind}\"\ntext = \"{text}\"\n")).unwrap();
+        world.put_in_catalogue(
+            &format!("claims/testing/{key}.toml"),
+            &format!("kind = \"{kind}\"\ntext = \"{text}\"\n"),
+        );
     }
-    let record = fs::read_to_string(world.catalogue().join(format!("intents/{FAKES}.toml")))
-        .unwrap()
+    let record = world
+        .taught(FAKES)
         .replace("\"Mocks make tests brittle.\"", "{ claim = \"testing/brittle-tests\" }")
         .replace("\"Fakes are code to keep.\"", "{ claim = \"testing/fakes-are-code\" }");
     assert_eq!(record.matches("claim = ").count(), 2);
@@ -489,10 +496,10 @@ fn writing_again_changes_nothing() {
     let before = (world.file("AGENTS.md"), world.file(DETAILS));
     let output = world.run(&["write", "--apply"]);
     assert_eq!(
-        said(&output.stdout),
+        output.out,
         "Rate card: 1 adopted intent, 0 decided against\nAGENTS.md is up to date.\n.intent/guidance.md is up to date.\n"
     );
-    assert_eq!(said(&output.stderr), "");
+    assert_eq!(output.err, "");
     assert_eq!((world.file("AGENTS.md"), world.file(DETAILS)), before);
 }
 
@@ -580,23 +587,22 @@ fn status_follows_the_decisions() {
     assert_eq!(world.status(), up_to_date());
     world.decide(GATEWAYS, Decision::Adopted, None);
     let output = world.run(&["status"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.code, 1);
     assert_eq!(
-        said(&output.stdout),
+        output.out,
         "Rate card: 2 adopted intents, 0 decided against\nAGENTS.md: out of date\n.intent/guidance.md: out of date\n"
     );
-    assert_eq!(said(&output.stderr), "To bring it up to date, run: smelt write --apply\n");
+    assert_eq!(output.err, "To bring it up to date, run: smelt write --apply\n");
 }
 
 #[test]
 fn status_follows_the_committed_catalogue() {
     let world = World::written();
-    let record = world.catalogue().join("intents").join(format!("{FAKES}.toml"));
-    let text = fs::read_to_string(&record).unwrap();
     // Only the details say what it costs.
-    fs::write(&record, text.replace("Fakes are code to keep.", "Fakes take time.")).unwrap();
+    let edited = world.taught(FAKES).replace("Fakes are code to keep.", "Fakes take time.");
+    world.put_in_catalogue(&record_of(FAKES), &edited);
     assert_eq!(world.status(), up_to_date());
-    commit(&world.catalogue());
+    world.commit_catalogue();
     assert_eq!(world.status(), (1, ["up_to_date".into(), "out_of_date".into()]));
 }
 
@@ -635,8 +641,8 @@ fn with_no_records_it_says_what_to_do_first_and_writes_nothing() {
     let world = World::new();
     for command in [&["write", "--apply"][..], &["status"]] {
         let output = world.run(command);
-        assert_eq!(output.status.code(), Some(0));
-        assert!(said(&output.stderr).contains("assay init"), "{}", said(&output.stderr));
+        assert_eq!(output.code, 0);
+        assert!(output.err.contains("assay init"), "{}", output.err);
     }
     assert!(!world.has("AGENTS.md") && !world.has(".intent"));
 }
@@ -651,7 +657,7 @@ fn with_nothing_adopted_any_more_the_guidance_is_taken_out() {
 
     let output = world.run(&["write", "--apply"]);
 
-    assert!(said(&output.stderr).contains("assay adopt INTENT --apply"));
+    assert!(output.err.contains("assay adopt INTENT --apply"));
     assert_eq!(world.file("AGENTS.md"), "# Ours\n");
     assert!(!world.has(DETAILS));
     assert_eq!(world.status(), up_to_date());
@@ -661,15 +667,10 @@ fn with_nothing_adopted_any_more_the_guidance_is_taken_out() {
 fn an_adopted_intent_the_catalogue_lost_is_left_out_and_named() {
     let world = World::adopting();
     world.decide(GATEWAYS, Decision::Adopted, None);
-    fs::remove_file(world.catalogue().join("intents").join(format!("{GATEWAYS}.toml"))).unwrap();
-    commit(&world.catalogue());
+    world.forget(GATEWAYS);
     let output = world.run(&["write", "--apply"]);
-    assert_eq!(output.status.code(), Some(0));
-    assert!(
-        said(&output.stderr).starts_with(&format!("Left out {GATEWAYS}.")),
-        "{}",
-        said(&output.stderr)
-    );
+    assert_eq!(output.code, 0);
+    assert!(output.err.starts_with(&format!("Left out {GATEWAYS}.")), "{}", output.err);
     assert!(!world.file(DETAILS).contains("Put gateways"));
 }
 
@@ -677,8 +678,7 @@ fn an_adopted_intent_the_catalogue_lost_is_left_out_and_named() {
 fn a_catalogue_with_none_of_the_intents_does_not_empty_the_guidance() {
     let world = World::written();
     let before = world.file("AGENTS.md");
-    fs::remove_file(world.catalogue().join("intents").join(format!("{FAKES}.toml"))).unwrap();
-    commit(&world.catalogue());
+    world.forget(FAKES);
     let error = world.refused(&["write", "--apply"]);
     assert!(error.contains("the catalogue has none of the intents"), "{error}");
     assert_eq!(world.file("AGENTS.md"), before);
@@ -700,12 +700,12 @@ fn another_file_can_hold_the_section() {
 #[test]
 fn a_file_outside_the_codebase_is_refused() {
     let world = World::adopting();
-    let outside = world.folder.path().join("outside.md");
-    fs::write(&outside, "Theirs\n").unwrap();
-    symlink(&outside, world.codebase().join("link.md")).unwrap();
+    let outside = "/work/outside.md";
+    world.computer.files.put(outside, "Theirs\n");
+    world.computer.files.put_link(world.at("link.md"), outside);
     for (path, why) in [
         ("../outside.md", "is not a file inside the codebase"),
-        (outside.to_str().unwrap(), "is not a file inside the codebase"),
+        (outside, "is not a file inside the codebase"),
         ("link.md", "leads to a file outside the codebase"),
         (".intent/notes.md", "is in .intent"),
         ("nowhere/AGENTS.md", "Make it first"),
@@ -713,21 +713,64 @@ fn a_file_outside_the_codebase_is_refused() {
         let error = world.refused(&["write", "--file", path, "--apply"]);
         assert!(error.contains(why), "{path}: {error}");
     }
-    assert_eq!(fs::read_to_string(&outside).unwrap(), "Theirs\n");
+    assert_eq!(world.computer.files.read(Path::new(outside)).unwrap(), "Theirs\n");
     assert!(!world.has(DETAILS));
+}
+
+#[test]
+fn a_file_that_cannot_hold_the_section_is_refused() {
+    let world = World::adopting();
+    let files = &world.computer.files;
+    files.put(world.at("odd.md"), [b'a', 0xff]);
+    files.put_folder(world.at("notes"));
+    files.put_link(world.at("lost.md"), "nowhere.md");
+    files.put(world.at("secret.md"), "Theirs\n");
+    files.set_readable(world.at("secret.md"), false);
+    for (path, why) in [
+        (
+            "odd.md",
+            "odd.md is not text in UTF-8, so nothing can be added to it: invalid utf-8 sequence",
+        ),
+        ("notes", "notes is a folder. Name a file"),
+        ("lost.md", "lost.md is a link that leads nowhere"),
+        ("secret.md", "secret.md cannot be read"),
+    ] {
+        let error = world.refused(&["write", "--file", path, "--apply"]);
+        assert!(error.starts_with(&format!("error: {why}")), "{path}: {error}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_named_and_stays_as_it_was() {
+    let world = World::adopting();
+    world.write("AGENTS.md", "# Ours\n");
+    world.computer.files.set_writable(world.at("AGENTS.md"), false);
+    let printed = world.run(&["write", "--apply"]);
+    assert_eq!((printed.code, printed.out.as_str()), (2, ""));
+    assert!(
+        printed.err.starts_with("error: AGENTS.md cannot be written: "),
+        "{}",
+        printed.err
+    );
+    assert_eq!(world.file("AGENTS.md"), "# Ours\n");
+    // The details are there before anything points at them.
+    assert!(world.has(DETAILS));
 }
 
 #[test]
 fn a_link_stays_a_link_and_a_file_keeps_its_permissions() {
     let world = World::adopting();
+    let files = &world.computer.files;
     world.write("CLAUDE.md", "# Ours\n");
-    let real = world.codebase().join("CLAUDE.md");
-    fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
-    symlink("CLAUDE.md", world.codebase().join("AGENTS.md")).unwrap();
+    files.set_executable(world.at("CLAUDE.md"), true);
+    files.put_link(world.at("AGENTS.md"), "CLAUDE.md");
     world.ok(&["write", "--apply"]);
-    assert!(world.codebase().join("AGENTS.md").is_symlink());
+    assert_eq!(
+        files.contents(CODEBASE)[Path::new("AGENTS.md")],
+        Content::Link("CLAUDE.md".into())
+    );
     assert!(world.file("CLAUDE.md").contains("- Prefer fakes."));
-    assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640);
+    assert!(files.is_executable(&world.at("CLAUDE.md")));
 }
 
 #[test]

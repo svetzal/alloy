@@ -12,9 +12,11 @@ mod lint;
 mod process;
 mod words;
 
+use alloy_workbench::computer::{Computer, ThisComputer};
 use clap::Parser;
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc};
 
 fn main() -> ExitCode {
-    alloy_workbench::finish(commands::run(&cli::Cli::parse()))
+    let computer: Arc<dyn Computer> = Arc::new(ThisComputer::default());
+    alloy_workbench::finish(commands::run(&cli::Cli::parse(), &computer))
 }

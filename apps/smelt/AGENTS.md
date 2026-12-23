@@ -20,6 +20,8 @@ writes, exit codes and JSON. Keep it true when you change any of them.
 
 | Path | What it holds |
 | --- | --- |
+| `src/main.rs` | Reads the command line, runs it on this computer and prints the answer. Nothing else |
+| `src/lib.rs` | What `main.rs` and the tests use: the command line (`Cli`) and `run` |
 | `src/cli.rs` | Commands, options and help |
 | `src/plan.rs` | What the files should hold beside what they hold, for both commands, and the JSON |
 | `src/section.rs` | Finding, adding, changing and taking out the marked section |
@@ -27,7 +29,8 @@ writes, exit codes and JSON. Keep it true when you change any of them.
 | `src/files.rs` | Which paths are allowed, and reading and writing them |
 | `src/diff.rs` | The lines that a plan shows |
 | `src/commands/` | One module for each command |
-| `tests/cli.rs` | What the program does, run as a person runs it |
+| `tests/cli.rs` | What each command does and prints, on a computer in memory |
+| `tests/program.rs` | The program itself, with git and a disk. Ignored by default |
 
 ## Rules
 
@@ -55,8 +58,20 @@ writes, exit codes and JSON. Keep it true when you change any of them.
   exit codes. Add to them. When one must break, raise the version.
 - What smelt writes uses plain words, sentence case headings and no em dashes.
   Text from the catalogue is written as it is.
-- Tests in `src/` do not touch the file system, the clock or other processes.
-  What needs one of those is in `tests/cli.rs`.
+- **Files are read and written only through the `FileGateway` of the `Computer`** that
+  `run` is given.
+- **No test that runs by default does I/O.** A new behaviour gets a test in
+  `tests/cli.rs`, which runs a command in memory. There, a command that has no
+  `--apply` and one that is refused may not change any file, and the helpers check it.
+- `tests/program.rs` is for what only the real program, git and a disk can show. Keep it
+  small. Its tests are marked `#[ignore = "integration: <what it needs>"]`, and the gates
+  do not run them. Run them before a release, and after a change to `src/main.rs`,
+  `src/files.rs`, `src/computer/` in `crates/alloy-workbench/`, or `files/` or `git.rs`
+  in `crates/alloy-graph/`:
+
+  ```bash
+  cargo test -p smelt --test program -- --ignored
+  ```
 
 ## Quality gate
 

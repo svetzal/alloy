@@ -1,8 +1,61 @@
-//! Opening a commit of a catalogue, from a checkout and a cache in temporary
-//! folders.
+//! Opening a catalogue: in memory, and on purpose with git and a cache on disk.
 #![expect(clippy::unwrap_used, reason = "a helper of a test stops it by failing")]
-use alloy_workbench::catalogue::{Catalogue, State};
-use std::{fs, path::Path, process::Command, sync::Barrier, thread};
+use alloy_graph::Revision;
+use alloy_workbench::{
+    catalogue::{Catalogue, State},
+    computer::{Computer, MemoryComputer, ThisComputer},
+};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::{Arc, Barrier},
+    thread,
+};
+
+#[test]
+fn a_commit_is_read_without_the_changes_after_it_and_a_person_is_told() {
+    let memory = MemoryComputer::default();
+    memory.files.put("/work/catalogue/intents/a.toml", "Then");
+    memory.files.put("/work/catalogue/README.md", "Then");
+    let computer: Arc<dyn Computer> = Arc::new(memory.clone());
+    let open = |state: &State| Catalogue::open(Path::new("/work/catalogue"), state, &computer);
+    let refused = |state: &State| open(state).err().unwrap().to_string();
+    let head = State::Commit("HEAD".into());
+
+    let error = refused(&head);
+    assert!(error.starts_with("/work/catalogue is not a git checkout"), "{error}");
+    assert_eq!(open(&State::WorkingFiles).unwrap().revision(), None);
+    memory.start_checkout("/work/catalogue");
+    assert_eq!(refused(&head), "the catalogue in /work/catalogue has no commit 'HEAD'");
+
+    let commit = memory.commit("/work/catalogue");
+    // This file decides nothing about what is read.
+    memory.files.put("/work/catalogue/README.md", "Now");
+    assert_eq!(open(&head).unwrap().left_out_notice(), None);
+    memory.files.put("/work/catalogue/intents/a.toml", "Now");
+    let committed = open(&head).unwrap();
+    let edited = open(&State::WorkingFiles).unwrap();
+
+    let read = |catalogue: &Catalogue| {
+        computer.files().read(&catalogue.folder.join("intents/a.toml")).unwrap()
+    };
+    assert_eq!((read(&committed).as_str(), read(&edited).as_str()), ("Then", "Now"));
+    assert_eq!(committed.checkout(), Path::new("/work/catalogue"));
+    assert_eq!(committed.revision(), Some(Revision::At(commit.clone())));
+    assert_eq!(edited.revision(), Some(Revision::NextAfter(commit)));
+    assert!(committed.left_out_notice().unwrap().contains("--working-files"));
+    assert_eq!(edited.left_out_notice(), None);
+    assert!(committed.has_uncommitted_changes() && edited.has_uncommitted_changes());
+}
+
+#[test]
+fn a_catalogue_that_is_not_there_is_refused_by_name() {
+    let computer: Arc<dyn Computer> = Arc::new(MemoryComputer::default());
+    let opened = Catalogue::open(Path::new("/nowhere"), &State::WorkingFiles, &computer);
+    let error = opened.err().unwrap().to_string();
+    assert_eq!(error, "the catalogue folder /nowhere cannot be read");
+}
 
 fn git(folder: &Path, arguments: &[&str]) {
     let mut command = Command::new("git");
@@ -19,6 +72,7 @@ fn git(folder: &Path, arguments: &[&str]) {
 }
 
 #[test]
+#[ignore = "integration: git and the file system"]
 fn runs_that_start_together_all_get_the_whole_catalogue() {
     const RUNS: usize = 8;
     const RECORDS: usize = 200;
@@ -32,13 +86,13 @@ fn runs_that_start_together_all_get_the_whole_catalogue() {
     git(checkout.path(), &["add", "intents"]);
     git(checkout.path(), &["commit", "-qm", "Records"]);
     let cache = tempfile::tempdir().unwrap();
+    let computer: Arc<dyn Computer> = Arc::new(ThisComputer::with_cache(cache.path()));
     let together = Barrier::new(RUNS);
 
     let run = || {
         together.wait();
         let state = State::Commit("HEAD".into());
-        let catalogue =
-            Catalogue::open(checkout.path(), &state, || Ok(cache.path().to_owned())).unwrap();
+        let catalogue = Catalogue::open(checkout.path(), &state, &computer).unwrap();
         // What one run opened must stay there while the others open it.
         fs::read_dir(catalogue.folder.join("intents")).unwrap().count()
     };

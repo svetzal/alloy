@@ -163,6 +163,7 @@ macro_rules! cases {
 
 cases![
     a_file_is_read_whole,
+    a_file_that_is_not_text_is_read_as_bytes,
     a_folder_is_listed_by_what_is_directly_in_it,
     a_link_is_followed_wherever_it_leads,
     a_link_that_leads_nowhere_is_there_and_is_nothing,
@@ -190,6 +191,15 @@ fn a_file_is_read_whole(bench: &Bench) {
     let error = bench.gateway().read(&bench.at("odd")).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidData);
     assert_eq!(error.to_string(), "stream did not contain valid UTF-8");
+}
+
+fn a_file_that_is_not_text_is_read_as_bytes(bench: &Bench) {
+    bench.put("odd", [b'a', 0xff]);
+    let read =
+        |path: &str| bench.gateway().read_bytes(&bench.at(path)).map_err(|error| error.kind());
+    assert_eq!(read("odd").unwrap(), [b'a', 0xff]);
+    assert_eq!(read("even"), Err(ErrorKind::NotFound));
+    assert_eq!(read(""), Err(ErrorKind::IsADirectory));
 }
 
 fn a_folder_is_listed_by_what_is_directly_in_it(bench: &Bench) {

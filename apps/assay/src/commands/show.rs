@@ -8,16 +8,16 @@ use alloy_graph::{
     domain::{ClaimKind, IntentView, NamedCheck, Standing, close},
     ecosystems::of_all,
 };
-use alloy_workbench::{Common, Names, Session, Settings, key, settings::FILE};
+use alloy_workbench::{Common, Names, Session, Settings, computer::Computer, key, settings::FILE};
 use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Show one intent.
-pub fn run(common: &Common, intent: &str) -> Result<Answer> {
-    let session = Session::open(common)?;
+pub fn run(common: &Common, intent: &str, computer: &Arc<dyn Computer>) -> Result<Answer> {
+    let session = Session::open(common, computer)?;
     let intent = Names::of(&session.model).find(intent)?;
-    let settings = Settings::read(session.root()?, &session.model)?;
+    let settings = Settings::read(&*computer.files(), session.root()?, &session.model)?;
     let mut notices = session.notices();
     // Why an intent matters can be read whatever the codebase is written in.
     let projects = session.projects().unwrap_or_else(|error| {

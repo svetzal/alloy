@@ -10,11 +10,11 @@ use alloy_graph::{
     domain::{Decision, Standing, StandingKind, Undecided, commands::Command, humanise},
     ecosystems::Project,
 };
-use alloy_workbench::{Common, Edit, Names, Session, author, key};
+use alloy_workbench::{Common, Edit, Names, Session, author, computer::Computer, key};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// What to do once every intent is adopted.
 const NEXT: &str = "
@@ -36,8 +36,8 @@ pub struct Request<'a> {
 }
 
 /// Record one decision about each intent named.
-pub fn run(common: &Common, request: &Request<'_>) -> Result<Answer> {
-    let mut session = Session::open(common)?;
+pub fn run(common: &Common, request: &Request<'_>, computer: &Arc<dyn Computer>) -> Result<Answer> {
+    let mut session = Session::open(common, computer)?;
     session.needs_records()?;
     let mut intents = Names::of(&session.model).find_all(request.intents)?;
     if request.held {

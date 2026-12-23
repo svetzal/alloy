@@ -49,7 +49,8 @@ context:**
 - **`crates/alloy-workbench/`** is what the front ends that work beside the code
   share: the options that name a catalogue and a codebase, opening both, saving
   edits to the files of both, who is deciding, the settings file and finding an intent
-  by name. `assay`, `smelt` and `alloy-desktop` use it.
+  by name. It also has the gateway to the computer that they run on, with one in memory
+  for tests. `assay`, `smelt` and `alloy-desktop` use it.
 
 **The command lines and the desktop app are front ends to the same library
 layer.** No front end holds a rule, opens the catalogue, reads git or records
@@ -80,7 +81,7 @@ alloy/
 │   │   └── AGENTS.md       # rules of the tool
 │   ├── smelt/              # Rust CLI (`smelt` command): guidance for coding agents
 │   │   ├── src/            # the section, the words, the files
-│   │   ├── tests/          # the program run in temporary repositories
+│   │   ├── tests/          # each command run in memory, and the program on purpose
 │   │   └── AGENTS.md       # rules of the tool
 │   └── desktop/            # desktop app (`alloy-desktop`), in egui
 │       ├── assets/         # the typeface and its licence
@@ -94,7 +95,8 @@ alloy/
 │   │   ├── tests/fixtures/ # a small catalogue and a repository with records
 │   │   └── AGENTS.md       # rules of the graph
 │   └── alloy-workbench/    # what the front ends that work beside the code share
-│       ├── src/            # options, catalogue, session, author, settings, names
+│       ├── src/            # options, computer, catalogue, session, author, settings, names
+│       ├── tests/          # both computers, and opening a catalogue
 │       └── AGENTS.md       # what belongs there
 ├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
 │   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar

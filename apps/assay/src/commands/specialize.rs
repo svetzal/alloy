@@ -2,16 +2,17 @@
 use super::Answer;
 use crate::{cli::SpecializeArgs, json, words};
 use alloy_graph::domain::{ClaimKind, commands::Command};
-use alloy_workbench::{Common, Edit, Names, Session, key};
+use alloy_workbench::{Common, Edit, Names, Session, computer::Computer, key};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
+use std::sync::Arc;
 
 /// Record the codebase's own terms for one intent.
-pub fn run(common: &Common, args: &SpecializeArgs) -> Result<Answer> {
+pub fn run(common: &Common, args: &SpecializeArgs, computer: &Arc<dyn Computer>) -> Result<Answer> {
     if args.expectation.is_none() && args.paths.is_empty() && !args.no_paths {
         bail!("there is nothing to record. Give --expectation, --path or --no-paths");
     }
-    let mut session = Session::open(common)?;
+    let mut session = Session::open(common, computer)?;
     session.needs_records()?;
     let intent = Names::of(&session.model).find(&args.intent)?;
     let name = key(&intent);

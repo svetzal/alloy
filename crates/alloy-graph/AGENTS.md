@@ -412,7 +412,8 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   methods of `Path` that look at the disk, are used in `files/disk.rs` and `git.rs` and
   nowhere else in `src/`. Do not add a way around it, or a default that a caller does not see.
   Neither gateway holds a rule: what an answer means is decided by what asks.
-- `files::MemoryFiles` is for tests and examples, also those of the front ends. When a
+- `files::MemoryFiles` is for tests and examples, also those of the front ends, which
+  have it in a `MemoryComputer`. `MemoryFiles::contents` shows that no file changed. When a
   gateway gets a new method or behaviour, add a case to `tests/files.rs`. Each case there
   runs on files in memory in every build, and on disk when somebody asks for it.
 - No test that runs by default does I/O. `common::environment_on` gives the effects on

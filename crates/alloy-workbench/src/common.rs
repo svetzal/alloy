@@ -1,5 +1,6 @@
 //! The options that say which codebase and which catalogue.
-use alloy_graph::{files::DiskFiles, git, repository};
+use crate::computer::Computer;
+use alloy_graph::repository;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use std::path::{Path, PathBuf};
@@ -33,12 +34,14 @@ pub struct Folder {
 
 impl Folder {
     /// The folder at a path, whether it can be read or not.
-    pub(crate) fn at(path: &Path) -> Self {
-        let full = path
-            .canonicalize()
-            .or_else(|_| std::path::absolute(path))
+    pub(crate) fn at(path: &Path, computer: &dyn Computer) -> Self {
+        let full = computer
+            .files()
+            .resolve(path)
+            .or_else(|_| std::path::absolute(computer.current_folder()?.join(path)))
             .unwrap_or_else(|_| path.to_owned());
-        let home = std::env::home_dir().and_then(|home| home.canonicalize().ok());
+        // The home folder is the one thing here that is not asked of the gateway.
+        let home = std::env::home_dir().and_then(|home| computer.files().resolve(&home).ok());
         Self {
             short: shorten(&full, home.as_deref()),
             full,
@@ -89,25 +92,33 @@ impl Places {
     /// The root of the codebase: the one named, or the git repository of the
     /// current folder.
     ///
-    /// ```no_run
-    /// use alloy_workbench::Places;
+    /// ```
+    /// use alloy_workbench::{Places, computer::MemoryComputer};
+    /// use std::path::Path;
     ///
-    /// let named = Places {
-    ///     repo: Some("services/rates".into()),
+    /// // A program gives a `ThisComputer`. This one is in memory.
+    /// let computer = MemoryComputer::default();
+    /// computer.files.put("/work/rates/src/main.rs", "");
+    /// computer.files.put_link("/work/linked", "rates");
+    /// let named = |folder: &str| Places {
+    ///     repo: Some(folder.into()),
     ///     catalogue: None,
     /// };
     /// // In full, with links followed. A folder that is not there is an error.
-    /// assert!(named.codebase()?.is_absolute());
+    /// assert_eq!(named("/work/linked").codebase(&computer)?, Path::new("/work/rates"));
+    /// assert!(named("/work/nowhere").codebase(&computer).is_err());
     ///
     /// // With no name, the current folder can be anywhere in the repository.
+    /// computer.start_checkout("/work/rates");
+    /// computer.go_to("/work/rates/src");
     /// let here = Places { repo: None, catalogue: None };
-    /// println!("{}", here.codebase()?.display());
+    /// assert_eq!(here.codebase(&computer)?, Path::new("/work/rates"));
     /// # Ok::<(), anyhow::Error>(())
     /// ```
-    pub fn codebase(&self) -> Result<PathBuf> {
-        match self.named_codebase()? {
+    pub fn codebase(&self, computer: &dyn Computer) -> Result<PathBuf> {
+        match self.named_codebase(computer)? {
             Some(root) => Ok(root),
-            None => repository_here()?.ok_or_else(|| {
+            None => repository_here(computer)?.ok_or_else(|| {
                 anyhow!("this folder is not in a git repository. Name the codebase with --repo DIR")
             }),
         }
@@ -116,40 +127,42 @@ impl Places {
     /// The root of the codebase, for a front end that can do without one. A
     /// codebase that is named is opened whatever it holds. One that is not
     /// named is the git repository of the current folder, when it has records.
-    pub(crate) fn codebase_with_records(&self) -> Result<Option<PathBuf>> {
-        if let Some(root) = self.named_codebase()? {
+    pub(crate) fn codebase_with_records(&self, computer: &dyn Computer) -> Result<Option<PathBuf>> {
+        if let Some(root) = self.named_codebase(computer)? {
             return Ok(Some(root));
         }
-        let Some(root) = repository_here()? else {
+        let Some(root) = repository_here(computer)? else {
             return Ok(None);
         };
-        let has_records = !repository::read(&DiskFiles, &root)?.files.is_empty();
+        let has_records = !repository::read(&*computer.files(), &root)?.files.is_empty();
         Ok(has_records.then_some(root))
     }
 
     /// Where a reading that failed had looked.
-    pub(crate) fn tried(&self, no_repo: bool) -> Folders {
+    pub(crate) fn tried(&self, no_repo: bool, computer: &dyn Computer) -> Folders {
         let codebase = match &self.repo {
             _ if no_repo => None,
             Some(named) => Some(named.clone()),
             None => self
-                .codebase_with_records()
-                .unwrap_or_else(|_| repository_here().ok().flatten()),
+                .codebase_with_records(computer)
+                .unwrap_or_else(|_| repository_here(computer).ok().flatten()),
         };
+        let at = |folder: &Path| Folder::at(folder, computer);
         Folders {
-            catalogue: self.catalogue.as_deref().map(Folder::at),
-            codebase: codebase.as_deref().map(Folder::at),
+            catalogue: self.catalogue.as_deref().map(at),
+            codebase: codebase.as_deref().map(at),
         }
     }
 
-    fn named_codebase(&self) -> Result<Option<PathBuf>> {
+    fn named_codebase(&self, computer: &dyn Computer) -> Result<Option<PathBuf>> {
         let Some(named) = &self.repo else {
             return Ok(None);
         };
-        let root = named
-            .canonicalize()
+        let files = computer.files();
+        let root = files
+            .resolve(named)
             .with_context(|| format!("the folder {} cannot be read", named.display()))?;
-        if !root.is_dir() {
+        if !files.is_folder(&root) {
             bail!("{} is not a folder", named.display());
         }
         Ok(Some(root))
@@ -185,17 +198,15 @@ impl Places {
 }
 
 /// The root of the git repository that the current folder is in.
-fn repository_here() -> Result<Option<PathBuf>> {
-    let here = std::env::current_dir().context("the current folder cannot be read")?;
-    let top = git::read(&here, &["rev-parse", "--show-toplevel"], b"")
-        .and_then(|top| String::from_utf8(top).ok());
-    let Some(top) = top else {
+fn repository_here(computer: &dyn Computer) -> Result<Option<PathBuf>> {
+    let here = computer.current_folder().context("the current folder cannot be read")?;
+    let Some(top) = computer.checkout_around(&here) else {
         return Ok(None);
     };
-    let top = top.trim_end_matches(['\n', '\r']);
-    Path::new(top)
-        .canonicalize()
-        .with_context(|| format!("the folder {top} cannot be read"))
+    computer
+        .files()
+        .resolve(&top)
+        .with_context(|| format!("the folder {} cannot be read", top.display()))
         .map(Some)
 }
 

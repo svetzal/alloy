@@ -2,13 +2,12 @@
 //! and the command lines read it. What it says about the projects of the codebase
 //! is read by [`alloy_graph::ecosystems`].
 use crate::names::Names;
-use alloy_graph::{DomainModel, model::NamedNode};
+use alloy_graph::{DomainModel, files::FileGateway, model::NamedNode};
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs,
     path::Path,
 };
 
@@ -41,25 +40,36 @@ impl Settings {
     /// It is an error when a table is for a name that no intent has, so that a
     /// misspelled name is not passed over.
     ///
-    /// ```no_run
-    /// # use alloy_workbench::{Names, Session, Settings};
-    /// # fn show(session: &Session) -> anyhow::Result<()> {
-    /// // assay.toml has:
-    /// //   [check."team/rust/prefer-fakes"]
-    /// //   minimum_matches = 3
-    /// let settings = Settings::read(session.root()?, &session.model)?;
-    /// let intent = Names::of(&session.model).find("team/rust/prefer-fakes")?;
-    /// assert_eq!(settings.of(&intent)["minimum_matches"], 3);
-    /// # Ok(())
-    /// # }
     /// ```
-    pub fn read(root: &Path, model: &DomainModel) -> Result<Self> {
+    /// use alloy_graph::{DomainModel, Draft, Statement, files::MemoryFiles, vocab::{self, Kind}};
+    /// use alloy_workbench::Settings;
+    /// use std::path::Path;
+    ///
+    /// // A front end gives the model of its session. This one has one intent.
+    /// let intent = vocab::instance(Kind::Intent, &["team/rust/prefer-fakes"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // It gives the files of its computer too. These are in memory.
+    /// let files = MemoryFiles::new([(
+    ///     "/rates/assay.toml",
+    ///     "[check.\"team/rust/prefer-fakes\"]\nminimum_matches = 3\n",
+    /// )]);
+    /// let settings = Settings::read(&files, Path::new("/rates"), &model)?;
+    /// assert_eq!(settings.of(&intent)["minimum_matches"], 3);
+    ///
+    /// files.put("/rates/assay.toml", "[check.\"team/rust/prefer-fake\"]\n");
+    /// assert!(Settings::read(&files, Path::new("/rates"), &model).is_err());
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    pub fn read(files: &dyn FileGateway, root: &Path, model: &DomainModel) -> Result<Self> {
         let path = root.join(FILE);
-        if !path.exists() {
+        if files.kind(&path).is_none() {
             return Ok(Self::default());
         }
         let problem = || format!("{FILE} cannot be used");
-        let text = fs::read_to_string(&path).with_context(problem)?;
+        let text = files.read(&path).with_context(problem)?;
         let written: Written = toml::from_str(&text).with_context(problem)?;
         let names = Names::of(model);
         let mut checks = HashMap::new();

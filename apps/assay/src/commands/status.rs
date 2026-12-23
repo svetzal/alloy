@@ -5,14 +5,15 @@ use crate::{
     words::{self, count, line},
 };
 use alloy_graph::domain::{CodebaseView, Standing, StandingGroup};
-use alloy_workbench::{Common, Session, session::NO_RECORDS};
+use alloy_workbench::{Common, Session, computer::Computer, session::NO_RECORDS};
 use anyhow::Result;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// Show every intent with a record here, and how many more are for this
 /// codebase. With `all`, those are listed too.
-pub fn run(common: &Common, all: bool) -> Result<Answer> {
-    let session = Session::open(common)?;
+pub fn run(common: &Common, all: bool, computer: &Arc<dyn Computer>) -> Result<Answer> {
+    let session = Session::open(common, computer)?;
     let codebase = session.codebase()?;
     let [about, catalogue] =
         json::places(&session.model, codebase, session.catalogue.is_working_files());

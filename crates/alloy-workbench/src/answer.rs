@@ -76,6 +76,57 @@ impl Answer {
     }
 }
 
+/// What a program prints, and the code that it ends with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Printed {
+    /// On standard output.
+    pub out: String,
+    /// On standard error.
+    pub err: String,
+    /// The exit code.
+    pub code: u8,
+}
+
+impl Printed {
+    /// What a program prints when a command answered this, or failed.
+    ///
+    /// [`finish`] prints it. A test looks at it, and need not start the program.
+    ///
+    /// ```
+    /// use alloy_workbench::{Answer, Printed};
+    ///
+    /// let answer = Answer {
+    ///     text: "1 intent has drifted.\n".into(),
+    ///     notices: vec!["One record was left out.".into()],
+    ///     code: 1,
+    /// };
+    /// let printed = Printed::of(Ok(answer));
+    /// assert_eq!(printed.out, "1 intent has drifted.\n");
+    /// assert_eq!(printed.err, "One record was left out.\n");
+    /// assert_eq!(printed.code, 1);
+    ///
+    /// // An error is printed with everything that led to it, and there is no answer.
+    /// let printed = Printed::of(Err(anyhow::anyhow!("no such file").context("it cannot be read")));
+    /// assert_eq!(printed.out, "");
+    /// assert_eq!(printed.err, "error: it cannot be read: no such file\n");
+    /// assert_eq!(printed.code, 2);
+    /// ```
+    pub fn of(answer: Result<Answer>) -> Self {
+        match answer {
+            Ok(answer) => Self {
+                out: answer.text,
+                err: answer.notices.iter().map(|notice| format!("{notice}\n")).collect(),
+                code: answer.code,
+            },
+            Err(error) => Self {
+                out: String::new(),
+                err: format!("error: {error:#}\n"),
+                code: FAILED,
+            },
+        }
+    }
+}
+
 /// Print what a command answered, or why it failed, and end with its code.
 ///
 /// It is the last thing that `main` does. An error is printed with everything that
@@ -98,15 +149,9 @@ impl Answer {
 /// }
 /// ```
 pub fn finish(answer: Result<Answer>) -> ExitCode {
-    let answer = match answer {
-        Ok(answer) => answer,
-        Err(error) => {
-            eprintln!("error: {error:#}");
-            return ExitCode::from(FAILED);
-        }
-    };
+    let printed = Printed::of(answer);
     let mut out = std::io::stdout().lock();
-    match out.write_all(answer.text.as_bytes()).and_then(|()| out.flush()) {
+    match out.write_all(printed.out.as_bytes()).and_then(|()| out.flush()) {
         // A reader such as `head` can stop before the end.
         Err(error) if error.kind() != ErrorKind::BrokenPipe => {
             eprintln!("error: the output cannot be written: {error}");
@@ -114,8 +159,6 @@ pub fn finish(answer: Result<Answer>) -> ExitCode {
         }
         _ => {}
     }
-    for notice in &answer.notices {
-        eprintln!("{notice}");
-    }
-    ExitCode::from(answer.code)
+    eprint!("{}", printed.err);
+    ExitCode::from(printed.code)
 }

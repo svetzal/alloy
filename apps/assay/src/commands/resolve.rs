@@ -5,13 +5,14 @@ use crate::{
     words::{self, count},
 };
 use alloy_graph::domain::resolve::Verdict;
-use alloy_workbench::{Common, Session};
+use alloy_workbench::{Common, Session, computer::Computer};
 use anyhow::Result;
 use serde_json::json;
+use std::sync::Arc;
 
 /// Settle what can be settled.
-pub fn run(common: &Common, apply: bool) -> Result<Answer> {
-    let mut session = Session::open(common)?;
+pub fn run(common: &Common, apply: bool, computer: &Arc<dyn Computer>) -> Result<Answer> {
+    let mut session = Session::open(common, computer)?;
     let resolutions = session.store().resolutions().to_vec();
     let draft = session.store().resolve_draft()?;
     let resolved = resolutions

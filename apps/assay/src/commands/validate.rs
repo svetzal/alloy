@@ -7,17 +7,19 @@ use crate::{json, words::count};
 use alloy_graph::{
     Revision,
     catalogue::{self, Examined, Problem, examine},
-    files::DiskFiles,
+    files::FileGateway,
 };
 use alloy_workbench::{
     Common,
-    catalogue::{Catalogue, State, user_cache},
+    catalogue::{Catalogue, State},
+    computer::Computer,
 };
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// The exit code when the catalogue has problems.
@@ -25,19 +27,22 @@ const HAS_PROBLEMS: u8 = 1;
 
 /// Look at the files on disk, because an editor wants to know before the
 /// commit. A commit is read when one is named.
-pub fn run(common: &Common) -> Result<Answer> {
+pub fn run(common: &Common, computer: &Arc<dyn Computer>) -> Result<Answer> {
+    let files = computer.files();
     let checkout = match &common.places.catalogue {
         Some(named) => named.clone(),
-        None => around(&std::env::current_dir().context("the current folder cannot be read")?)
-            .ok_or_else(|| {
+        None => {
+            let here = computer.current_folder().context("the current folder cannot be read")?;
+            around(&*files, &here).ok_or_else(|| {
                 anyhow!(
                     "no catalogue is named, and this folder is not in one. Name a folder with --catalogue DIR, set ALLOY_CATALOGUE_DIR to one, or run this in a checkout of the catalogue"
                 )
-            })?,
+            })?
+        }
     };
     let state = common.catalogue_revision.clone().map_or(State::WorkingFiles, State::Commit);
-    let catalogue = Catalogue::open(&checkout, &state, user_cache)?;
-    let examined = examine(&DiskFiles, &catalogue.folder)?;
+    let catalogue = Catalogue::open(&checkout, &state, computer)?;
+    let examined = examine(&*files, &catalogue.folder)?;
     let revision = catalogue.revision();
     let code = if examined.problems.is_empty() {
         0
@@ -72,12 +77,12 @@ pub fn run(common: &Common) -> Result<Answer> {
 
 /// The nearest catalogue around this folder. It does not look outside the
 /// repository that this folder is in.
-fn around(here: &Path) -> Option<PathBuf> {
+fn around(files: &dyn FileGateway, here: &Path) -> Option<PathBuf> {
     for folder in here.ancestors() {
-        if catalogue::is_root(&DiskFiles, folder) {
+        if catalogue::is_root(files, folder) {
             return Some(folder.to_owned());
         }
-        if folder.join(".git").exists() {
+        if files.kind(&folder.join(".git")).is_some() {
             return None;
         }
     }

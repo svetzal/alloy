@@ -16,11 +16,11 @@ use alloy_graph::{
     },
     ecosystems::{Project, of_all},
 };
-use alloy_workbench::{Common, Session, Settings, key, session::NO_RECORDS};
+use alloy_workbench::{Common, Session, Settings, computer::Computer, key, session::NO_RECORDS};
 use anyhow::{Result, bail};
 use chrono::Utc;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 /// The name these observations are recorded under.
 const VERIFIER: &str = concat!("assay ", env!("CARGO_PKG_VERSION"));
@@ -99,12 +99,12 @@ impl Entry {
 }
 
 /// Run the checks a person asked for.
-pub fn run(common: &Common, args: &CheckArgs) -> Result<Answer> {
-    let before = Session::open(common)?;
+pub fn run(common: &Common, args: &CheckArgs, computer: &Arc<dyn Computer>) -> Result<Answer> {
+    let before = Session::open(common, computer)?;
     if args.apply.apply {
         before.needs_records()?;
     }
-    let settings = Settings::read(before.root()?, &before.model)?;
+    let settings = Settings::read(&*computer.files(), before.root()?, &before.model)?;
     let projects = before.projects()?;
     let selection = checks::select(&before.model, &projects, &args.intents)?;
     let progress = Progress::new(selection.checks.len());

@@ -4,14 +4,16 @@ use crate::{cli::InitArgs, json, words::files};
 use alloy_graph::domain::commands::Command;
 use alloy_workbench::{
     Common, Edit,
+    computer::Computer,
     session::{codebase, records_alone, save},
 };
 use anyhow::Result;
 use serde_json::json;
+use std::sync::Arc;
 
 /// Describe the codebase.
-pub fn run(common: &Common, args: &InitArgs) -> Result<Answer> {
-    let root = common.places.codebase()?;
+pub fn run(common: &Common, args: &InitArgs, computer: &Arc<dyn Computer>) -> Result<Answer> {
+    let root = common.places.codebase(computer.as_ref())?;
     let (mut store, model) = records_alone(&root)?;
     let before = codebase(&model)?;
     let mut edit = Edit::new(&model);

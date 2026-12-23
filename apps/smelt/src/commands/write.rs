@@ -4,15 +4,21 @@ use crate::{
     diff,
     plan::{File, Plan, State},
 };
-use alloy_workbench::{Answer, Common};
+use alloy_workbench::{Answer, Common, computer::Computer};
 use anyhow::Result;
 use serde_json::json;
+use std::sync::Arc;
 
 /// Show what the files should hold, and write it when asked.
-pub fn run(common: &Common, target: &Target, apply: bool) -> Result<Answer> {
-    let plan = Plan::make(common, target)?;
+pub fn run(
+    common: &Common,
+    target: &Target,
+    apply: bool,
+    computer: &Arc<dyn Computer>,
+) -> Result<Answer> {
+    let plan = Plan::make(common, target, computer)?;
     if apply {
-        plan.write()?;
+        plan.write(&*computer.files())?;
     }
     let json = plan.json("write", json!({"applied": apply}));
     let mut text = plan.heading();

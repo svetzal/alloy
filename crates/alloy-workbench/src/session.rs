@@ -1,8 +1,9 @@
 //! A codebase and a catalogue, read together.
 use crate::{
     Common, Places,
-    catalogue::{Catalogue, State, user_cache},
+    catalogue::{Catalogue, State},
     common::{Folder, Folders},
+    computer::{Computer, ThisComputer},
 };
 use alloy_graph::{
     DomainModel, Draft, Environment, GraphStore, Inputs, Written,
@@ -11,12 +12,14 @@ use alloy_graph::{
         commands::{self, Command},
     },
     ecosystems::{self, Project},
-    env::{RandomIds, SystemClock},
-    files::DiskFiles,
+    env::RandomIds,
     model::NamedNode,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// A catalogue, and a codebase when there is one, read at one moment.
 pub struct Session {
@@ -44,13 +47,15 @@ impl Reading {
     /// read. A command line uses [`Session::open`].
     ///
     /// ```no_run
-    /// use alloy_workbench::{Places, Reading};
+    /// use alloy_workbench::{Places, Reading, computer::{Computer, ThisComputer}};
+    /// use std::sync::Arc;
     ///
     /// let places = Places {
     ///     repo: None,
     ///     catalogue: Some("catalogue".into()),
     /// };
-    /// let reading = Reading::of_working_files(&places, true);
+    /// let computer: Arc<dyn Computer> = Arc::new(ThisComputer::default());
+    /// let reading = Reading::of_working_files(&places, true, &computer);
     /// if let Some(folder) = &reading.folders.catalogue {
     ///     println!("Catalogue: {}", folder.short);
     /// }
@@ -59,12 +64,12 @@ impl Reading {
     ///     Err(error) => println!("{error:#}"),
     /// }
     /// ```
-    pub fn of_working_files(places: &Places, no_repo: bool) -> Self {
-        let session = Session::open_working_files(places, no_repo);
+    pub fn of_working_files(places: &Places, no_repo: bool, computer: &Arc<dyn Computer>) -> Self {
+        let session = Session::open_working_files(places, no_repo, computer);
         Self {
             folders: match &session {
                 Ok(session) => session.folders(),
-                Err(_) => places.tried(no_repo),
+                Err(_) => places.tried(no_repo, computer.as_ref()),
             },
             session,
         }
@@ -72,49 +77,56 @@ impl Reading {
 }
 
 impl Session {
-    fn open_working_files(places: &Places, no_repo: bool) -> Result<Self> {
+    fn open_working_files(
+        places: &Places,
+        no_repo: bool,
+        computer: &Arc<dyn Computer>,
+    ) -> Result<Self> {
         let root = if no_repo {
             None
         } else {
-            places.codebase_with_records()?
+            places.codebase_with_records(computer.as_ref())?
         };
-        let catalogue = Catalogue::open(places.checkout()?, &State::WorkingFiles, user_cache)?;
+        let catalogue = Catalogue::open(places.checkout()?, &State::WorkingFiles, computer)?;
         Self::read(root, catalogue)
     }
 
     /// The folders that were read.
     fn folders(&self) -> Folders {
+        let at = |folder: &Path| Folder::at(folder, self.catalogue.computer.as_ref());
         Folders {
-            catalogue: Some(Folder::at(self.catalogue.checkout())),
-            codebase: self.root.as_deref().map(Folder::at),
+            catalogue: Some(at(self.catalogue.checkout())),
+            codebase: self.root.as_deref().map(at),
         }
     }
 
-    /// Read the codebase and the catalogue a command names.
+    /// Read the codebase and the catalogue a command names, on this computer or on one
+    /// in memory.
     ///
     /// It reads the catalogue at `HEAD`, unless the options say otherwise.
     ///
     /// ```no_run
-    /// use alloy_workbench::{Answer, Common, Session};
+    /// use alloy_workbench::{Answer, Common, Session, computer::Computer};
     /// use serde_json::json;
+    /// use std::sync::Arc;
     ///
     /// /// A command that says what the codebase is called.
-    /// fn run(common: &Common) -> anyhow::Result<Answer> {
-    ///     let session = Session::open(common)?;
+    /// fn run(common: &Common, computer: &Arc<dyn Computer>) -> anyhow::Result<Answer> {
+    ///     let session = Session::open(common, computer)?;
     ///     let title = &session.codebase()?.title;
     ///     let report = json!({"title": title});
     ///     Ok(Answer::new(common.json, format!("{title}\n"), &report, session.notices()))
     /// }
     /// ```
-    pub fn open(common: &Common) -> Result<Self> {
-        let root = common.places.codebase()?;
+    pub fn open(common: &Common, computer: &Arc<dyn Computer>) -> Result<Self> {
+        let root = common.places.codebase(computer.as_ref())?;
         let checkout = common.places.checkout()?;
         let state = if common.working_files {
             State::WorkingFiles
         } else {
             State::Commit(common.catalogue_revision.clone().unwrap_or_else(|| "HEAD".into()))
         };
-        let catalogue = Catalogue::open(checkout, &state, user_cache)?;
+        let catalogue = Catalogue::open(checkout, &state, computer)?;
         Self::read(Some(root), catalogue)
     }
 
@@ -142,7 +154,7 @@ impl Session {
 
     /// Read a catalogue, with the codebase at a root or on its own.
     pub(crate) fn read(root: Option<PathBuf>, catalogue: Catalogue) -> Result<Self> {
-        if !catalogue.folder.join("intents").is_dir() {
+        if !catalogue.computer.files().is_folder(&catalogue.folder.join("intents")) {
             bail!("the catalogue has no intents folder, so it is not a catalogue of intents");
         }
         let store = build(root.as_deref(), &catalogue)?;
@@ -196,9 +208,8 @@ impl Session {
     /// describe the codebase.
     ///
     /// ```no_run
-    /// # use alloy_workbench::{Common, Session};
-    /// # fn adopt(common: &Common) -> anyhow::Result<()> {
-    /// let session = Session::open(common)?;
+    /// # use alloy_workbench::Session;
+    /// # fn adopt(session: &Session) -> anyhow::Result<()> {
     /// session.needs_records()?;
     /// // From here on, there is a codebase to record a decision about.
     /// # Ok(())
@@ -234,7 +245,7 @@ impl Session {
     /// ```
     pub fn projects(&self) -> Result<Vec<Project>> {
         Ok(ecosystems::of_codebase(
-            &DiskFiles,
+            &*self.catalogue.computer.files(),
             &self.catalogue.folder,
             self.root()?,
             &self.model,
@@ -329,9 +340,9 @@ fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
             repository: root.map(Path::to_owned),
         },
         Environment {
-            clock: Box::new(SystemClock),
+            clock: catalogue.computer.clock(),
             revisions: catalogue.revisions(),
-            files: Box::new(DiskFiles),
+            files: catalogue.computer.files(),
         },
     )?;
     if let Some(failure) = store.report().repository_failures.first() {
@@ -349,6 +360,9 @@ fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
 /// Use it where no catalogue is needed, such as to describe a codebase for the first
 /// time. A codebase with no records is not an error.
 ///
+/// It always reads this computer, because it makes an empty catalogue in a temporary
+/// folder there.
+///
 /// ```no_run
 /// use alloy_workbench::session::{codebase, records_alone};
 /// use std::path::Path;
@@ -365,7 +379,8 @@ pub fn records_alone(root: &Path) -> Result<(GraphStore, DomainModel)> {
     let nothing = tempfile::tempdir().context("a temporary folder cannot be made")?;
     std::fs::create_dir(nothing.path().join("intents"))
         .context("a temporary folder cannot be made")?;
-    let catalogue = Catalogue::open(nothing.path(), &State::WorkingFiles, user_cache)?;
+    let computer: Arc<dyn Computer> = Arc::new(ThisComputer::default());
+    let catalogue = Catalogue::open(nothing.path(), &State::WorkingFiles, &computer)?;
     let store = build(Some(root), &catalogue)?;
     let model = store.domain()?;
     Ok((store, model))
