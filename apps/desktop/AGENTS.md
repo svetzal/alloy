@@ -74,6 +74,8 @@ egui. `README.md` says what it does for its user. Keep it true when you change t
 - Let the window come to rest with `Window::settle`, not with `Harness::run`, which looks
   on disk for the settings of `egui_kittest`. For the same reason the feature `snapshot` of
   that crate stays off.
+- This library is only for its own program, so its public functions need no doctest.
+  `assay check` lists those without one as a question for a person, and this is the answer.
 - They need no GPU and no display, and no package on Linux. Keep it so: check a new
   feature of `eframe` against that.
 - The fixtures are those of `crates/alloy-graph/`, from the list in its
