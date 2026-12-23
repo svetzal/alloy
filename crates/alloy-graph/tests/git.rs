@@ -191,3 +191,30 @@ fn a_folder_with_no_history_or_an_unknown_commit_gives_nothing() {
     assert_eq!(GitRevision.committed_tree(&root, unknown), None);
     assert!(GitRevision.children(&root, unknown).is_empty());
 }
+
+#[test]
+#[ignore = "integration: git"]
+fn a_file_with_an_odd_name_is_read_like_any_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _) = committed_repo(dir.path());
+    let odd = [
+        "src/two\nlines.rs",
+        "\"quoted\".rs",
+        "\"open.rs",
+        "src/ends in a return\r",
+        "back\\slash\\n.rs",
+        "\"every\\one\"\r\n",
+        " spaces ",
+        "caf\u{e9}.rs",
+    ];
+    for (index, name) in odd.into_iter().enumerate() {
+        write(&root, name, &format!("fn f{index}() {{}}\n"));
+    }
+    let read = GitRevision.working_tree(&root).unwrap();
+    for name in odd {
+        assert!(read.iter().any(|entry| entry.path == name), "{name:?}");
+    }
+    let made = commit(&root, "Add odd names");
+    let committed = GitRevision.committed_tree(&root, &made).unwrap();
+    assert_eq!(fingerprint(&read, Scope::Whole), fingerprint(&committed, Scope::Whole));
+}

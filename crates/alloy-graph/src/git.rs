@@ -5,6 +5,7 @@ use crate::{
     revision::{Revision, Scope, TreeEntry},
 };
 use std::{
+    borrow::Cow,
     collections::HashSet,
     io::Write,
     path::Path,
@@ -163,6 +164,27 @@ fn link_entry(path: String, printed: &[u8]) -> TreeEntry {
     TreeEntry::new(path, String::from_utf8_lossy(printed).trim())
 }
 
+/// A path as a line of what `hash-object --stdin-paths` is given. Git reads a line
+/// that starts with a quote as a quoted path, and drops a return at the end of one,
+/// so a name that would be read as another one is given in quotes.
+fn path_line(path: &str) -> Cow<'_, str> {
+    if !path.starts_with('"') && !path.contains(['\n', '\r']) {
+        return Cow::Borrowed(path);
+    }
+    let mut line = String::from("\"");
+    for letter in path.chars() {
+        match letter {
+            '\\' => line.push_str("\\\\"),
+            '"' => line.push_str("\\\""),
+            '\n' => line.push_str("\\n"),
+            '\r' => line.push_str("\\r"),
+            other => line.push(other),
+        }
+    }
+    line.push('"');
+    Cow::Owned(line)
+}
+
 /// The entries of these files, from the hashes that `hash-object` printed, one to
 /// a line and in the same order. `None` when there is not one for each file.
 fn file_entries(files: Vec<String>, printed: &[u8]) -> Option<Vec<TreeEntry>> {
@@ -238,7 +260,8 @@ impl RevisionGateway for GitRevision {
         for (path, text) in links {
             entries.push(link_entry(path, &read(tree, &["hash-object", "--stdin"], &text)?));
         }
-        let blobs = read(tree, &["hash-object", "--stdin-paths"], files.join("\n").as_bytes())?;
+        let lines: Vec<Cow<'_, str>> = files.iter().map(|path| path_line(path)).collect();
+        let blobs = read(tree, &["hash-object", "--stdin-paths"], lines.join("\n").as_bytes())?;
         entries.extend(file_entries(files, &blobs)?);
         Some(entries)
     }
@@ -389,6 +412,30 @@ mod tests {
             b"120000 blob 3333\tdocs\x00100644 blob 1111\tsrc/code.rs\x00100755 blob 2222\tsrc/run.rs\0",
         );
         assert_eq!(fingerprint(&read, Scope::Whole), fingerprint(&committed, Scope::Whole));
+    }
+
+    #[test]
+    fn only_a_path_that_git_would_misread_is_quoted() {
+        for plain in [
+            "src/code.rs",
+            " a b ",
+            "say \"why\".rs",
+            "back\\slash\\n",
+            "caf\u{e9}",
+            "",
+        ] {
+            assert_eq!(path_line(plain), plain);
+        }
+        for (path, line) in [
+            ("two\nlines", r#""two\nlines""#),
+            ("return\r", r#""return\r""#),
+            ("\"quoted\"", r#""\"quoted\"""#),
+            ("\"open", r#""\"open""#),
+            ("back\\slash\n", r#""back\\slash\n""#),
+            ("caf\u{e9}\t\n", "\"caf\u{e9}\t\\n\""),
+        ] {
+            assert_eq!(path_line(path), line, "{path:?}");
+        }
     }
 
     #[test]
