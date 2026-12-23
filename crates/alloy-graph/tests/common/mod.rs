@@ -1,5 +1,7 @@
 //! Fixed effects and fixture paths shared by the integration tests.
 #![allow(dead_code)]
+mod fixtures;
+
 use alloy_graph::{
     DomainModel, Draft, Environment, GraphStore, Inputs, Revision, Scope, Statement, TreeEntry,
     Written,
@@ -26,6 +28,8 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 use uuid::Uuid;
+
+pub use fixtures::FIXTURES;
 
 pub const INTENT: &str = "<https://vetzal.com/id/intent/craftsperson.isolate-functional-core>";
 pub const RUST_INTENT: &str =
@@ -125,27 +129,6 @@ pub fn environment_on(files: &MemoryFiles) -> Environment {
         files: Box::new(files.clone()),
     }
 }
-
-/// Each file with this path in `tests/fixtures`, and its text.
-macro_rules! fixture_files {
-    ($($path:literal),* $(,)?) => {
-        [$(($path, include_str!(concat!("../fixtures/", $path)))),*]
-    };
-}
-
-/// Every file of the fixture atlas and the fixture repository. A test in
-/// `tests/files.rs` says when one is missing.
-pub const FIXTURES: [(&str, &str); 9] = fixture_files![
-    "atlas/intents/craftsperson/broken.toml",
-    "atlas/intents/craftsperson/document-public-items.toml",
-    "atlas/intents/craftsperson/isolate-functional-core.toml",
-    "atlas/intents/craftsperson/odd-relation.toml",
-    "atlas/intents/craftsperson/rust/isolate-functional-core.toml",
-    "atlas/intents/craftsperson/rust/sparse.toml",
-    "repo/.intent/codebase.ttl",
-    "repo/.intent/intents.ttl",
-    "repo/.intent/observations.ttl",
-];
 
 /// The fixture atlas and the fixture repository in memory, at the paths that
 /// they have on disk, so [`fixture`] and [`fixture_repo`] name them. They are the

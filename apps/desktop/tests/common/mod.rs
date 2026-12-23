@@ -1,77 +1,61 @@
-//! A catalogue and a codebase on disk, and the app's window on them. The worker
-//! answers in the test's own thread, so every step is the same in every run.
-#![allow(dead_code)]
-use alloy_desktop::{AlloyApp, Opener, Worker, opener};
-use alloy_graph::env::Clock;
-use alloy_workbench::Places;
-use chrono::{DateTime, TimeZone, Utc};
+//! A catalogue and a codebase on a computer in memory, and the app's window on them. The
+//! worker answers in the test's own thread, so every step is the same in every run.
+#![allow(dead_code, reason = "each test program uses some of it")]
+#[path = "../../../../crates/alloy-graph/tests/common/fixtures.rs"]
+mod fixtures;
+
+use alloy_desktop::{AlloyApp, Cli, Opener, Worker, opener};
+use alloy_graph::{
+    env::Clock,
+    files::{Content, FileGateway},
+};
+use alloy_workbench::{
+    Places,
+    computer::{Computer, MemoryComputer},
+};
+use chrono::{TimeZone, Utc};
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::{
     Harness, HarnessBuilder,
     kittest::{NodeT, Queryable},
 };
 use std::{
-    fs,
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Command,
+    sync::Arc,
 };
-use tempfile::TempDir;
 
 pub const AUTHOR: &str = "Test Author";
 pub const BROAD_THREAT: &str = "People cannot change the system safely.";
 
-struct FixedClock;
+/// Everything a person has.
+const WORK: &str = "/work";
 
-impl Clock for FixedClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 1, 9, 30, 0).unwrap()
-    }
+/// A folder with a path that does not fit on a line.
+const DEEP: &str = "/work/regions-and-subsidiaries/northern-operations/departments/engineering/shared-services/guidance";
+
+/// The files of the small catalogue, each by its path from there.
+pub fn catalogue_files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    fixtures_in("atlas/")
 }
 
-/// The fixtures that the graph library is tested with.
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/alloy-graph/tests/fixtures")
+/// The files of the small codebase, each by its path from there.
+pub fn codebase_files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    fixtures_in("repo/")
 }
 
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
+fn fixtures_in(folder: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    fixtures::FIXTURES
+        .into_iter()
+        .filter_map(move |(path, text)| Some((path.strip_prefix(folder)?, text)))
 }
 
-/// Run git in a folder, without the settings of whoever runs the tests.
-pub fn git(folder: &Path, arguments: &[&str]) {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(folder)
-        .args(arguments)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
-    for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
-        command.env_remove(variable);
-    }
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "git {arguments:?}: {output:?}");
-}
-
-/// Make a folder a git repository whose commits have a name of their own.
-pub fn repository(folder: &Path) {
-    git(folder, &["init", "--quiet", "--initial-branch=main"]);
-    git(folder, &["config", "user.name", AUTHOR]);
-    git(folder, &["config", "user.email", "test@example.com"]);
-}
-
-pub fn commit(folder: &Path) {
-    git(folder, &["add", "--all"]);
-    git(folder, &["commit", "--quiet", "--message", "Change"]);
+/// A computer in memory with nothing on it. It is half past nine there on 1 December
+/// 2026.
+pub fn empty_computer() -> MemoryComputer {
+    let computer = MemoryComputer::default();
+    computer.set_time(Utc.with_ymd_and_hms(2026, 12, 1, 9, 30, 0).unwrap());
+    computer
 }
 
 /// A text with the one line that starts like this replaced.
@@ -86,39 +70,112 @@ pub fn after_line(text: &str, start: &str, added: &str) -> String {
     text.replacen(line, &format!("{line}\n{added}"), 1)
 }
 
-/// A copy of the fixture catalogue and of the fixture codebase.
+/// The small catalogue, which is not in git, and the small codebase, which is in git
+/// and has no commit, on a computer in memory.
 pub struct World {
-    folder: TempDir,
+    pub computer: MemoryComputer,
+    catalogue: PathBuf,
+    codebase: PathBuf,
 }
 
 impl World {
     pub fn new() -> Self {
-        let world = Self {
-            folder: tempfile::tempdir().unwrap(),
-        };
-        copy(&fixtures().join("atlas"), &world.catalogue());
-        copy(&fixtures().join("repo"), &world.codebase());
-        repository(&world.codebase());
+        Self::at("/work/catalogue", "/work/sample")
+    }
+
+    /// Both in folders whose paths do not fit on a line. The catalogue has changes that
+    /// are not committed.
+    pub fn at_long_paths() -> Self {
+        let folder = Path::new(DEEP);
+        let world = Self::at(folder.join("engineering-intents"), folder.join("shipment-rates"));
+        world.commit_catalogue();
+        world
+            .teach("craftsperson/rust/sparse", "title = \"A record with one field\"\n# Changed.\n");
         world
     }
 
+    fn at(catalogue: impl Into<PathBuf>, codebase: impl Into<PathBuf>) -> Self {
+        let world = Self {
+            computer: empty_computer(),
+            catalogue: catalogue.into(),
+            codebase: codebase.into(),
+        };
+        for (path, text) in catalogue_files() {
+            world.put(world.catalogue.join(path), text);
+        }
+        for (path, text) in codebase_files() {
+            world.put(world.codebase.join(path), text);
+        }
+        world.computer.start_checkout(&world.codebase);
+        world.computer.set_name_in_git(&world.codebase, AUTHOR);
+        world
+    }
+
+    /// The folder that everything is in.
     pub fn path(&self) -> &Path {
-        self.folder.path()
+        Path::new(WORK)
     }
 
     pub fn catalogue(&self) -> PathBuf {
-        self.folder.path().join("catalogue")
+        self.catalogue.clone()
     }
 
     pub fn codebase(&self) -> PathBuf {
-        self.folder.path().join("sample")
+        self.codebase.clone()
+    }
+
+    /// Write a file, as a person does with an editor.
+    pub fn put(&self, path: impl AsRef<Path>, text: impl Into<String>) {
+        self.computer.files.put(path, text.into());
+    }
+
+    /// Take out a file, or a folder with everything in it.
+    pub fn take_out(&self, path: impl AsRef<Path>) {
+        self.computer.files.take_out(path);
+    }
+
+    /// Give a folder of files another path.
+    pub fn rename(&self, from: impl AsRef<Path>, to: impl AsRef<Path>) {
+        for (path, content) in self.computer.files.contents(&from) {
+            match content {
+                Content::File { bytes, .. } => {
+                    self.computer.files.put(to.as_ref().join(path), bytes)
+                }
+                Content::Link(target) => {
+                    self.computer.files.put_link(to.as_ref().join(path), target)
+                }
+            }
+        }
+        self.take_out(from);
+    }
+
+    fn read(&self, path: impl AsRef<Path>) -> String {
+        self.computer.files.read(path.as_ref()).unwrap()
+    }
+
+    pub fn is_there(&self, path: impl AsRef<Path>) -> bool {
+        self.computer.files.is_there(path.as_ref())
+    }
+
+    /// Commit the catalogue as it is now.
+    pub fn commit_catalogue(&self) {
+        self.computer.commit(&self.catalogue);
+    }
+
+    /// Every file a person has. Two of these are the same when nothing was written,
+    /// made or removed between them.
+    pub fn everything(&self) -> BTreeMap<PathBuf, Content> {
+        self.computer.files.contents(WORK)
+    }
+
+    /// Every record file of the codebase.
+    pub fn records(&self) -> BTreeMap<PathBuf, Content> {
+        self.computer.files.contents(self.codebase.join(".intent"))
     }
 
     /// Put an intent in the catalogue, as a person does with an editor.
     pub fn teach(&self, key: &str, text: &str) {
-        let file = self.intent_file(key);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
+        self.put(self.intent_file(key), text);
     }
 
     /// Put two threats in the catalogue that stand on their own, one a case of the
@@ -137,9 +194,7 @@ case_of = [\"comprehension/understanding\"]
 ",
             ),
         ] {
-            let file = self.claim_file(key);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, text).unwrap();
+            self.put(self.claim_file(key), text);
         }
     }
 
@@ -149,7 +204,7 @@ case_of = [\"comprehension/understanding\"]
     }
 
     pub fn claim(&self, key: &str) -> String {
-        fs::read_to_string(self.claim_file(key)).unwrap()
+        self.read(self.claim_file(key))
     }
 
     /// Gather two threats of the catalogue under a broader one, in a record file
@@ -164,7 +219,7 @@ claim:craftsperson.isolate-functional-core.threat k:caseOf claim:broad .
 claim:craftsperson.rust.isolate-functional-core.threat k:caseOf claim:broad .
 "
         );
-        fs::write(self.record_file("threats.ttl"), text).unwrap();
+        self.put(self.record_file("threats.ttl"), text);
     }
 
     /// The path of a record file of the codebase.
@@ -173,42 +228,13 @@ claim:craftsperson.rust.isolate-functional-core.threat k:caseOf claim:broad .
     }
 
     pub fn record(&self, name: &str) -> String {
-        fs::read_to_string(self.record_file(name)).unwrap()
-    }
-
-    /// Every record file with its text.
-    pub fn records(&self) -> Vec<(PathBuf, String)> {
-        let mut files: Vec<_> = fs::read_dir(self.codebase().join(".intent"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .map(|path| (path.clone(), fs::read_to_string(path).unwrap()))
-            .collect();
-        files.sort();
-        files
+        self.read(self.record_file(name))
     }
 
     pub fn places(&self) -> Places {
         Places {
             repo: Some(self.codebase()),
             catalogue: Some(self.catalogue()),
-        }
-    }
-
-    /// Move both to folders whose paths do not fit on a line, and change the
-    /// catalogue after its last commit.
-    pub fn move_to_long_paths(&self) -> Places {
-        repository(&self.catalogue());
-        commit(&self.catalogue());
-        self.teach("craftsperson/rust/sparse", "title = \"A record with one field\"\n# Changed.\n");
-        let parent = self.path().join("departments/engineering/shared-services/guidance");
-        fs::create_dir_all(&parent).unwrap();
-        let (catalogue, codebase) =
-            (parent.join("engineering-intents"), parent.join("shipment-rates"));
-        fs::rename(self.catalogue(), &catalogue).unwrap();
-        fs::rename(self.codebase(), &codebase).unwrap();
-        Places {
-            repo: Some(codebase),
-            catalogue: Some(catalogue),
         }
     }
 
@@ -219,17 +245,36 @@ claim:craftsperson.rust.isolate-functional-core.threat k:caseOf claim:broad .
 
     /// The text of a record of the catalogue.
     pub fn intent(&self, key: &str) -> String {
-        fs::read_to_string(self.intent_file(key)).unwrap()
+        self.read(self.intent_file(key))
+    }
+
+    pub fn computer(&self) -> Arc<dyn Computer> {
+        Arc::new(self.computer.clone())
+    }
+
+    /// What the app opens on this computer for these options.
+    pub fn opener(&self, places: Places, no_repo: bool) -> Opener {
+        opener(Cli { places, no_repo }, &self.computer()).unwrap()
+    }
+
+    /// The window for these options, with what it read.
+    pub fn open(&self, places: Places, no_repo: bool) -> Window {
+        Window::open(self.opener(places, no_repo), self.computer.clock())
     }
 
     /// The window on the catalogue and the codebase.
     pub fn window(&self) -> Window {
-        Window::open(opener(self.places(), false))
+        self.open(self.places(), false)
     }
 
     /// The window on the catalogue alone.
     pub fn window_on_the_catalogue(&self) -> Window {
-        Window::open(opener(self.places(), true))
+        self.open(self.places(), true)
+    }
+
+    /// The window on both while the worker has not answered yet.
+    pub fn window_before_reading(&self) -> Window {
+        Window::before_reading(self.opener(self.places(), false), self.computer.clock())
     }
 }
 
@@ -255,23 +300,24 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn open(open: Opener) -> Self {
-        let mut window = Self::before_reading(open);
+    pub fn open(open: Opener, clock: Box<dyn Clock>) -> Self {
+        let mut window = Self::before_reading(open, clock);
         window.wait();
         window
     }
 
     /// The window while the worker has not answered yet.
-    pub fn before_reading(open: Opener) -> Self {
-        Self::build(open, egui::vec2(1400.0, 900.0), |builder| builder)
+    pub fn before_reading(open: Opener, clock: Box<dyn Clock>) -> Self {
+        Self::build(open, clock, egui::vec2(1400.0, 900.0), |builder| builder)
     }
 
     pub fn build(
         open: Opener,
+        clock: Box<dyn Clock>,
         size: egui::Vec2,
         configure: impl FnOnce(HarnessBuilder<Bench>) -> HarnessBuilder<Bench>,
     ) -> Self {
-        let (app, worker) = AlloyApp::new(open, Box::new(FixedClock));
+        let (app, worker) = AlloyApp::new(open, clock);
         let builder = Harness::builder().with_size(size).with_context_setup(AlloyApp::dress);
         let mut harness = configure(builder).build_ui_state(
             |ui, bench: &mut Bench| bench.draw(ui),
@@ -285,12 +331,19 @@ impl Window {
         Self { harness }
     }
 
+    /// Draw until the window comes to rest. `Harness::run` does the same, and looks on
+    /// disk for its settings.
+    #[track_caller]
+    pub fn settle(&mut self) {
+        assert!(self.harness.run_ok().is_some(), "the window does not come to rest");
+    }
+
     /// Let the worker answer. The window shows that it is waiting until then, so
     /// it is stepped and not run until it comes to rest.
     pub fn wait(&mut self) {
         self.harness.run_steps(2);
         self.harness.state_mut().worker.catch_up();
-        self.harness.run();
+        self.settle();
     }
 
     /// Ask the window to close, as its close button does. Returns true when it
@@ -386,7 +439,7 @@ impl Window {
         find: impl for<'a> Fn(&'a Harness<'static, Bench>, &'a str) -> egui_kittest::Node<'a>,
     ) {
         find(&self.harness, text).scroll_to_me();
-        self.harness.run();
+        self.settle();
         find(&self.harness, text).click();
         // Saving and reading leave the window waiting, so it is not run until it
         // comes to rest.
@@ -397,11 +450,11 @@ impl Window {
     #[track_caller]
     pub fn fill(&mut self, role: Role, label: &str, text: &str) {
         self.harness.get_by_role_and_label(role, label).focus();
-        self.harness.run();
+        self.settle();
         self.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        self.harness.run();
+        self.settle();
         self.harness.get_by_role_and_label(role, label).type_text(text);
-        self.harness.run();
+        self.settle();
     }
 
     /// What a box holds.

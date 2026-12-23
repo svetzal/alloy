@@ -5,8 +5,8 @@
 //! cargo test -p alloy-desktop --test screens -- --ignored
 //! ```
 //!
-//! The files go to `target/screens/`. The fixtures are always rendered. Name a
-//! catalogue in `ALLOY_SCREENS_CATALOGUE` and a codebase in `ALLOY_SCREENS_REPO`
+//! The files go to `target/screens/`. The fixtures are always rendered, on a computer in
+//! memory. Name a catalogue on disk in `ALLOY_SCREENS_CATALOGUE` and a codebase in `ALLOY_SCREENS_REPO`
 //! to render those too. Nothing is saved to either.
 #![expect(
     clippy::panic,
@@ -15,11 +15,17 @@
 )]
 mod common;
 
-use alloy_desktop::{Opener, opener};
-use alloy_workbench::Places;
-use common::{BROAD_THREAT, Window, World, commit, repository};
+use alloy_desktop::{Cli, Opener, opener};
+use alloy_workbench::{
+    Places,
+    computer::{Computer, ThisComputer},
+};
+use common::{BROAD_THREAT, Window, World, empty_computer};
 use eframe::egui::{self, accesskit::Role};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const GENERAL: &str = "Isolate the functional core";
 const RUST: &str = "Isolate the functional core in Rust";
@@ -44,13 +50,16 @@ fn shot_of_size(
     steps: impl Fn(&mut Window),
 ) {
     for theme in ["Light", "Dark"] {
-        let mut window = Window::build(open(), size, |builder| builder.wgpu());
+        // The clock stands still, also for a catalogue on disk, so a screen is the same
+        // on every day.
+        let clock = empty_computer().clock();
+        let mut window = Window::build(open(), clock, size, |builder| builder.wgpu());
         window.wait();
         window.click(&format!("Appearance: {theme}"));
         steps(&mut window);
         // Leave the pointer where it makes no hint appear.
         window.harness.hover_at(egui::pos2(1.0, 1.0));
-        window.harness.run();
+        window.settle();
         let path = folder().join(format!("{name}-{}.png", theme.to_lowercase()));
         window.harness.render().unwrap().save(&path).unwrap();
         println!("{}", path.display());
@@ -67,23 +76,22 @@ fn edit(window: &mut Window, index: usize) {
         } else {
             action.scroll_to_me();
         }
-        window.harness.run();
+        window.settle();
     }
 }
 
 #[test]
-#[ignore = "writes PNG files to target/screens and needs a GPU"]
+#[ignore = "integration: a GPU and the file system"]
 fn render_screens() {
     std::fs::create_dir_all(folder()).unwrap();
     let world = World::new();
     world.gather_threats();
     world.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
-    repository(&world.catalogue());
-    commit(&world.catalogue());
+    world.commit_catalogue();
     world.teach("craftsperson/new", "title = \"Name things well\"\n");
 
-    let both = || opener(world.places(), false);
-    let alone = || opener(world.places(), true);
+    let both = || world.opener(world.places(), false);
+    let alone = || world.opener(world.places(), true);
     let shown = |name: &str, height: f32, steps: &dyn Fn(&mut Window)| {
         shot(name, height, both, steps);
     };
@@ -137,7 +145,7 @@ fn render_screens() {
                 repo: None,
                 catalogue: Some(world.path().to_path_buf()),
             };
-            opener(nowhere, true)
+            world.opener(nowhere, true)
         },
         |_| {},
     );
@@ -210,7 +218,7 @@ fn render_screens() {
     linked.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
     linked.teach_claims();
     let shown = |name: &str, height: f32, steps: &dyn Fn(&mut Window)| {
-        shot(name, height, || opener(linked.places(), false), steps);
+        shot(name, height, || linked.opener(linked.places(), false), steps);
     };
     shown("claims-on-their-own", 900.0, &|window| {
         window.go_to("Knowledge");
@@ -252,21 +260,25 @@ fn render_screens() {
         window.click("Use our own words");
     });
 
-    let far = World::new();
-    let places = far.move_to_long_paths();
+    let far = World::at_long_paths();
     let smallest = egui::vec2(900.0, 560.0);
-    shot_of_size("long-paths", smallest, || opener(places.clone(), false), |_| {});
+    shot_of_size("long-paths", smallest, || far.opener(far.places(), false), |_| {});
 
     let Some(catalogue) = std::env::var_os("ALLOY_SCREENS_CATALOGUE").map(PathBuf::from) else {
         return;
     };
     let repo = std::env::var_os("ALLOY_SCREENS_REPO").map(PathBuf::from);
+    let computer: Arc<dyn Computer> = Arc::new(ThisComputer::default());
     let real = || {
         let places = Places {
             repo: repo.clone(),
             catalogue: Some(catalogue.clone()),
         };
-        opener(places, repo.is_none())
+        let cli = Cli {
+            places,
+            no_repo: repo.is_none(),
+        };
+        opener(cli, &computer).unwrap()
     };
     let shown = |name: &str, height: f32, steps: &dyn Fn(&mut Window)| {
         shot(name, height, real, steps);

@@ -1,5 +1,7 @@
 //! The window, used as a person uses it. What it did is looked for on screen and
-//! in the codebase's record files.
+//! in the files of the catalogue and the codebase, which are in memory. `program.rs` does
+//! some of it on a disk.
+#![cfg(unix)]
 #![expect(
     clippy::panic,
     clippy::unwrap_used,
@@ -7,7 +9,7 @@
 )]
 mod common;
 
-use common::{AUTHOR, Window, World, commit, repository};
+use common::{AUTHOR, Window, World};
 use eframe::egui::accesskit::Role;
 
 const GENERAL: &str = "Isolate the functional core";
@@ -21,9 +23,9 @@ const WAITING: &str = "1 unsaved change. Nothing is written until you save.";
 fn retitle(window: &mut Window, title: &str) {
     use egui_kittest::kittest::Queryable;
     window.harness.get_all_by_label("Edit").next().unwrap().scroll_to_me();
-    window.harness.run();
+    window.settle();
     window.harness.get_all_by_label("Edit").next().unwrap().click();
-    window.harness.run();
+    window.settle();
     window.fill(Role::MultilineTextInput, "Title", title);
     window.click("Done");
     window.wait();
@@ -118,7 +120,7 @@ mod reading {
     #[test]
     fn before_anything_is_read_the_window_says_that_it_is_reading() {
         let world = World::new();
-        let mut window = Window::before_reading(alloy_desktop::opener(world.places(), false));
+        let mut window = world.window_before_reading();
         window.expect("Reading the catalogue");
         assert!(!window.is_enabled("Read again"));
         window.wait();
@@ -131,8 +133,7 @@ mod reading {
         const SAID: &str =
             "The catalogue has changes that are not committed. They are shown here too.";
         let world = World::new();
-        repository(&world.catalogue());
-        commit(&world.catalogue());
+        world.commit_catalogue();
         let mut window = world.window();
         assert!(!window.shows(SAID));
         world.teach("craftsperson/new", "title = \"Name things well\"\n");
@@ -146,22 +147,21 @@ mod reading {
 /// Which folders the window says that it reads.
 mod folders {
     use super::*;
-    use alloy_desktop::opener;
-    use alloy_workbench::Places;
+    use alloy_workbench::{Places, computer::Computer};
     use eframe::egui;
     use egui_kittest::kittest::Queryable;
     use std::path::Path;
 
     const NONE: &str = "No codebase is open";
 
-    /// The folders of the tests are outside the home folder, so they are shown
-    /// in full.
+    /// Nobody has a home folder on the computer of these tests, so folders are shown in
+    /// full.
     fn intents_from(folder: &Path) -> String {
-        format!("Intents from {}", folder.canonicalize().unwrap().display())
+        format!("Intents from {}", folder.display())
     }
 
     fn codebase(folder: &Path) -> String {
-        format!("Codebase {}", folder.canonicalize().unwrap().display())
+        format!("Codebase {}", folder.display())
     }
 
     #[test]
@@ -187,7 +187,7 @@ mod folders {
     #[test]
     fn the_folders_that_could_not_be_read_are_named() {
         let world = World::new();
-        std::fs::remove_dir_all(world.catalogue().join("intents")).unwrap();
+        world.take_out(world.catalogue().join("intents"));
         let window = world.window();
         window.expect("Nothing could be read");
         window.expect(&intents_from(&world.catalogue()));
@@ -202,7 +202,7 @@ mod folders {
             repo: Some(no_codebase.clone()),
             catalogue: Some(no_catalogue.clone()),
         };
-        let window = Window::open(opener(places, false));
+        let window = world.open(places, false);
         window.expect("Nothing could be read");
         window.expect(&format!("Intents from {}", no_catalogue.display()));
         window.expect(&format!("Codebase {}", no_codebase.display()));
@@ -214,7 +214,7 @@ mod folders {
         let mut window = world.window();
         window.open_intent(GENERAL);
         window.click("Record as adopted");
-        std::fs::remove_dir_all(world.catalogue().join("intents")).unwrap();
+        world.take_out(world.catalogue().join("intents"));
         window.save("Save 1 change");
         window.expect("Your changes were saved, and then nothing could be read");
         window.expect(&intents_from(&world.catalogue()));
@@ -222,22 +222,20 @@ mod folders {
     }
 
     /// Changes are saved to the folder that was read, so that is the one to name.
-    #[cfg(unix)]
     #[test]
     fn a_link_is_followed_and_one_that_leads_elsewhere_later_is_told_apart() {
         let world = World::new();
         let (link, empty) = (world.path().join("current"), world.path().join("empty"));
-        std::os::unix::fs::symlink(world.catalogue(), &link).unwrap();
-        std::fs::create_dir(&empty).unwrap();
+        world.computer.files.put_link(&link, world.catalogue());
+        world.computer.files.put_folder(&empty);
         let places = Places {
             repo: None,
             catalogue: Some(link.clone()),
         };
-        let mut window = Window::open(opener(places, true));
+        let mut window = world.open(places, true);
         window.expect(&intents_from(&world.catalogue()));
 
-        std::fs::remove_file(&link).unwrap();
-        std::os::unix::fs::symlink(&empty, &link).unwrap();
+        world.computer.files.put_link(&link, &empty);
         window.press("Read again");
         window.wait();
         window.expect("Nothing could be read");
@@ -249,14 +247,18 @@ mod folders {
     fn long_paths_leave_room_for_the_rest_in_the_smallest_window() {
         const SAID: &str =
             "The catalogue has changes that are not committed. They are shown here too.";
-        let world = World::new();
-        let places = world.move_to_long_paths();
+        let world = World::at_long_paths();
         let folders = [
-            intents_from(places.catalogue.as_deref().unwrap()),
-            codebase(places.repo.as_deref().unwrap()),
+            intents_from(&world.catalogue()),
+            codebase(&world.codebase()),
         ];
         let size = egui::vec2(900.0, 560.0);
-        let mut window = Window::build(opener(places, false), size, |builder| builder);
+        let mut window = Window::build(
+            world.opener(world.places(), false),
+            world.computer.clock(),
+            size,
+            |builder| builder,
+        );
         window.wait();
         let [catalogue, codebase, counts, note] = [
             &folders[0],
@@ -317,7 +319,7 @@ mod broader_threats {
         // The intents themselves are behind one line until asked for.
         assert!(!window.shows(GENERAL));
         window.click("Show 2 intents");
-        window.harness.run();
+        window.settle();
         window.expect(GENERAL);
         // A record of the codebase holds this one, so nothing in the catalogue
         // can be a case of it.
@@ -501,7 +503,7 @@ mod shared_claims {
         window.click("Remove this claim");
         window.expect("2 of 11");
         window.save("Save 1 change");
-        assert!(!world.claim_file("comprehension/every-team-own-two-services").exists());
+        assert!(!world.is_there(world.claim_file("comprehension/every-team-own-two-services")));
         // A threat with a case is in use.
         window.open_claim(BROAD);
         assert!(!window.shows("Remove this claim"));
@@ -699,7 +701,7 @@ mod deciding {
     #[test]
     fn what_a_check_found_held_is_recorded_as_adopted_with_who_decided_and_when() {
         let world = World::new();
-        let before = world.records();
+        let before = world.everything();
         let mut window = world.window();
         window.open_intent(GENERAL);
         window.expect("Held here. Not yet recorded as adopted.");
@@ -707,7 +709,7 @@ mod deciding {
         window.expect("Adopted and held here.");
         window.expect(&format!("Adopted '{GENERAL}' in this codebase."));
         window.expect(WAITING);
-        assert_eq!(world.records(), before);
+        assert_eq!(world.everything(), before);
 
         window.save("Save 1 change");
         assert!(!window.shows(WAITING));
@@ -917,7 +919,7 @@ mod deciding {
     #[test]
     fn a_codebase_without_records_gets_them_with_the_first_change() {
         let world = World::new();
-        std::fs::remove_dir_all(world.codebase().join(".intent")).unwrap();
+        world.take_out(world.codebase().join(".intent"));
         let mut window = world.window();
         window.go_to("This codebase");
         window.expect_part("It has no records yet.");
@@ -933,7 +935,7 @@ mod deciding {
     #[test]
     fn discarding_drops_the_unsaved_changes_and_writes_nothing() {
         let world = World::new();
-        let before = world.records();
+        let before = world.everything();
         let mut window = world.window();
         window.open_intent(GENERAL);
         window.click("Record as adopted");
@@ -941,7 +943,7 @@ mod deciding {
         window.click("Discard");
         assert!(!window.shows(WAITING));
         window.expect("Held here. Not yet recorded as adopted.");
-        assert_eq!(world.records(), before);
+        assert_eq!(world.everything(), before);
     }
 
     #[test]
@@ -1005,15 +1007,15 @@ mod reading_again {
         window.open_intent(GENERAL);
         window.click("Record as adopted");
         let theirs = format!("{}# From another program.\n", world.record("intents.ttl"));
-        std::fs::write(world.record_file("intents.ttl"), &theirs).unwrap();
-        let before = world.records();
+        world.put(world.record_file("intents.ttl"), &theirs);
+        let before = world.everything();
 
         window.save("Save 1 change");
         window.expect("Your changes were not saved");
         window.expect(
             ".intent/intents.ttl changed on disk since it was read, so nothing was written. Read it again, then make the change again.",
         );
-        assert_eq!(world.records(), before);
+        assert_eq!(world.everything(), before);
         window.expect(WAITING);
 
         window.click("Discard");
@@ -1029,12 +1031,12 @@ mod reading_again {
     fn a_catalogue_that_cannot_be_read_says_why_and_can_be_tried_again() {
         let world = World::new();
         let (intents, aside) = (world.catalogue().join("intents"), world.path().join("aside"));
-        std::fs::rename(&intents, &aside).unwrap();
+        world.rename(&intents, &aside);
         let mut window = world.window();
         window.expect("Nothing could be read");
         window.expect("The catalogue has no intents folder, so it is not a catalogue of intents");
         assert!(!window.is_enabled("Intents"));
-        std::fs::rename(&aside, &intents).unwrap();
+        world.rename(&aside, &intents);
         window.press("Read again");
         window.wait();
         assert!(!window.shows("Nothing could be read"));
@@ -1046,7 +1048,7 @@ mod reading_again {
         let world = World::new();
         let mut window = world.window();
         window.open_intent(GENERAL);
-        std::fs::write(world.record_file("intents.ttl"), "not turtle").unwrap();
+        world.put(world.record_file("intents.ttl"), "not turtle");
         window.press("Read again");
         window.wait();
         window.expect("Nothing could be read");
@@ -1072,7 +1074,7 @@ mod reading_again {
         let mut window = world.window();
         window.open_intent(GENERAL);
         window.click("Record as adopted");
-        std::fs::remove_dir_all(world.catalogue().join("intents")).unwrap();
+        world.take_out(world.catalogue().join("intents"));
         window.save("Save 1 change");
         window.expect("Your changes were saved, and then nothing could be read");
         assert!(world.record("intents.ttl").contains("agent:test-author"));
@@ -1090,7 +1092,7 @@ mod catalogue_edits {
     #[test]
     fn a_title_is_edited_in_place_and_saved_in_its_own_file() {
         let world = World::new();
-        let before = world.intent(GENERAL_FILE);
+        let (before, untouched) = (world.intent(GENERAL_FILE), world.everything());
         let mut window = world.window_on_the_catalogue();
         window.open_intent(GENERAL);
         retitle(&mut window, "Keep the core pure");
@@ -1099,7 +1101,7 @@ mod catalogue_edits {
         window.expect(WAITING);
         // The bar says where it goes, and nothing is written yet.
         window.expect(CORE_FILE);
-        assert_eq!(world.intent(GENERAL_FILE), before);
+        assert_eq!(world.everything(), untouched);
 
         window.click("Review and save");
         window.wait();
@@ -1107,6 +1109,7 @@ mod catalogue_edits {
         window.expect("intents/craftsperson/isolate-functional-core.toml");
         assert!(!window.shows("In this codebase"));
         window.expect_part("Commit them in git, in the repository of the catalogue.");
+        assert_eq!(world.everything(), untouched);
         window.click("Save 1 change");
         window.wait();
         window.expect_part(&format!("Saved. {CORE_FILE} 5 intents"));
@@ -1115,9 +1118,31 @@ mod catalogue_edits {
         assert_eq!(world.intent(GENERAL_FILE), before.replace(GENERAL, "Keep the core pure"));
     }
 
+    /// `program.rs` does the same on a disk, with git.
+    #[test]
+    fn what_was_saved_in_the_catalogue_shows_as_not_committed_until_it_is() {
+        const SAID: &str =
+            "The catalogue has changes that are not committed. They are shown here too.";
+        let world = World::new();
+        world.commit_catalogue();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        retitle(&mut window, "Keep the core pure");
+        assert!(!window.shows(SAID));
+        window.save("Save 1 change");
+        window.expect(SAID);
+
+        world.commit_catalogue();
+        window.press("Read again");
+        window.wait();
+        assert!(!window.shows(SAID));
+        window.expect("Keep the core pure");
+    }
+
     #[test]
     fn one_save_writes_to_the_catalogue_and_to_the_codebase() {
         let world = World::new();
+        let before = world.everything();
         let mut window = world.window();
         window.open_intent(GENERAL);
         window.click("Record as adopted");
@@ -1135,6 +1160,7 @@ mod catalogue_edits {
             window.expect(label);
         }
         window.expect_part("Commit the files in git in both of them.");
+        assert_eq!(world.everything(), before);
         window.click("Save 2 changes");
         window.wait();
         window.expect("Adopted and held here.");
@@ -1181,9 +1207,9 @@ mod catalogue_edits {
             (5, "The cost", "More arguments."),
         ] {
             window.harness.get_all_by_label("Edit").nth(index).unwrap().scroll_to_me();
-            window.harness.run();
+            window.settle();
             window.harness.get_all_by_label("Edit").nth(index).unwrap().click();
-            window.harness.run();
+            window.settle();
             window.fill(Role::MultilineTextInput, name, text);
             window.click("Done");
             window.expect(text);
@@ -1286,13 +1312,11 @@ mod catalogue_edits {
         let controls = |window: &mut Window| ["Edit", "Remove"].map(|label| window.count(label));
         let before = controls(&mut window);
         let folder = world.catalogue().join("packs/rust");
-        std::fs::create_dir_all(&folder).unwrap();
         let check = "type = \"static-check\"\nrun = \"checks/core.sh\"\ndescription = \"The core reads no files.\"";
-        std::fs::write(
+        world.put(
             folder.join("pack.toml"),
             format!("[[checks]]\nintent = \"craftsperson/isolate-functional-core\"\n{check}\n"),
-        )
-        .unwrap();
+        );
         let mut window = world.window_on_the_catalogue();
         window.open_intent(GENERAL);
         window.expect("The core reads no files.");
@@ -1309,7 +1333,7 @@ mod catalogue_edits {
     #[test]
     fn what_cannot_be_saved_is_said_before_anyone_tries() {
         let world = World::new();
-        let before = world.intent(GENERAL_FILE);
+        let before = world.everything();
         let mut window = world.window_on_the_catalogue();
         window.open_intent(GENERAL);
         window.click("Remove");
@@ -1324,8 +1348,9 @@ mod catalogue_edits {
         window.wait();
         assert!(window.is_enabled("Review and save"));
         assert!(!window.shows("This cannot be saved as it is."));
+        assert_eq!(world.everything(), before);
         window.save("Save 2 changes");
-        assert_ne!(world.intent(GENERAL_FILE), before);
+        assert!(world.intent(GENERAL_FILE).contains("description = \"A test fails.\""));
         window.expect("A test fails.");
     }
 
@@ -1451,7 +1476,7 @@ tradeoff = \"There are more files.\"
     #[test]
     fn a_new_intent_for_a_pack_with_records_gets_its_file_there() {
         let world = World::new();
-        std::fs::create_dir_all(world.catalogue().join("packs/rust/intents")).unwrap();
+        world.computer.files.put_folder(world.catalogue().join("packs/rust/intents"));
         let mut window = world.window_on_the_catalogue();
         window.go_to("Intents");
         window.click("New intent");
@@ -1469,6 +1494,7 @@ tradeoff = \"There are more files.\"
         let world = World::new();
         // The fixtures have no second collection. With one, it is asked for.
         world.teach("another/first", "title = \"First\"\n");
+        let before = world.everything();
         let mut window = world.window_on_the_catalogue();
         window.go_to("Intents");
         window.click("New intent");
@@ -1499,7 +1525,8 @@ tradeoff = \"There are more files.\"
         window.expect("writing");
         window.click("Discard");
         window.expect("Choose an intent");
-        assert!(!world.intent_file("craftsperson/document-everything").exists());
+        assert!(!world.is_there(world.intent_file("craftsperson/document-everything")));
+        assert_eq!(world.everything(), before);
     }
 
     #[test]
@@ -1512,7 +1539,7 @@ tradeoff = \"There are more files.\"
         window.wait();
         let theirs = format!("# From another program.\n{}", world.intent(GENERAL_FILE));
         world.teach(GENERAL_FILE, &theirs);
-        let before = world.records();
+        let before = world.everything();
 
         const SAID: &str = "intents/craftsperson/isolate-functional-core.toml changed on disk since it was read, so nothing was written. Read it again, then make the change again.";
         window.click("Review and save");
@@ -1521,7 +1548,7 @@ tradeoff = \"There are more files.\"
         window.expect("Your changes were not saved");
         window.expect(SAID);
         assert_eq!(world.intent(GENERAL_FILE), theirs);
-        assert_eq!(world.records(), before);
+        assert_eq!(world.everything(), before);
         window.expect("2 unsaved changes. Nothing is written until you save.");
 
         window.click("Discard");
@@ -1539,12 +1566,14 @@ tradeoff = \"There are more files.\"
         let mut window = world.window();
         window.open_intent(GENERAL);
         retitle(&mut window, "Keep the core pure");
-        std::fs::remove_file(world.intent_file(GENERAL_FILE)).unwrap();
+        world.take_out(world.intent_file(GENERAL_FILE));
+        let before = world.everything();
         window.click("Review and save");
         window.wait();
         window.expect("This cannot be saved as it is");
         window.expect_part("changed on disk since it was read");
         assert!(!window.shows("Save 1 change"));
+        assert_eq!(world.everything(), before);
     }
 
     /// The edits that a file of the catalogue has no place for, and that this
@@ -1612,7 +1641,6 @@ mod closing {
     use eframe::egui::ViewportCommand::Close;
 
     const ASKED: &str = "Close Alloy?";
-    const FILE: &str = "craftsperson/isolate-functional-core";
 
     fn edited(world: &World) -> Window {
         let mut window = world.window();
@@ -1635,7 +1663,7 @@ mod closing {
     #[test]
     fn unsaved_changes_are_asked_about_and_can_be_kept() {
         let world = World::new();
-        let before = world.records();
+        let before = world.everything();
         let mut window = edited(&world);
         assert!(!window.close());
         window.expect(ASKED);
@@ -1651,24 +1679,24 @@ mod closing {
         window.click("Close without saving");
         assert!(window.told_to(&Close));
         assert!(window.close());
-        assert_eq!(world.records(), before);
+        assert_eq!(world.everything(), before);
     }
 
     #[test]
     fn saving_comes_before_closing() {
         let world = World::new();
-        let before = world.records();
+        let (before, records) = (world.everything(), world.records());
         let mut window = edited(&world);
         window.close();
         window.click("Save and close");
         // The worker has not saved yet, so the window waits for it.
         assert!(!window.told_to(&Close));
         assert!(!window.close());
-        assert_eq!(world.records(), before);
+        assert_eq!(world.everything(), before);
         window.wait();
         assert!(window.told_to(&Close));
         assert!(window.close());
-        assert_ne!(world.records(), before);
+        assert_ne!(world.records(), records);
     }
 
     #[test]
@@ -1676,7 +1704,8 @@ mod closing {
         let world = World::new();
         let mut window = edited(&world);
         window.close();
-        std::fs::write(world.record_file("intents.ttl"), "# Theirs.\n").unwrap();
+        world.put(world.record_file("intents.ttl"), "# Theirs.\n");
+        let before = world.everything();
         window.click("Save and close");
         window.wait();
         assert!(!window.told_to(&Close));
@@ -1687,6 +1716,7 @@ mod closing {
         window.wait();
         window.expect("This cannot be saved as it is");
         assert!(!window.shows("Save and close"));
+        assert_eq!(world.everything(), before);
     }
 
     #[test]
@@ -1706,7 +1736,7 @@ mod closing {
         const TYPING: &str =
             "What you are typing is not part of a change yet, and is lost when you close.";
         let world = World::new();
-        let before = world.intent(FILE);
+        let before = world.everything();
         let mut window = world.window();
         window.open_intent(GENERAL);
         window.click("Add evidence");
@@ -1718,7 +1748,7 @@ mod closing {
         window.expect("Add the evidence");
         window.click("Cancel");
         assert!(window.close());
-        assert_eq!(world.intent(FILE), before);
+        assert_eq!(world.everything(), before);
     }
 
     #[test]

@@ -431,7 +431,8 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   ```
 - Tests never write to `tests/fixtures/`. The fixtures in memory are a test's own to
   change. A test on disk copies what it changes to a temporary folder. A new fixture file
-  also goes in the list `common::FIXTURES`.
+  also goes in the list `FIXTURES` in `tests/common/fixtures.rs`, which the tests of
+  `apps/desktop/` use too.
 - After a change to how records are written, try every edit on every record of a real
   catalogue. The test makes its own copy and changes nothing in the folder you name:
 

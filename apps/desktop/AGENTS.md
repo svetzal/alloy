@@ -18,16 +18,18 @@ egui. `README.md` says what it does for its user. Keep it true when you change t
 
 | Path | What it holds |
 | --- | --- |
-| `src/main.rs` | The options |
-| `src/lib.rs` | What opens the catalogue and the codebase, and the window |
+| `src/main.rs` | Starts the app on `ThisComputer`. Nothing else names it |
+| `src/cli.rs` | The options and the help (`Cli`) |
+| `src/lib.rs` | What opens the catalogue and the codebase (`opener`), which refuses to start without a catalogue, and the window (`run`) |
 | `src/app.rs` | The state of the window, and what each action does to it |
 | `src/worker.rs` | The thread that reads and saves, and the messages to and from it |
 | `src/foundations.rs`, `atoms.rs`, `molecules.rs`, `organisms.rs`, `templates.rs`, `layouts.rs` | The parts of the screen, from colours up to the frame of a page |
 | `src/pages/` | The pages, the dialogs and the bar of unsaved changes |
 | `tests/window.rs` | What the window does, used as a person uses it |
-| `tests/start.rs` | What it opens for the folder it is started in, and how it refuses to start |
-| `tests/screens.rs` | The window as PNG files |
-| `tests/common/` | A catalogue and a codebase on disk, and the window on them |
+| `tests/start.rs` | What it opens for the folder it is started in and for its options, and how it refuses to start |
+| `tests/program.rs` | The program itself, and the window on a real disk with git. It runs only on purpose |
+| `tests/screens.rs` | The window as PNG files. It runs only on purpose |
+| `tests/common/` | A catalogue and a codebase on a computer in memory (`World`), and the window on them (`Window`) |
 
 ## Rules
 
@@ -49,6 +51,8 @@ egui. `README.md` says what it does for its user. Keep it true when you change t
   saved is known before the person asks to save. Name the catalogue and the codebase apart, and
   say that both still need a commit. The app runs no git command that writes.
 - **Reading and saving go through the worker.** Drawing never touches a file or git.
+- **Files, git, the current folder and the time come from the `Computer`** that `main`
+  passes to `run`. There is no default that a caller does not see.
 - **Never drop unsaved changes without being told to.** Closing asks first, and so do
   the keys that quit. The page is disabled while
   the worker is busy, because its answer takes the place of what is shown. "Read
@@ -64,9 +68,25 @@ egui. `README.md` says what it does for its user. Keep it true when you change t
 - The tests play the worker in their own thread, with `Worker::catch_up`. They use the
   window by what is written on it, and look for the outcome on screen and in the
   files of the catalogue and the codebase. Do not reach into the state of the app.
+- **No test that runs by default does I/O.** Use `World` in `tests/common/`: put files
+  in it, commit the catalogue, go to a folder. To show that something was refused or only
+  planned, compare `World::everything` before and after.
+- Let the window come to rest with `Window::settle`, not with `Harness::run`, which looks
+  on disk for the settings of `egui_kittest`. For the same reason the feature `snapshot` of
+  that crate stays off.
 - They need no GPU and no display, and no package on Linux. Keep it so: check a new
   feature of `eframe` against that.
-- They copy the fixtures of `crates/alloy-graph/` to a temporary folder.
+- The fixtures are those of `crates/alloy-graph/`, from the list in its
+  `tests/common/fixtures.rs`. A new fixture file goes in that list. An ignored test in
+  `tests/files.rs` there compares the list with the folder.
+- **What only the program, git or a disk can show is in `tests/program.rs`.** Each test
+  there is marked `#[ignore = "integration: <what it needs>"]`, and what it decides is also
+  tested in memory. The gates do not run them. Run them after a change to `src/main.rs`,
+  `src/cli.rs` or `src/lib.rs`, or to `ThisComputer` in `crates/alloy-workbench/`:
+
+  ```bash
+  cargo test -p alloy-desktop --test program -- --ignored
+  ```
 
 Look at the screens after a change to what is drawn. This needs a GPU:
 
