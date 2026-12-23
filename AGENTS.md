@@ -197,11 +197,21 @@ app's `AGENTS.md`.
 This codebase has adopted these intents. Keep to them in every change.
 
 - Put gateway traits at effect boundaries. Wrap third-party effects in gateway traits and keep concrete gateway structs thin.
+- Keep product intent out of agent instructions. Use AGENTS.md for instructions about how to work in the repository—workflow, quality gates, safety constraints, conventions, and navigation—not for what the product does or should become. Keep product behavior, contracts, roadmap, and architecture in product-owned documents and executable specifications, with pointers from agent guidance when discovery help is needed.
+- Load task-specific guidance on demand. Put reusable task-triggered procedures in skills, keep tool contracts with their tool descriptions, place supporting detail in skill references, and let AGENTS.md contain only durable repository-wide rules plus concise routing cues.
+- Match context binding to change rate. Bind stable, broadly applicable constraints most strongly; activate reusable task-specific procedures only when relevant; keep evolving product material in authoritative referenced artifacts; and supply ephemeral intent in the current task. The faster material changes, the more loosely and selectively it should be bound to agent context.
+- Preserve the minimum supported Rust version. Detect package.rust-version, preserve it during ordinary work, recommend declaring it when absent, and require authorization before raising it.
+- Audit dependency vulnerabilities and policy. Run cargo audit and cargo deny check as the minimum dependency-security and policy baseline.
+- Centralize dependency versions across workspaces. Declare versions in workspace.dependencies and have members opt in with dep.workspace = true.
+- Keep code units cohesive. Give each code unit one cohesive responsibility and split it when its reasons to change diverge. Take a function much past twenty lines, or a boolean parameter that switches behavior, as a prompt to look for a split.
 - Compile public documentation as a quality gate. Run cargo doc --no-deps as an independent documentation build gate.
 - Centralize a curated lint policy. Declare lint policy in Cargo.toml through lints and workspace.lints and curate groups instead of enabling clippy::restriction wholesale.
+- Run a complete default Rust quality gate. Default to cargo fmt --check, Clippy with denied warnings, cargo test, cargo doc, cargo llvm-cov, cargo audit, and cargo deny check.
+- Aggregate errors only at application boundaries. Preserve context through core layers and aggregate errors only at an application or process boundary.
 - Use Result for recoverable library failures. Return Result<T, E> for recoverable failures and do not stop the process for them outside tests. Where the code cannot fail, write expect or unreachable with a message that states why, such as "non-empty, checked above".
 - Cover edge cases and failure paths. Identify meaningful boundaries and failure modes and specify their observable outcomes with focused tests. Where behavior depends on state, cover the transitions between states too.
 - Prefer fakes and mock only boundaries. Prefer in-memory fakes; when mocking is necessary, mock only gateway traits after wrapping third-party crates.
+- Prioritize coverage of critical business paths. Use LLVM-based coverage, target high coverage of business logic, and justify uncovered critical paths.
 - Test observable behavior, not implementation. Drive the system through public or domain boundaries and assert outcomes visible to its consumers.
 - Use purpose-specific Rust test layers. Use inline unit tests for pure logic, tests/*.rs for wiring and cross-module behavior, and a doctest on every public function of a library to show how to call it. Mark an example no_run where it would do I/O. No test that cargo test runs by default does I/O, in src or in tests/. A test that needs a real tool, process or file system is in tests/*.rs, carries #[ignore = "integration: <what it needs>"], and runs on purpose with cargo test -- --ignored, never in the gates.
 
