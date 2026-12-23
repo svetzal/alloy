@@ -587,7 +587,8 @@ impl From<StandingKind> for StandingState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StandingGroup {
     /// The intent changed since it was checked, not held, drifted, held but
-    /// not recorded, could not tell, or checked with older check code.
+    /// not recorded, could not tell, or checked with older check code. A check
+    /// with older code that found that the intent does not apply is here too.
     NeedsAttention,
     /// Adopted and held.
     Held,
@@ -595,7 +596,7 @@ pub enum StandingGroup {
     Planned,
     /// Declined or deferred.
     SetAside,
-    /// Does not apply.
+    /// Does not apply, by the check code of now or by the word of a person.
     DoesNotApply,
 }
 
@@ -736,6 +737,11 @@ impl Standing {
 
     /// The group the codebase page puts it in.
     ///
+    /// What a tool found with older check code needs attention, whether it was
+    /// that the intent is held or that it does not apply. When a person said that
+    /// it does not apply, no check code stands behind that, and a run of every
+    /// check leaves the intent out. So it stays with what does not apply.
+    ///
     /// ```
     /// # use alloy_graph::domain::{CodebaseView, StandingGroup};
     /// # fn example(codebase: &CodebaseView) {
@@ -759,6 +765,9 @@ impl Standing {
             StandingKind::Held => StandingGroup::Held,
             StandingKind::NotObserved | StandingKind::NoRecord => StandingGroup::Planned,
             StandingKind::Deferred | StandingKind::Declined => StandingGroup::SetAside,
+            StandingKind::DoesNotApply if self.stale && self.left_out().is_none() => {
+                StandingGroup::NeedsAttention
+            }
             StandingKind::DoesNotApply => StandingGroup::DoesNotApply,
         }
     }

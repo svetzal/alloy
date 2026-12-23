@@ -702,7 +702,9 @@ Each intent has:
 `does_not_apply`.
 
 `status` gives `codebase`, `catalogue`, `intents` and `no_record`. There, `group`
-is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`.
+is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`. What a
+tool found held or not to apply with older check code is in `needs_attention`. What a
+person said does not apply stays in `does_not_apply`.
 `no_record` is the whole list with or without `--all`, and `null` when it is not
 known what the codebase is written in.
 `show` gives one `intent` with its reasons, its `evidence` and the `settings` of

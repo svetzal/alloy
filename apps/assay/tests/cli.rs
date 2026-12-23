@@ -1352,6 +1352,31 @@ fn a_new_pack_makes_earlier_checks_older_and_changes_no_intent() {
 }
 
 #[test]
+fn what_an_older_check_found_not_to_apply_is_listed_with_what_needs_attention() {
+    let world = World::described();
+    world.ok(&["check", "never-applies", "--apply"]);
+    let group = |world: &World| {
+        entry(&world.json(&["status"]).1, "team/rust/never-applies")["group"].clone()
+    };
+    assert_eq!(group(&world), "does_not_apply");
+    assert!(world.ok(&["status"]).contains("\nDoes not apply here (1)\n"));
+
+    world.write_pack("ruby", "intent = \"team/general\"\nrun = \"checks/fail.sh\"\n");
+    assert_eq!(group(&world), "needs_attention");
+    let text = world.ok(&["status"]);
+    assert!(text.contains("\nNeeds attention (1)\n"), "{text}");
+    assert!(
+        text.contains("Does not apply to this codebase. Checked with older check code.\n"),
+        "{text}"
+    );
+    assert!(!text.contains("Does not apply here"), "{text}");
+
+    // The next run looks again.
+    world.ok(&["check", "never-applies", "--apply"]);
+    assert_eq!(group(&world), "does_not_apply");
+}
+
+#[test]
 fn every_check_that_a_pack_has_of_an_intent_runs() {
     let world = World::described();
     let found = |second: &str| {

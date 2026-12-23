@@ -545,6 +545,45 @@ fn a_check_against_an_older_atlas_makes_a_held_intent_need_attention() {
     assert_eq!(stale.group(), StandingGroup::NeedsAttention);
 }
 
+#[test]
+fn a_tools_word_that_an_intent_does_not_apply_needs_attention_once_the_check_code_changed() {
+    let observation = |atlas: &str, how: &str| {
+        format!(
+            "observation:a a o:Observation ; o:of intent:craftsperson.isolate-functional-core ;
+               o:inCodebase codebase:sample ; o:found o:doesNotApply ; {how}
+               o:atAtlasRevision '{atlas}' ;
+               o:observedAt '2026-12-02T10:00:00Z'^^xsd:dateTime ."
+        )
+    };
+    let attention = |world: &World| world.model().codebase().unwrap().needs_attention().count();
+    const TOOL: &str = "o:method o:toolRun ;";
+
+    let world = World::records(&observation("abc123", TOOL));
+    let current = world.standing(&general());
+    assert_eq!((current.kind, current.stale), (StandingKind::DoesNotApply, false));
+    assert_eq!(current.group(), StandingGroup::DoesNotApply);
+    assert_eq!(attention(&world), 0);
+
+    let world = World::records(&observation("older999", TOOL));
+    let stale = world.standing(&general());
+    assert_eq!((stale.kind, stale.stale), (StandingKind::DoesNotApply, true));
+    assert_eq!(stale.group(), StandingGroup::NeedsAttention);
+    assert_eq!(stale.sentence(), "Does not apply to this codebase.");
+    assert!(stale.needs_recheck());
+    assert_eq!(stale.left_out(), None);
+    assert_eq!(attention(&world), 1);
+
+    // No check code stands behind the word of a person, and no run looks again.
+    for how in ["o:method o:review ;", ""] {
+        let world = World::records(&observation("older999", how));
+        let said = world.standing(&general());
+        assert_eq!(said.kind, StandingKind::DoesNotApply, "{how}");
+        assert_eq!(said.group(), StandingGroup::DoesNotApply, "{how}");
+        assert_eq!(said.left_out(), Some(LeftOut::DoesNotApply), "{how}");
+        assert_eq!(attention(&world), 0, "{how}");
+    }
+}
+
 /// An adopted intent with one check that found it held, the check stating
 /// the given pointers.
 fn checked(pointers: &str) -> String {
