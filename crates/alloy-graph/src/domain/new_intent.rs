@@ -3,7 +3,7 @@
 //! The name of an intent is the place of its file: the collection, the folder
 //! of its ecosystem when it has one, and a name of its own. The names of its
 //! parts follow from that, as they do for an intent that was read.
-use super::{DomainModel, GENERAL, Status, T, ecosystem_of_key};
+use super::{DomainModel, GENERAL, Status, T, folders_of_key};
 use crate::{
     error::Error,
     projection,
@@ -130,29 +130,44 @@ impl DomainModel {
     /// The key of an intent of this name, in the folder where the collection
     /// keeps the intents of the ecosystem.
     ///
-    /// ```
-    /// use alloy_graph::{DomainModel, domain::GENERAL};
+    /// That is the folder with the name of the ecosystem, also when it is
+    /// nested in another one or holds only nested ones. When there are several,
+    /// it is the least nested, and of those the first in order of name. When
+    /// there is none, it is a new folder right in the collection.
     ///
-    /// let model = DomainModel::default();
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, domain::GENERAL, vocab::{self, Kind}};
+    ///
+    /// let there = vocab::instance(Kind::Intent, &["team/elixir/phoenix/use-streams"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(there, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// assert_eq!(model.key_for("team", "elixir", "say-why"), "team/elixir/say-why");
+    /// assert_eq!(model.key_for("team", "phoenix", "say-why"), "team/elixir/phoenix/say-why");
+    ///
+    /// // The collection has nothing for Rust yet.
     /// assert_eq!(model.key_for("team", "rust", "say-why"), "team/rust/say-why");
     ///
     /// // A general intent is right in the folder of its collection.
     /// assert_eq!(model.key_for("team", GENERAL, "say-why"), "team/say-why");
+    /// # Ok::<(), alloy_graph::Error>(())
     /// ```
     pub fn key_for(&self, collection: &str, ecosystem: &str, name: &str) -> String {
+        if ecosystem == GENERAL || ecosystem.is_empty() {
+            return format!("{collection}/{name}");
+        }
         let folder = self
             .shared_keys()
-            .map(|(_, key)| parted(&key).0.to_owned())
-            .filter(|folder| folder.split('/').next() == Some(collection))
-            .find(|folder| ecosystem_of_key(&format!("{folder}/{name}")) == ecosystem)
-            .unwrap_or_else(|| {
-                if ecosystem == GENERAL || ecosystem.is_empty() {
-                    collection.to_owned()
-                } else {
-                    format!("{collection}/{ecosystem}")
-                }
-            });
-        format!("{folder}/{name}")
+            .filter(|(_, key)| key.split('/').next() == Some(collection))
+            .filter_map(|(_, key)| {
+                let folders = folders_of_key(&key);
+                let depth = folders.iter().position(|folder| *folder == ecosystem)?;
+                Some((depth, folders[..=depth].join("/")))
+            })
+            .min()
+            .map_or_else(|| ecosystem.to_owned(), |(_, folder)| folder);
+        format!("{collection}/{folder}/{name}")
     }
 
     /// An id for a new intent, made as most of its neighbours make theirs:
@@ -246,6 +261,7 @@ impl DomainModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Draft, Statement, model::Literal};
 
     #[test]
     fn a_name_is_the_words_of_the_title() {
@@ -257,5 +273,67 @@ mod tests {
         ] {
             assert_eq!(proposed_name(title), name);
         }
+    }
+
+    /// A catalogue with these intents, each a key and a title.
+    fn catalogue(intents: &[(&str, &str)]) -> DomainModel {
+        let mut draft = Draft::default();
+        for (key, title) in intents {
+            let intent = vocab::instance(Kind::Intent, &[key]);
+            for statement in [
+                Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent")),
+                Statement::new(intent, vocab::dcterms("title"), Literal::from(*title)),
+            ] {
+                draft.stage_add(statement.expect("the names are valid IRIs"));
+            }
+        }
+        DomainModel::default().with_draft(&draft)
+    }
+
+    #[test]
+    fn a_new_intent_goes_in_the_folder_of_the_ecosystem_itself_whatever_the_titles() {
+        for (nested, own) in [("A", "B"), ("B", "A")] {
+            let model = catalogue(&[("team/elixir/phoenix/a", nested), ("team/elixir/b", own)]);
+            for (ecosystem, key) in [
+                ("elixir", "team/elixir/x"),
+                ("phoenix", "team/elixir/phoenix/x"),
+                ("rust", "team/rust/x"),
+                (GENERAL, "team/x"),
+                ("", "team/x"),
+            ] {
+                assert_eq!(model.key_for("team", ecosystem, "x"), key, "{ecosystem}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_that_holds_only_a_nested_one_is_still_the_folder_of_its_ecosystem() {
+        let model = catalogue(&[
+            ("team/elixir/phoenix/live/a", "A"),
+            ("team/beam/otp/elixir/b", "B"),
+        ]);
+        assert_eq!(model.key_for("team", "elixir", "x"), "team/elixir/x");
+        assert_eq!(model.key_for("team", "phoenix", "x"), "team/elixir/phoenix/x");
+    }
+
+    #[test]
+    fn of_two_folders_the_least_nested_wins_and_then_the_first_by_name() {
+        for (one, other) in [("A", "B"), ("B", "A")] {
+            let model = catalogue(&[
+                ("team/python/web/a", one),
+                ("team/elixir/web/a", other),
+                ("team/elixir/phoenix/web/a", "C"),
+                ("team/beam/gleam/lustre/a", one),
+                ("team/javascript/lustre/a", other),
+            ]);
+            assert_eq!(model.key_for("team", "web", "x"), "team/elixir/web/x");
+            assert_eq!(model.key_for("team", "lustre", "x"), "team/javascript/lustre/x");
+        }
+    }
+
+    #[test]
+    fn the_folders_of_another_collection_do_not_count() {
+        let model = catalogue(&[("team/elixir/phoenix/a", "A")]);
+        assert_eq!(model.key_for("safety", "phoenix", "x"), "safety/phoenix/x");
     }
 }
