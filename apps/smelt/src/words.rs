@@ -70,8 +70,10 @@ pub fn section(guidance: &Guidance, details: &str, command: &str) -> Option<Stri
         blocks.push(format!("Decided against, so do not bring in: {}.", names.join("; ")));
     }
     let pointer = if only_names {
+        // Agents pick intents by what a change touches. Without the sentence on
+        // every change they pass over the checks to run.
         format!(
-            "A name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `{details}` by its name, and read that part. It has what to do, the reasons, the costs and how the intent is judged."
+            "A name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `{details}` by its name, and read that part. Some apply to every change, whatever it touches, such as those about checks to run and about finishing the work. Read those parts too. Each part has what to do, the reasons, the costs and how the intent is judged."
         )
     } else {
         format!(
@@ -329,7 +331,7 @@ mod tests {
         );
         assert!(
             text.ends_with(
-                "\n\nDecided against, so do not bring in: Trace it all.\n\nA name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `details.md` by its name, and read that part. It has what to do, the reasons, the costs and how the intent is judged.\n<!-- smelt:end -->"
+                "\n\nDecided against, so do not bring in: Trace it all.\n\nA name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `details.md` by its name, and read that part. Some apply to every change, whatever it touches, such as those about checks to run and about finishing the work. Read those parts too. Each part has what to do, the reasons, the costs and how the intent is judged.\n<!-- smelt:end -->"
             ),
             "{text}"
         );
