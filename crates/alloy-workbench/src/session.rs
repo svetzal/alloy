@@ -356,7 +356,8 @@ impl Session {
 /// What to do when a codebase has no records.
 pub const NO_RECORDS: &str = "this codebase has no records yet. Describe it first, such as: assay init --name \"Rate card\" --description \"Works out what a shipment costs.\" --apply";
 
-const NO_CODEBASE: &str = "no codebase is open";
+/// What to do when only a catalogue was read. Every front end takes this option.
+const NO_CODEBASE: &str = "no codebase is open. Start again with --repo DIR to open one";
 
 /// Read a catalogue, a codebase or both. Records that cannot be read are an error.
 fn build(
@@ -422,9 +423,12 @@ pub fn records_alone(root: &Path, computer: &dyn Computer) -> Result<(GraphStore
 ///     Ok(format!("How intents stand in {}", codebase(model)?.title))
 /// }
 ///
-/// // A model of a catalogue alone has no codebase, and that is an error.
+/// // A model of a catalogue alone has no codebase. The error says how to open one.
 /// let error = heading(&DomainModel::default()).unwrap_err();
-/// assert_eq!(error.to_string(), "no codebase is open");
+/// assert_eq!(
+///     error.to_string(),
+///     "no codebase is open. Start again with --repo DIR to open one"
+/// );
 /// ```
 pub fn codebase(model: &DomainModel) -> Result<&CodebaseView> {
     model.codebase().ok_or_else(|| anyhow!(NO_CODEBASE))
