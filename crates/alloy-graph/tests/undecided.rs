@@ -9,7 +9,7 @@ mod common;
 use alloy_graph::{
     DomainModel, Draft, GraphStore, Inputs,
     domain::{
-        Decision, Outcome, StandingKind, Undecided,
+        Decision, LeftOut, Outcome, StandingKind, Undecided,
         check::{Report, Verdict, draft},
         commands::{Command, stage},
     },
@@ -238,6 +238,76 @@ fn an_intent_that_should_no_longer_guide_work_is_for_no_codebase() {
             .collect();
         assert_eq!(without, expected, "{status}");
     }
+}
+
+#[test]
+fn a_run_of_every_check_leaves_out_what_should_no_longer_guide_work_unless_it_is_adopted() {
+    for status in ["deprecated", "contradicted", "superseded", "active", "odd"] {
+        let record = format!("status = \"{status}\"\n{CHECKED}");
+        let world = World::new(&[
+            ("team/adopted", &record),
+            ("team/declined", &record),
+            ("team/deferred", &record),
+            ("team/found", &record),
+            ("team/new", &record),
+            ("team/no-bearing", &record),
+        ]);
+        world.decide("team/adopted", Decision::Adopted);
+        world.decide("team/declined", Decision::Declined);
+        world.decide("team/deferred", Decision::Deferred);
+        world.see("team/no-bearing", Outcome::DoesNotApply);
+        world.check(&[common::found(
+            "team/found",
+            Verdict::Held,
+            serde_json::json!({}),
+        )]);
+        let model = world.model();
+        let left_out = |key: &str| model.left_out(&vocab::instance(Kind::Intent, &[key]));
+        let retired = (!matches!(status, "active" | "odd")).then_some(LeftOut::Retired);
+        for (key, why) in [
+            ("team/adopted", None),
+            ("team/declined", Some(LeftOut::Declined)),
+            ("team/deferred", Some(LeftOut::Deferred)),
+            ("team/found", retired),
+            ("team/new", retired),
+            ("team/no-bearing", Some(LeftOut::DoesNotApply)),
+        ] {
+            assert_eq!(left_out(key), why, "{key}, {status}");
+        }
+        // Nobody adopts it either without naming it.
+        let held: Vec<String> = model
+            .held_undecided()
+            .map(|standing| vocab::key(&standing.intent, Kind::Intent).unwrap())
+            .collect();
+        let both = if retired.is_some() {
+            (vec![], vec![])
+        } else {
+            (vec!["team/found"], vec!["team/found", "team/new"])
+        };
+        assert_eq!((held, world.keys()), (owned(&both.0), owned(&both.1)), "{status}");
+    }
+}
+
+fn owned(keys: &[&str]) -> Vec<String> {
+    keys.iter().map(|key| (*key).to_owned()).collect()
+}
+
+#[test]
+fn with_no_codebase_open_only_the_status_of_an_intent_leaves_it_out() {
+    let files = MemoryFiles::new([
+        ("/world/atlas/intents/team/a.toml", "title = \"A\""),
+        ("/world/atlas/intents/team/b.toml", "title = \"B\"\nstatus = \"deprecated\""),
+    ]);
+    let inputs = Inputs {
+        atlas: Some("/world/atlas".into()),
+        editable: false,
+        repository: None,
+    };
+    let model = GraphStore::build(&inputs, environment_on(&files)).unwrap().domain().unwrap();
+    let left_out = |key: &str| model.left_out(&vocab::instance(Kind::Intent, &[key]));
+    assert_eq!(left_out("team/a"), None);
+    assert_eq!(left_out("team/b"), Some(LeftOut::Retired));
+    assert_eq!(model.held_undecided().count(), 0);
 }
 
 #[test]

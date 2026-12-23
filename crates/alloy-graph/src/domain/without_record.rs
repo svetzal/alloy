@@ -6,8 +6,12 @@
 //! It is worked out from the model and the projects of the codebase, and
 //! never stored.
 //!
-//! The intents that nobody decided about are here too, whatever was found.
-use super::{DomainModel, EvidenceView, IntentRow, LeftOut, Status, T, intent_key};
+//! The intents that nobody decided about are here too, whatever was found, and so
+//! is which intents a run of every check leaves out.
+use super::{
+    Decision, DomainModel, EvidenceView, IntentRow, LeftOut, Standing, StandingKind, Status, T,
+    intent_key,
+};
 use crate::ecosystems::{self, Project};
 use oxigraph::model::NamedNode;
 use std::collections::{BTreeSet, HashSet};
@@ -154,6 +158,68 @@ impl DomainModel {
         status.is_none_or(Status::guides_work)
     }
 
+    /// Why a run of every check leaves an intent out, when it does.
+    ///
+    /// It is what was recorded here, as [`Standing::left_out`] says, or else that
+    /// the status of the intent says that it should no longer guide work. An
+    /// intent that this codebase adopted is checked whatever its status is.
+    /// Nothing need be recorded about the intent.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// use alloy_graph::{domain::LeftOut, model::Literal};
+    ///
+    /// let [active, old] = ["team/say-why", "team/say-how"]
+    ///     .map(|key| vocab::instance(Kind::Intent, &[key]));
+    /// let mut draft = Draft::default();
+    /// for (intent, status) in [(&active, "active"), (&old, "deprecated")] {
+    ///     draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    ///     let status = Literal::from(status);
+    ///     draft.stage_add(Statement::new(intent.clone(), vocab::i("status"), status)?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// assert_eq!(model.left_out(&active), None);
+    /// assert_eq!(model.left_out(&old), Some(LeftOut::Retired));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
+    pub fn left_out(&self, intent: &NamedNode) -> Option<LeftOut> {
+        let standing = self.standing(intent);
+        let adopted = standing
+            .as_ref()
+            .is_some_and(|standing| standing.stance == Some(Decision::Adopted));
+        let retired = !adopted && !self.guides_work(intent);
+        standing
+            .and_then(|standing| standing.left_out())
+            .or_else(|| retired.then_some(LeftOut::Retired))
+    }
+
+    /// Every standing of an intent that the latest check found held and that
+    /// nobody decided about, in the order of the codebase's standings. An intent
+    /// whose status says that it should no longer guide work is not here, as in
+    /// [`Self::undecided`]: nobody is asked to adopt it.
+    ///
+    /// ```
+    /// # use alloy_graph::DomainModel;
+    /// # fn example(model: &DomainModel) {
+    /// for standing in model.held_undecided() {
+    ///     println!("Held, and nobody decided about it: {}", standing.title);
+    /// }
+    /// # }
+    /// // With no codebase open, nothing was found held.
+    /// # let none = alloy_graph::DomainModel::default();
+    /// # example(&none);
+    /// # assert_eq!(none.held_undecided().count(), 0);
+    /// ```
+    pub fn held_undecided(&self) -> impl Iterator<Item = &Standing> {
+        self.codebase()
+            .into_iter()
+            .flat_map(|codebase| &codebase.standings)
+            .filter(|standing| {
+                standing.kind == StandingKind::HeldUnrecorded && self.guides_work(&standing.intent)
+            })
+    }
+
     /// True when the catalogue has a check of an intent for one of these
     /// ecosystems.
     fn has_check(&self, intent: &NamedNode, ecosystems: &BTreeSet<String>) -> bool {
@@ -217,8 +283,8 @@ impl DomainModel {
     /// sits, because a run of every check runs that check too.
     ///
     /// An intent whose status says that it should no longer guide work is not
-    /// listed, also when it has a check. Nothing is missing when nobody decides
-    /// about it.
+    /// listed, also when it has a check. A run of every check leaves it out, and
+    /// nothing is missing when nobody decides about it.
     ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
@@ -302,7 +368,8 @@ impl DomainModel {
     /// Every intent for a codebase with these projects that nobody decided
     /// about, by category and then title. What a check found is not a decision,
     /// so an intent is here whatever a check found. One that a person said does
-    /// not apply here is not.
+    /// not apply here is not, and neither is one whose status says that it should
+    /// no longer guide work.
     ///
     /// A general intent with a check for one of the ecosystems is here even when
     /// another stands for it, as in [`Self::without_record`]: that check runs, and
@@ -361,11 +428,9 @@ impl DomainModel {
         let mut found: Vec<(&IntentRow, bool)> = self
             .intent_rows
             .iter()
-            .filter(|row| !settled.contains(&row.iri))
+            .filter(|row| !settled.contains(&row.iri) && self.guides_work(&row.iri))
             .map(|row| (row, self.has_check(&row.iri, &ecosystems)))
-            .filter(|(row, has_check)| {
-                for_it.contains(&row.iri) || (*has_check && self.guides_work(&row.iri))
-            })
+            .filter(|(row, has_check)| *has_check || for_it.contains(&row.iri))
             .collect();
         found.sort_by_cached_key(|(row, _)| place(row));
         found

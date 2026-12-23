@@ -43,6 +43,8 @@ smelt write --apply                       # guidance for coding agents
 `--all` takes every intent that is [for this codebase](#what-nothing-checks) and has
 no decision, whether it has a check or not. The plan lists them by category.
 
+- An intent with the status `deprecated`, `contradicted` or `superseded` is not taken,
+  and `--held` does not take one either. You can still adopt it by name.
 - What you adopted, declined or put off stays as it is. So does an intent that a
   person said does not apply. A check that found that an intent does not apply
   decided nothing, so that intent is adopted: a new project has no tests yet.
@@ -92,8 +94,9 @@ These options work with every command:
 The catalogue's `ecosystems.toml` says how to recognize each ecosystem. `check`
 runs every check for the ecosystems of the codebase, on each
 [project](#projects) that has them. It leaves out the intents that the codebase
-declined or put off, and those that a person said do not apply. An intent you name
-is always checked.
+declined or put off, and those that a person said do not apply. It also leaves out an
+intent that is retired: its status is `deprecated`, `contradicted` or `superseded`, and
+the codebase has not adopted it. An intent you name is always checked.
 
 The report starts with what matters most, each with its details:
 
@@ -110,7 +113,7 @@ The other intents are only counted. Then come the places that a person has to ju
 Nothing was found wrong in 8 adopted intents. 3 are held. For the other 5, a check can look for faults but cannot show that they are held.
 Nothing was found wrong in 14 undecided intents, and 4 of them are held. To see which, run `assay check --json`.
 2 intents do not apply here.
-Not checked: 1 declined, 1 put off.
+Not checked: 1 declined, 1 put off, 2 retired.
 
 For a person to judge (1)
   Bound every input
@@ -388,8 +391,8 @@ for it. With a project in Rust and another in Elixir, a general intent that only
 intent for Rust specializes is still listed, for the one in Elixir. An intent in a
 nested ecosystem, such as `craftsperson/elixir/phoenix/`, needs both ecosystems in
 one project. An intent with the status `deprecated`, `contradicted` or `superseded`
-is for no codebase, stands for nothing and is not in these lists. A check of one still
-runs, and what it finds is reported and recorded like the rest.
+is for no codebase, stands for nothing and is not in these lists. `check` runs a check of
+one only when the codebase has adopted it, or when you name it.
 
 ### Exit codes
 
@@ -679,7 +682,7 @@ that breaks a reader raises the version.
 | `projects` | Each project, with its `folder` (`.` for the root) and its `ecosystems`. Those that a project around it has are listed too, and their checks ran there |
 | `intents` | Each intent that was checked, with how it stands now |
 | `not_checked` | Each adopted intent that nothing here checks, with `why` |
-| `left_out` | `key`, `title` and `why`: `declined`, `deferred` or `does_not_apply` |
+| `left_out` | `key`, `title` and `why`: `declined`, `deferred`, `does_not_apply` or `retired`. Only intents with a check for this codebase are here |
 | `no_record` | Each intent for this codebase with no decision and nothing found, with `key`, `title`, `category` (or `null`) and `why`: `no_check` or `no_result` |
 | `applied`, `files` | Whether it wrote, and the record files it wrote or would write |
 | `exit_code` | The exit code |

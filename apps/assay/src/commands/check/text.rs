@@ -206,14 +206,15 @@ fn does_not_apply(entries: &[Entry]) -> Option<String> {
     }
 }
 
-/// How many intents a decision or a person's finding left out. They are this
-/// codebase's own decisions, so they are only counted.
+/// How many intents a decision, a person's finding or their own status left out.
+/// Each was settled by somebody, so they are only counted.
 fn not_checked(left_out: &[(NamedNode, LeftOut)]) -> Option<String> {
     let of = |why| left_out.iter().filter(|(_, other)| *other == why).count();
     let parts: Vec<String> = [
         (of(LeftOut::Declined), "declined"),
         (of(LeftOut::Deferred), "put off"),
         (of(LeftOut::DoesNotApply), "found by a person not to apply"),
+        (of(LeftOut::Retired), "retired"),
     ]
     .into_iter()
     .filter(|(number, _)| *number > 0)
@@ -445,10 +446,12 @@ mod tests {
             (intent("b"), LeftOut::Declined),
             (intent("c"), LeftOut::DoesNotApply),
             (intent("d"), LeftOut::Declined),
+            (intent("e"), LeftOut::Retired),
+            (intent("f"), LeftOut::Retired),
         ];
         assert_eq!(
             found(&several(1, Group::DoesNotApply), &left_out, false),
-            "\n1 intent does not apply here.\nNot checked: 2 declined, 1 put off, 1 found by a person not to apply.\n"
+            "\n1 intent does not apply here.\nNot checked: 2 declined, 1 put off, 1 found by a person not to apply, 2 retired.\n"
         );
         assert_eq!(
             found(&several(2, Group::DoesNotApply), &left_out[..1], false),

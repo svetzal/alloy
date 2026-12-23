@@ -539,19 +539,93 @@ fn a_check_with_no_result_recorded_is_said_until_one_is() {
     assert_eq!(no_record(&world.json(&["status"]).1), ["team/unchecked: no_check"]);
 }
 
+/// A record of an intent that has a check for Rust, with this status.
+fn checked_with_status(status: &str) -> String {
+    format!(
+        "status = \"{status}\"\nevidence = [{{ language = \"rust\", run = \"checks/pass.sh\" }}]"
+    )
+}
+
 #[test]
-fn an_intent_that_should_no_longer_guide_work_is_checked_and_not_missed() {
+fn an_intent_that_should_no_longer_guide_work_is_not_checked_unless_it_is_named_or_adopted() {
     let world = World::described();
     let missing = no_record(&world.json(&["status"]).1);
-    let evidence = "evidence = [{ language = \"rust\", run = \"checks/pass.sh\" }]";
-    world.teach(&[("team/old", &format!("status = \"deprecated\"\n{evidence}"))]);
+    let of_python =
+        "status = \"deprecated\"\nevidence = [{ language = \"python\", run = \"checks/pass.sh\" }]";
+    world.teach(&[
+        ("team/contradicted", &checked_with_status("contradicted")),
+        ("team/declined", &checked_with_status("deprecated")),
+        ("team/deferred", &checked_with_status("deprecated")),
+        ("team/deprecated", &checked_with_status("deprecated")),
+        ("team/rust/superseded", &checked_with_status("superseded")),
+        // Nothing here checks these, so they are not said to be left out.
+        ("team/of-python", of_python),
+        ("team/unchecked-too", "status = \"deprecated\""),
+    ]);
+    // Nothing is missing when nobody decides about one.
     assert_eq!(no_record(&world.json(&["status"]).1), missing);
+    world.ok(&[
+        "decline",
+        "team/declined",
+        "--reason",
+        "Not here.",
+        "--apply",
+    ]);
+    world.ok(&[
+        "defer",
+        "team/deferred",
+        "--reason",
+        "Next year.",
+        "--apply",
+    ]);
 
-    // Its check still runs, and what it finds is recorded.
     let (_, report) = world.json(&["check", "--apply"]);
-    assert_eq!(entry(&report, "team/old")["group"], "undecided_held");
-    let (_, status) = world.json(&["status"]);
-    assert_eq!(entry(&status, "team/old")["standing"], "held_undecided");
+    assert_eq!(
+        groups(&report, "left_out"),
+        [
+            "team/contradicted: retired",
+            "team/declined: declined",
+            "team/deferred: deferred",
+            "team/deprecated: retired",
+            "team/rust/superseded: retired",
+        ]
+    );
+    let looked_at = groups(&report, "intents");
+    assert!(!looked_at.iter().any(|one| one.contains("team/deprecated")), "{looked_at:?}");
+    assert!(!world.records().contains("deprecated"));
+    let text = world.ok(&["check"]);
+    assert!(text.contains("\nNot checked: 1 declined, 1 put off, 3 retired.\n"), "{text}");
+
+    // A person who names one asks for it.
+    let (_, report) = world.json(&["check", "team/deprecated"]);
+    assert_eq!(groups(&report, "intents"), ["team/deprecated: undecided_held"]);
+    // One that was adopted is a promise of this codebase.
+    world.ok(&["adopt", "team/deprecated", "--apply"]);
+    let (_, report) = world.json(&["check"]);
+    assert_eq!(entry(&report, "team/deprecated")["group"], "adopted_held");
+    assert_eq!(groups(&report, "left_out").len(), 4);
+}
+
+#[test]
+fn an_intent_that_should_no_longer_guide_work_is_adopted_only_by_name() {
+    let world = World::described();
+    world.teach(&[("team/old", &checked_with_status("active"))]);
+    world.ok(&["check", "team/old", "--apply"]);
+    let (_, report) = world.json(&["adopt", "--held"]);
+    assert_eq!(changed(&report), ["team/old"]);
+
+    world.teach(&[("team/old", &checked_with_status("superseded"))]);
+    let (_, report) = world.json(&["adopt", "--held"]);
+    assert_eq!(changed(&report), [""; 0]);
+    let text = world.ok(&["adopt", "--held"]);
+    assert_eq!(
+        text,
+        "There is nothing to adopt. No check found an intent held here that is not decided about and that should still guide work.\n"
+    );
+    let (_, report) = world.json(&["adopt", "--all"]);
+    assert_eq!(changed(&report), FOR_RUST);
+    let (_, report) = world.json(&["adopt", "team/old"]);
+    assert_eq!(changed(&report), ["team/old"]);
 }
 
 #[test]

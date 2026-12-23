@@ -126,7 +126,7 @@ fn why_no_check(model: &DomainModel, intent: &NamedNode) -> String {
 
 /// Choose the checks to run. With names, those and no others, whatever was
 /// decided about them. Without, every check for these projects apart from
-/// those of intents that how they stand leaves out.
+/// those of intents that [`DomainModel::left_out`] leaves out.
 pub fn select(model: &DomainModel, projects: &[Project], named: &[String]) -> Result<Selection> {
     let mut selection = Selection::default();
     if !named.is_empty() {
@@ -148,7 +148,7 @@ pub fn select(model: &DomainModel, projects: &[Project], named: &[String]) -> Re
         if checks.is_empty() {
             continue;
         }
-        match model.standing(&row.iri).and_then(|standing| standing.left_out()) {
+        match model.left_out(&row.iri) {
             Some(why) => selection.left_out.push((row.iri.clone(), why)),
             None => selection.checks.extend(checks),
         }

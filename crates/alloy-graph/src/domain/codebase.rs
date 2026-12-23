@@ -635,6 +635,9 @@ pub enum LeftOut {
     Deferred,
     /// A person looked and said that it has no bearing on the codebase.
     DoesNotApply,
+    /// Its status says that it should no longer guide work, and the codebase
+    /// did not adopt it.
+    Retired,
 }
 
 /// How one intent stands in the open codebase, with what that rests on.
@@ -771,18 +774,19 @@ impl Standing {
         }
     }
 
-    /// Why a run of every check leaves the intent out, when it does. What a
-    /// tool found is never a reason: the code a check had nothing to say about
-    /// can change, so the check runs again.
+    /// What was recorded here that makes a run of every check leave the intent
+    /// out, when something does. What a tool found is never a reason: the code a
+    /// check had nothing to say about can change, so the check runs again.
+    ///
+    /// A standing does not know the status of the intent, so this never gives
+    /// [`LeftOut::Retired`]. [`DomainModel::left_out`] is the whole answer, for
+    /// whoever chooses what to run.
     ///
     /// ```
-    /// # use alloy_graph::domain::{LeftOut, Standing};
+    /// # use alloy_graph::domain::Standing;
     /// # fn example(standing: &Standing) {
-    /// match standing.left_out() {
-    ///     Some(LeftOut::Declined) => println!("Skipped: decided against."),
-    ///     Some(LeftOut::Deferred) => println!("Skipped: put off for later."),
-    ///     Some(LeftOut::DoesNotApply) => println!("Skipped: a person said it does not apply."),
-    ///     None => println!("Checking {}", standing.title),
+    /// if standing.left_out().is_some() {
+    ///     println!("Somebody here settled {}", standing.title);
     /// }
     /// # }
     /// ```

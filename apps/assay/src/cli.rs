@@ -166,6 +166,10 @@ Without names, the report tells in full what is not held, what nothing checks an
 which checks gave no verdict. It counts the other intents, and then lists the places
 that only a person can judge. Name an intent, or add --json, to see everything.
 
+It leaves out what this codebase declined or put off, what a person said does not
+apply, and what is retired: deprecated, contradicted or superseded, and not adopted
+here. An intent that you name is always checked.
+
 Exit codes:
   0  no adopted intent was found not held, and each check of one gave a verdict
   1  an adopted intent is not held
@@ -197,11 +201,13 @@ pub struct AdoptArgs {
     /// The intents: full keys, or last parts that no other intent has
     #[arg(value_name = "INTENT", required_unless_present_any = ["held", "all"])]
     pub intents: Vec<String>,
-    /// Adopt every intent that a recorded check found held with no decision
+    /// Adopt every intent that a recorded check found held with no decision,
+    /// without those whose status says that they should no longer guide work
     #[arg(long)]
     pub held: bool,
     /// Adopt every intent for this codebase that has no decision, whether it
-    /// has a check or not. What was decided stays as it is
+    /// has a check or not. What was decided stays as it is, and one whose
+    /// status says that it should no longer guide work is not taken
     #[arg(long, conflicts_with_all = ["intents", "held"])]
     pub all: bool,
     /// Why it matters here. Recorded as something this codebase expects

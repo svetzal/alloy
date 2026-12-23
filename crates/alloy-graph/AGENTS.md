@@ -310,8 +310,11 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   `Report::joined` makes one of them, and has the rules for it. Give it all of them in
   one step. Never join them two at a time: what two signals come to does not say that
   they differed, or that a number was a map.
-- `Standing::left_out` says which intents a run of every check leaves out. What
-  a tool found is never a reason to leave an intent out.
+- `DomainModel::left_out` says which intents a run of every check leaves out, and why:
+  what was declined or put off, what a person said does not apply, and what its status
+  says should no longer guide work (`LeftOut::Retired`), unless the codebase adopted it.
+  What a tool found is never a reason. `Standing::left_out` knows only what was
+  recorded here and not the status, so do not choose what to run with it.
 - What a tool found with older check code needs attention (`Standing::group`), whether it
   found the intent held or found that it does not apply. The word of a person that an
   intent does not apply stays with what does not apply, whatever the check code is now.
@@ -358,11 +361,15 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   nor an observation: those that nothing checks, and those with a check and no
   recorded result. An intent with a check for the codebase is listed even when
   another stands for it, because a run of every check runs it. One whose status says
-  that it should no longer guide work is not listed, although `assay check` still runs
-  its check. The list is worked out when it is asked for. Do not store it.
+  that it should no longer guide work is not listed, because a run of every check leaves
+  it out. The list is worked out when it is asked for. Do not store it.
 - `DomainModel::undecided` lists the intents for a codebase that nobody decided
-  about, whatever a check found. It leaves out one that a person said does not apply.
-  `assay adopt --all` adopts these. A general intent that another stands for is
+  about, whatever a check found. It leaves out one that a person said does not apply,
+  and one whose status says that it should no longer guide work.
+  `assay adopt --all` adopts these. `DomainModel::held_undecided` lists those that a
+  check found held, by the same rule, and `assay adopt --held` adopts them. A front end
+  that offers to adopt many at once takes them from one of these two. A person who names
+  an intent can adopt it whatever its status is. A general intent that another stands for is
   among them when it has a check for the codebase, because that check runs.
 
 ### Whether a catalogue can be used

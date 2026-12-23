@@ -65,6 +65,7 @@ pub fn left_out(why: LeftOut) -> &'static str {
         LeftOut::Declined => "declined",
         LeftOut::Deferred => "deferred",
         LeftOut::DoesNotApply => "does_not_apply",
+        LeftOut::Retired => "retired",
     }
 }
 

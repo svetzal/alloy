@@ -7,7 +7,7 @@ use crate::{
 };
 use alloy_graph::{
     Error,
-    domain::{Decision, Standing, StandingKind, Undecided, commands::Command, humanise},
+    domain::{Decision, Standing, Undecided, commands::Command, humanise},
     ecosystems::Project,
 };
 use alloy_workbench::{Common, Edit, Names, Session, computer::Computer, key};
@@ -26,7 +26,8 @@ Next:
 pub struct Request<'a> {
     pub decision: Decision,
     pub intents: &'a [String],
-    /// Also every intent that was found held and is not decided about.
+    /// Also every intent that was found held and is not decided about, as
+    /// [`alloy_graph::DomainModel::held_undecided`] says.
     pub held: bool,
     /// Also every intent for this codebase that is not decided about.
     pub all: bool,
@@ -40,9 +41,8 @@ pub fn run(common: &Common, request: &Request<'_>, computer: &Arc<dyn Computer>)
     session.needs_records()?;
     let mut intents = Names::of(&session.model).find_all(request.intents)?;
     if request.held {
-        for standing in &session.codebase()?.standings {
-            if standing.kind == StandingKind::HeldUnrecorded && !intents.contains(&standing.intent)
-            {
+        for standing in session.model.held_undecided() {
+            if !intents.contains(&standing.intent) {
                 intents.push(standing.intent.clone());
             }
         }
@@ -189,7 +189,7 @@ fn text(
     };
     let mut text = String::new();
     if changed.is_empty() && unchanged.is_empty() {
-        return "No check found anything held here that is not decided about.\n".into();
+        return "There is nothing to adopt. No check found an intent held here that is not decided about and that should still guide work.\n".into();
     }
     if !changed.is_empty() {
         text.push_str(&format!(
