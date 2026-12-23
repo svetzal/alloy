@@ -38,6 +38,26 @@ pub struct Reading {
 impl Reading {
     /// Read the catalogue's files as they are on disk. `no_repo` leaves the
     /// codebase out.
+    ///
+    /// Use it for a window, which shows where it looked even when nothing could be
+    /// read. A command line uses [`Session::open`].
+    ///
+    /// ```no_run
+    /// use alloy_workbench::{Places, Reading};
+    ///
+    /// let places = Places {
+    ///     repo: None,
+    ///     catalogue: Some("catalogue".into()),
+    /// };
+    /// let reading = Reading::of_working_files(&places, true);
+    /// if let Some(folder) = &reading.folders.catalogue {
+    ///     println!("Catalogue: {}", folder.short);
+    /// }
+    /// match reading.session {
+    ///     Ok(session) => println!("{} intents", session.model.intent_rows().len()),
+    ///     Err(error) => println!("{error:#}"),
+    /// }
+    /// ```
     pub fn of_working_files(places: &Places, no_repo: bool) -> Self {
         let session = Session::open_working_files(places, no_repo);
         Self {
@@ -70,6 +90,21 @@ impl Session {
     }
 
     /// Read the codebase and the catalogue a command names.
+    ///
+    /// It reads the catalogue at `HEAD`, unless the options say otherwise.
+    ///
+    /// ```no_run
+    /// use alloy_workbench::{Answer, Common, Session};
+    /// use serde_json::json;
+    ///
+    /// /// A command that says what the codebase is called.
+    /// fn run(common: &Common) -> anyhow::Result<Answer> {
+    ///     let session = Session::open(common)?;
+    ///     let title = &session.codebase()?.title;
+    ///     let report = json!({"title": title});
+    ///     Ok(Answer::new(common.json, format!("{title}\n"), &report, session.notices()))
+    /// }
+    /// ```
     pub fn open(common: &Common) -> Result<Self> {
         let root = common.places.codebase()?;
         let checkout = common.places.checkout()?;
@@ -82,7 +117,24 @@ impl Session {
         Self::read(Some(root), catalogue)
     }
 
-    /// Read both again, as they are now.
+    /// Read both again. A catalogue that was opened at a commit is read at that same
+    /// commit, and everything else as it is now.
+    ///
+    /// Use it after something that takes long or that writes. A session does not see
+    /// changes to the files by itself.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::Session;
+    /// # fn check(before: &Session, run_the_checks: impl Fn()) -> anyhow::Result<()> {
+    /// run_the_checks();
+    /// let now = before.again()?;
+    /// // This has the commits, and a fingerprint of files that are not committed.
+    /// if now.model.context() != before.model.context() {
+    ///     println!("The codebase or the catalogue changed while the checks ran.");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn again(&self) -> Result<Self> {
         Self::read(self.root.clone(), self.catalogue.clone())
     }
@@ -106,16 +158,51 @@ impl Session {
     }
 
     /// The root of the codebase, in full.
+    ///
+    /// It is an error when the catalogue was read alone.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::{Session, author};
+    /// # fn decide(session: &Session) -> anyhow::Result<()> {
+    /// let by = author(session.root()?)?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn root(&self) -> Result<&Path> {
         self.root.as_deref().ok_or_else(|| anyhow!(NO_CODEBASE))
     }
 
     /// The codebase.
+    ///
+    /// It is an error when the catalogue was read alone.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::{Session, key};
+    /// # fn show(session: &Session) -> anyhow::Result<()> {
+    /// for standing in session.codebase()?.needs_attention() {
+    ///     println!("{}: {}", key(&standing.intent), standing.sentence());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn codebase(&self) -> Result<&CodebaseView> {
         codebase(&self.model)
     }
 
     /// Refuse to record anything about a codebase that is not described yet.
+    ///
+    /// Call it first in a command that records something. The error says how to
+    /// describe the codebase.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::{Common, Session};
+    /// # fn adopt(common: &Common) -> anyhow::Result<()> {
+    /// let session = Session::open(common)?;
+    /// session.needs_records()?;
+    /// // From here on, there is a codebase to record a decision about.
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn needs_records(&self) -> Result<()> {
         if self.codebase()?.declared {
             return Ok(());
@@ -125,11 +212,43 @@ impl Session {
 
     /// The projects of the codebase: the one its settings describe, or those the
     /// catalogue recognizes.
+    ///
+    /// It is an error when nothing says what the codebase is written in. A caller that
+    /// can go on without that looks for [`alloy_graph::Error::NotRecognized`].
+    ///
+    /// ```no_run
+    /// use alloy_graph::Error;
+    /// # use alloy_workbench::Session;
+    /// # fn show(session: &Session) -> anyhow::Result<()> {
+    /// let projects = match session.projects() {
+    ///     Ok(projects) => projects,
+    ///     Err(error) if matches!(error.downcast_ref(), Some(Error::NotRecognized(_))) => vec![],
+    ///     Err(error) => return Err(error),
+    /// };
+    /// for project in &projects {
+    ///     println!("{}: {:?}", project.place(), project.ecosystems);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn projects(&self) -> Result<Vec<Project>> {
         Ok(ecosystems::of_codebase(&self.catalogue.folder, self.root()?, &self.model)?)
     }
 
     /// Things to tell the person about what was read.
+    ///
+    /// They are about records that were left out because they cannot be read, language
+    /// packs, and changes that are not committed and were not used. None of them stops a
+    /// command.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::Session;
+    /// # fn show(session: &Session) {
+    /// for notice in session.notices() {
+    ///     eprintln!("{notice}");
+    /// }
+    /// # }
+    /// ```
     pub fn notices(&self) -> Vec<String> {
         let report = self.store.report();
         let mut notices: Vec<String> = report
@@ -145,6 +264,21 @@ impl Session {
     }
 
     /// The store both were read into.
+    ///
+    /// Use it for what the model does not have, such as checks that were made before
+    /// their commit existed. To write, use [`Session::save`].
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::Session;
+    /// # fn settle(session: &mut Session) -> anyhow::Result<()> {
+    /// for resolution in session.store().resolutions() {
+    ///     println!("{}", resolution.line());
+    /// }
+    /// let draft = session.store().resolve_draft()?;
+    /// session.save(&draft, true)?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn store(&self) -> &GraphStore {
         &self.store
     }
@@ -152,6 +286,24 @@ impl Session {
     /// Say which files a change touches, and write them when asked. A change
     /// to the catalogue goes to the files of its checkout, so it needs a
     /// catalogue that was opened as its working files.
+    ///
+    /// ```no_run
+    /// # use alloy_graph::domain::commands::Command;
+    /// # use alloy_workbench::{Edit, Session};
+    /// # fn change(mut session: Session, command: &Command) -> anyhow::Result<()> {
+    /// let mut edit = Edit::new(&session.model);
+    /// edit.make(command)?;
+    ///
+    /// // Only a plan. Nothing is written.
+    /// let plan = session.save(&edit.draft, false)?;
+    /// println!("Would write {:?} and {:?}", plan.catalogue, plan.codebase);
+    ///
+    /// session.save(&edit.draft, true)?;
+    /// // The model is still the one from before the change, so read it again.
+    /// let session = session.again()?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn save(&mut self, draft: &Draft, apply: bool) -> Result<Written> {
         save(&mut self.store, draft, apply)
     }
@@ -186,6 +338,22 @@ fn build(root: Option<&Path>, catalogue: &Catalogue) -> Result<GraphStore> {
 }
 
 /// Read the records of a codebase and nothing else.
+///
+/// Use it where no catalogue is needed, such as to describe a codebase for the first
+/// time. A codebase with no records is not an error.
+///
+/// ```no_run
+/// use alloy_workbench::session::{codebase, records_alone};
+/// use std::path::Path;
+///
+/// let (_store, model) = records_alone(Path::new("rates"))?;
+/// let found = codebase(&model)?;
+/// if !found.declared {
+///     // With no records, the title is the name of the folder.
+///     println!("{} is not described yet.", found.title);
+/// }
+/// # Ok::<(), anyhow::Error>(())
+/// ```
 pub fn records_alone(root: &Path) -> Result<(GraphStore, DomainModel)> {
     let nothing = tempfile::tempdir().context("a temporary folder cannot be made")?;
     std::fs::create_dir(nothing.path().join("intents"))
@@ -197,11 +365,44 @@ pub fn records_alone(root: &Path) -> Result<(GraphStore, DomainModel)> {
 }
 
 /// The codebase a model was read from.
+///
+/// ```
+/// use alloy_graph::DomainModel;
+/// use alloy_workbench::session::codebase;
+///
+/// fn heading(model: &DomainModel) -> anyhow::Result<String> {
+///     Ok(format!("How intents stand in {}", codebase(model)?.title))
+/// }
+///
+/// // A model of a catalogue alone has no codebase, and that is an error.
+/// let error = heading(&DomainModel::default()).unwrap_err();
+/// assert_eq!(error.to_string(), "no codebase is open");
+/// ```
 pub fn codebase(model: &DomainModel) -> Result<&CodebaseView> {
     model.codebase().ok_or_else(|| anyhow!(NO_CODEBASE))
 }
 
 /// Say which files a change touches, and write them when asked.
+///
+/// Use it with a store that has no [`Session`], such as that of [`records_alone`].
+/// A draft with no change in it writes nothing, and is not an error.
+///
+/// ```no_run
+/// use alloy_graph::domain::commands::Command;
+/// use alloy_workbench::{Edit, session::{records_alone, save}};
+/// use std::path::Path;
+///
+/// let (mut store, model) = records_alone(Path::new("rates"))?;
+/// let mut edit = Edit::new(&model);
+/// edit.make(&Command::DescribeCodebase {
+///     title: "Rate card".into(),
+///     description: "Works out what a shipment costs.".into(),
+/// })?;
+/// for file in save(&mut store, &edit.draft, true)?.codebase {
+///     println!("Wrote {file}");
+/// }
+/// # Ok::<(), anyhow::Error>(())
+/// ```
 pub fn save(store: &mut GraphStore, draft: &Draft, apply: bool) -> Result<Written> {
     if draft.is_empty() {
         return Ok(Written::default());
@@ -225,6 +426,17 @@ pub struct Edit {
 
 impl Edit {
     /// No change yet.
+    ///
+    /// The model that is given stays as it is. The edit has a copy to change.
+    ///
+    /// ```
+    /// use alloy_graph::DomainModel;
+    /// use alloy_workbench::Edit;
+    ///
+    /// // A front end gives the model of its session.
+    /// let edit = Edit::new(&DomainModel::default());
+    /// assert!(edit.draft.is_empty());
+    /// ```
     pub fn new(model: &DomainModel) -> Self {
         Self {
             base: model.clone(),
@@ -235,6 +447,34 @@ impl Edit {
 
     /// Add one command. Returns the resource it creates, or the codebase's own
     /// intent that it is about, when there is one.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, domain::{ClaimKind, commands::Command, shared::NewClaim}};
+    /// use alloy_workbench::Edit;
+    ///
+    /// let mut edit = Edit::new(&DomainModel::default());
+    /// let created = edit.make(&Command::CreateClaim(Box::new(NewClaim {
+    ///     key: "testing/slow-tests".into(),
+    ///     kind: ClaimKind::Threat,
+    ///     text: "Tests are slow.".into(),
+    ///     case_of: vec![],
+    ///     cases: vec![],
+    /// })))?;
+    /// let claim = created.expect("this command creates a claim");
+    ///
+    /// // The next command can be about what the one before it created.
+    /// let reword = |text: &str| Command::SetClaimText {
+    ///     claim: claim.clone(),
+    ///     text: text.into(),
+    /// };
+    /// edit.make(&reword("People stop running slow tests."))?;
+    /// assert_eq!(edit.model.claim_text(&claim), "People stop running slow tests.");
+    ///
+    /// // A command that is refused changes nothing. What was made before it stays.
+    /// assert!(edit.make(&reword("")).is_err());
+    /// assert_eq!(edit.model.claim_text(&claim), "People stop running slow tests.");
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn make(&mut self, command: &Command) -> Result<Option<NamedNode>> {
         let resource = commands::stage(command, &self.model, &RandomIds, &mut self.draft)?;
         self.model = self.base.with_draft(&self.draft);

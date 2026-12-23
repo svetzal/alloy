@@ -45,6 +45,22 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// Open the catalogue in a checkout.
+    ///
+    /// ```no_run
+    /// use alloy_workbench::catalogue::{Catalogue, State, user_cache};
+    /// use std::path::Path;
+    ///
+    /// let checkout = Path::new("catalogue");
+    ///
+    /// // The files as they are, with changes that are not committed.
+    /// let edited = Catalogue::open(checkout, &State::WorkingFiles, user_cache)?;
+    /// assert_eq!(edited.folder, edited.checkout());
+    ///
+    /// // A commit is copied to the cache, and read from there.
+    /// let committed = Catalogue::open(checkout, &State::Commit("HEAD".into()), user_cache)?;
+    /// assert_ne!(committed.folder, committed.checkout());
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn open(
         checkout: &Path,
         state: &State,
@@ -94,12 +110,35 @@ impl Catalogue {
     }
 
     /// The checkout, in full.
+    ///
+    /// Show this folder to a person. Read files from `folder`, which can be a copy in
+    /// the cache.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::catalogue::Catalogue;
+    /// # fn show(catalogue: &Catalogue) {
+    /// println!("The catalogue is in {}.", catalogue.checkout().display());
+    /// let ecosystems = catalogue.folder.join("ecosystems.toml");
+    /// # }
+    /// ```
     pub fn checkout(&self) -> &Path {
         self.commit.as_ref().map_or(&self.folder, |(_, checkout)| checkout)
     }
 
     /// Where what is read stands, when the checkout has a history. Files that
     /// decide nothing, such as a page of documentation, do not count.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::catalogue::Catalogue;
+    /// # fn show(catalogue: &Catalogue) {
+    /// match catalogue.revision() {
+    ///     Some(revision) if revision.is_clean() => println!("Read commit {}.", revision.short()),
+    ///     // Only working files can have changes. A commit that is read is always clean.
+    ///     Some(revision) => println!("Read commit {} with changes.", revision.short()),
+    ///     None => println!("Read a folder that has no history."),
+    /// }
+    /// # }
+    /// ```
     pub fn revision(&self) -> Option<Revision> {
         Revisions(self.clone()).revision(&self.folder, Scope::Only(&READ))
     }
@@ -112,6 +151,17 @@ impl Catalogue {
 
     /// True when the checkout holds changes to the catalogue that are not
     /// committed, whether they are read or not.
+    ///
+    /// It is false when the checkout has no history to compare with.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::catalogue::Catalogue;
+    /// # fn show(catalogue: &Catalogue) {
+    /// if catalogue.has_uncommitted_changes() {
+    ///     println!("Commit the catalogue to share your changes.");
+    /// }
+    /// # }
+    /// ```
     pub fn has_uncommitted_changes(&self) -> bool {
         GitRevision
             .revision(self.checkout(), Scope::Only(&READ))
@@ -119,6 +169,15 @@ impl Catalogue {
     }
 
     /// What to tell a person whose changes are not read.
+    ///
+    /// There is a notice only when a commit is read. Working files leave nothing out.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::{Answer, catalogue::Catalogue};
+    /// # fn tell(catalogue: &Catalogue, answer: &mut Answer) {
+    /// answer.notices.extend(catalogue.left_out_notice());
+    /// # }
+    /// ```
     pub fn left_out_notice(&self) -> Option<String> {
         self.leaves_changes_out().then(|| {
             "The catalogue has changes that are not committed. They were not used. Add --working-files to use them."
@@ -127,6 +186,18 @@ impl Catalogue {
     }
 
     /// True when the files are read as they are in the checkout.
+    ///
+    /// Only such a catalogue can be edited.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::catalogue::Catalogue;
+    /// # fn check(catalogue: &Catalogue) -> anyhow::Result<()> {
+    /// if !catalogue.is_working_files() {
+    ///     anyhow::bail!("this is a copy of a commit. Open the working files to edit them");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn is_working_files(&self) -> bool {
         self.commit.is_none()
     }
@@ -169,6 +240,19 @@ impl RevisionGateway for Revisions {
 }
 
 /// The folder of the user's cache.
+///
+/// Give the function itself to [`Catalogue::open`], which calls it only to read a
+/// commit. Working files can then be read where there is no cache folder.
+///
+/// ```no_run
+/// use alloy_workbench::catalogue::{Catalogue, State, user_cache};
+/// use std::path::Path;
+///
+/// let state = State::Commit("v1.2.0".into());
+/// let catalogue = Catalogue::open(Path::new("catalogue"), &state, user_cache)?;
+/// assert!(catalogue.folder.starts_with(user_cache()?.canonicalize()?));
+/// # Ok::<(), anyhow::Error>(())
+/// ```
 pub fn user_cache() -> Result<PathBuf> {
     let folder = |variable: &str| {
         std::env::var_os(variable)

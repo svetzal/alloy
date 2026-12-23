@@ -12,6 +12,21 @@ const ALIKE: f64 = 0.8;
 const SUGGESTED: usize = 3;
 
 /// The key of an intent, such as `craftsperson/rust/prefer-fakes`.
+///
+/// Show this to a person, who can type it back for [`Names::find`]. A name that is
+/// not that of an intent is given in full.
+///
+/// ```
+/// use alloy_graph::{model::NamedNode, vocab::{self, Kind}};
+/// use alloy_workbench::key;
+///
+/// let intent = vocab::instance(Kind::Intent, &["craftsperson/rust/prefer-fakes"]);
+/// assert_eq!(key(&intent), "craftsperson/rust/prefer-fakes");
+///
+/// let other = NamedNode::new("https://example.com/other")?;
+/// assert_eq!(key(&other), "https://example.com/other");
+/// # Ok::<(), anyhow::Error>(())
+/// ```
 pub fn key(intent: &NamedNode) -> String {
     vocab::key(intent, Kind::Intent).unwrap_or_else(|| intent.as_str().to_owned())
 }
@@ -22,6 +37,22 @@ pub struct Names(BTreeMap<String, NamedNode>);
 
 impl Names {
     /// The intents a model knows.
+    ///
+    /// A front end gives the model of its [`Session`](crate::Session). This one is made
+    /// in memory, with one intent.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// use alloy_workbench::Names;
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["craftsperson/rust/prefer-fakes"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// assert_eq!(Names::of(&model).find("prefer-fakes")?, intent);
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn of(model: &DomainModel) -> Self {
         let shared = model.intent_rows().iter().map(|row| &row.iri);
         let here = model
@@ -31,7 +62,33 @@ impl Names {
         Self(shared.chain(here).map(|intent| (key(intent), intent.clone())).collect())
     }
 
-    /// The intent with this key, or the only one whose key ends with it.
+    /// The intent with this key, or the only one whose key ends with these parts.
+    ///
+    /// ```
+    /// # use alloy_workbench::{Names, key};
+    /// # use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// # let mut draft = Draft::default();
+    /// # for key in ["team/go/name-tests", "team/rust/name-tests", "team/rust/prefer-fakes"] {
+    /// #     let intent = vocab::instance(Kind::Intent, &[key]);
+    /// #     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// # }
+    /// # let model = DomainModel::default().with_draft(&draft);
+    /// // The model has team/go/name-tests, team/rust/name-tests and team/rust/prefer-fakes.
+    /// let names = Names::of(&model);
+    ///
+    /// // The end of a key is enough when no other key ends that way.
+    /// assert_eq!(key(&names.find("prefer-fakes")?), "team/rust/prefer-fakes");
+    /// assert_eq!(key(&names.find("rust/name-tests")?), "team/rust/name-tests");
+    ///
+    /// // Otherwise the error lists the keys to choose from.
+    /// let error = names.find("name-tests").unwrap_err().to_string();
+    /// assert!(error.contains("team/go/name-tests") && error.contains("team/rust/name-tests"));
+    ///
+    /// // The end is whole parts of the key. For anything else, the error suggests names.
+    /// let error = names.find("prefer-fake").unwrap_err().to_string();
+    /// assert!(error.contains("Did you mean:\n  team/rust/prefer-fakes"));
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn find(&self, typed: &str) -> Result<NamedNode> {
         let typed = typed.trim().trim_matches('/');
         if let Some(intent) = self.0.get(typed) {
@@ -51,6 +108,28 @@ impl Names {
     }
 
     /// The intents for several names, each once, in the order given.
+    ///
+    /// ```
+    /// # use alloy_workbench::{Names, key};
+    /// # use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// # let mut draft = Draft::default();
+    /// # for key in ["team/rust/name-tests", "team/rust/prefer-fakes"] {
+    /// #     let intent = vocab::instance(Kind::Intent, &[key]);
+    /// #     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// # }
+    /// # let model = DomainModel::default().with_draft(&draft);
+    /// // The model has team/rust/name-tests and team/rust/prefer-fakes.
+    /// let names = Names::of(&model);
+    ///
+    /// // The first and the last name are for the same intent.
+    /// let typed = ["prefer-fakes", "name-tests", "team/rust/prefer-fakes"].map(String::from);
+    /// let keys: Vec<String> = names.find_all(&typed)?.iter().map(key).collect();
+    /// assert_eq!(keys, ["team/rust/prefer-fakes", "team/rust/name-tests"]);
+    ///
+    /// // One name that cannot be found fails them all.
+    /// assert!(names.find_all(&["name-tests".into(), "unheard-of".into()]).is_err());
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn find_all(&self, typed: &[String]) -> Result<Vec<NamedNode>> {
         let mut found = vec![];
         for name in typed {

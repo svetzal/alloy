@@ -37,6 +37,22 @@ pub struct Settings {
 
 impl Settings {
     /// Read the settings of a codebase, which need not have any.
+    ///
+    /// It is an error when a table is for a name that no intent has, so that a
+    /// misspelled name is not passed over.
+    ///
+    /// ```no_run
+    /// # use alloy_workbench::{Names, Session, Settings};
+    /// # fn show(session: &Session) -> anyhow::Result<()> {
+    /// // assay.toml has:
+    /// //   [check."team/rust/prefer-fakes"]
+    /// //   minimum_matches = 3
+    /// let settings = Settings::read(session.root()?, &session.model)?;
+    /// let intent = Names::of(&session.model).find("team/rust/prefer-fakes")?;
+    /// assert_eq!(settings.of(&intent)["minimum_matches"], 3);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn read(root: &Path, model: &DomainModel) -> Result<Self> {
         let path = root.join(FILE);
         if !path.exists() {
@@ -59,6 +75,19 @@ impl Settings {
     }
 
     /// What the check of an intent is given. Empty when nothing is written.
+    ///
+    /// ```
+    /// use alloy_graph::vocab::{self, Kind};
+    /// use alloy_workbench::Settings;
+    /// use serde_json::Value;
+    ///
+    /// // These are the settings of a codebase that has no assay.toml.
+    /// let settings = Settings::default();
+    /// let intent = vocab::instance(Kind::Intent, &["team/rust/prefer-fakes"]);
+    ///
+    /// // A check always gets an object, so it need not ask whether there is one.
+    /// assert_eq!(Value::Object(settings.of(&intent)).to_string(), "{}");
+    /// ```
     pub fn of(&self, intent: &NamedNode) -> Map<String, Value> {
         self.checks.get(intent).cloned().unwrap_or_default()
     }

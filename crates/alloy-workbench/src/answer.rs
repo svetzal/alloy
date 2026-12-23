@@ -26,6 +26,23 @@ pub struct Answer {
 
 impl Answer {
     /// An answer as text, or as JSON when that was asked for.
+    ///
+    /// ```
+    /// use alloy_workbench::Answer;
+    /// use serde_json::json;
+    ///
+    /// let text = "1 intent is held.\n";
+    /// let report = json!({"held": 1});
+    ///
+    /// let read_by_a_person = Answer::new(false, text.into(), &report, vec![]);
+    /// assert_eq!(read_by_a_person.text, text);
+    ///
+    /// let read_by_a_program = Answer::new(true, text.into(), &report, vec![]);
+    /// assert_eq!(read_by_a_program.text, "{\n  \"held\": 1\n}\n");
+    ///
+    /// // The command worked. One that has bad news sets another code itself.
+    /// assert_eq!(read_by_a_program.code, 0);
+    /// ```
     pub fn new(as_json: bool, text: String, json: &Value, notices: Vec<String>) -> Self {
         Self {
             text: if as_json { format!("{json:#}\n") } else { text },
@@ -35,6 +52,21 @@ impl Answer {
     }
 
     /// Say that a plan was not carried out, when it was one.
+    ///
+    /// ```
+    /// use alloy_workbench::Answer;
+    ///
+    /// // There are changes, and nobody asked to write them.
+    /// let plan = Answer::default().planned(true, false);
+    /// assert_eq!(
+    ///     plan.notices,
+    ///     ["Nothing was written. To write this, run it again with --apply."]
+    /// );
+    ///
+    /// // They were written, or there were none. Then there is nothing to add.
+    /// assert!(Answer::default().planned(true, true).notices.is_empty());
+    /// assert!(Answer::default().planned(false, false).notices.is_empty());
+    /// ```
     #[must_use]
     pub fn planned(mut self, changes: bool, applied: bool) -> Self {
         if changes && !applied {
@@ -45,6 +77,26 @@ impl Answer {
 }
 
 /// Print what a command answered, or why it failed, and end with its code.
+///
+/// It is the last thing that `main` does. An error is printed with everything that
+/// led to it, and the exit code is then 2.
+///
+/// ```no_run
+/// use alloy_workbench::{Answer, finish};
+/// use std::process::ExitCode;
+///
+/// fn run() -> anyhow::Result<Answer> {
+///     Ok(Answer {
+///         text: "1 intent has drifted.\n".into(),
+///         code: 1,
+///         ..Answer::default()
+///     })
+/// }
+///
+/// fn main() -> ExitCode {
+///     finish(run())
+/// }
+/// ```
 pub fn finish(answer: Result<Answer>) -> ExitCode {
     let answer = match answer {
         Ok(answer) => answer,

@@ -88,6 +88,22 @@ pub struct Common {
 impl Places {
     /// The root of the codebase: the one named, or the git repository of the
     /// current folder.
+    ///
+    /// ```no_run
+    /// use alloy_workbench::Places;
+    ///
+    /// let named = Places {
+    ///     repo: Some("services/rates".into()),
+    ///     catalogue: None,
+    /// };
+    /// // In full, with links followed. A folder that is not there is an error.
+    /// assert!(named.codebase()?.is_absolute());
+    ///
+    /// // With no name, the current folder can be anywhere in the repository.
+    /// let here = Places { repo: None, catalogue: None };
+    /// println!("{}", here.codebase()?.display());
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn codebase(&self) -> Result<PathBuf> {
         match self.named_codebase()? {
             Some(root) => Ok(root),
@@ -140,6 +156,25 @@ impl Places {
     }
 
     /// The checkout of the catalogue.
+    ///
+    /// It is the path as it was given. Nothing looks for the folder yet.
+    ///
+    /// ```
+    /// use alloy_workbench::Places;
+    /// use std::path::Path;
+    ///
+    /// let mut places = Places {
+    ///     repo: None,
+    ///     catalogue: Some("../catalogue".into()),
+    /// };
+    /// assert_eq!(places.checkout()?, Path::new("../catalogue"));
+    ///
+    /// // There is no default. The error says how to name one.
+    /// places.catalogue = None;
+    /// let error = places.checkout().unwrap_err().to_string();
+    /// assert!(error.contains("--catalogue DIR"));
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn checkout(&self) -> Result<&Path> {
         self.catalogue.as_deref().ok_or_else(|| {
             anyhow!(
