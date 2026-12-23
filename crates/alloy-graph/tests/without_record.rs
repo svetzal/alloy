@@ -10,10 +10,11 @@ use alloy_graph::{
     DomainModel, GraphStore, Inputs,
     domain::{NoRecordReason, WithoutRecord},
     ecosystems::Project,
+    files::MemoryFiles,
     vocab::{self, Kind},
 };
-use common::{environment, fixture_repo, project};
-use std::{collections::BTreeSet, fs, path::Path};
+use common::{environment_on, fixture_repo, fixtures_in_memory, project};
+use std::{collections::BTreeSet, path::Path};
 
 /// A check of an intent for one language.
 fn check(language: &str) -> String {
@@ -26,29 +27,25 @@ fn specializes(key: &str) -> String {
     format!("relations = [{{ type = \"specializes\", target = \"{key}\" }}]")
 }
 
-/// A catalogue of these records in `folder`.
-fn catalogue(folder: &Path, records: &[(&str, &str)]) {
-    for (key, text) in records {
-        let file = folder.join("intents").join(format!("{key}.toml"));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, format!("title = \"{key}\"\n{text}\n")).unwrap();
-    }
-}
-
-fn model(catalogue: &Path, repository: &Path) -> DomainModel {
+fn model(files: &MemoryFiles, catalogue: &Path, repository: &Path) -> DomainModel {
     let inputs = Inputs {
         atlas: catalogue.into(),
         editable: false,
         repository: Some(repository.into()),
     };
-    GraphStore::build(&inputs, environment()).unwrap().domain().unwrap()
+    GraphStore::build(&inputs, environment_on(files)).unwrap().domain().unwrap()
 }
 
 /// The model of a catalogue of these records, and a codebase with no records.
 fn model_of(records: &[(&str, &str)]) -> DomainModel {
-    let (atlas, repository) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    catalogue(atlas.path(), records);
-    model(atlas.path(), repository.path())
+    let files = MemoryFiles::new(records.iter().map(|(key, text)| {
+        (
+            format!("/world/atlas/intents/{key}.toml"),
+            format!("title = \"{key}\"\n{text}\n"),
+        )
+    }));
+    files.put_folder("/world/sample");
+    model(&files, Path::new("/world/atlas"), Path::new("/world/sample"))
 }
 
 /// The intents for a codebase that is one project of these ecosystems.
@@ -195,7 +192,7 @@ fn rules_of_a_linter_are_a_check_whatever_the_entry_calls_itself() {
 #[test]
 fn an_intent_with_a_decision_or_an_observation_is_not_without_a_record() {
     // The fixture repository has a record about every intent of its catalogue.
-    let model = model(&common::atlas(), &fixture_repo());
+    let model = model(&fixtures_in_memory(), &common::atlas(), &fixture_repo());
     assert!(!keys(&model, &["rust"]).is_empty());
     assert_eq!(told(&model.without_record(&[project("", &["rust"])])), []);
 }

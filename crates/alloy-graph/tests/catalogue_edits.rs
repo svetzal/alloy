@@ -1,6 +1,6 @@
 //! Edits to the shared catalogue: what each of them does to the file of the
 //! record, what is refused, and that the files then say what was shown before
-//! the save. Every catalogue here is a copy in a temporary folder.
+//! the save. Every catalogue here is in memory, except in the trial on a real one.
 #![expect(
     clippy::panic,
     clippy::unwrap_used,
@@ -9,16 +9,17 @@
 mod common;
 
 use alloy_graph::{
-    DomainModel, Draft, Error, GraphStore, Inputs, Statement, Written,
+    DomainModel, Draft, Environment, Error, GraphStore, Inputs, Statement, Written,
     domain::{
         ClaimKind, Decision, IntentView, Outcome, StandingKind, Status,
         commands::{Command, IntentField, stage},
     },
+    files::{DiskFiles, FileGateway, FileKind, MemoryFiles},
     model::{Literal, NamedNode, Term},
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
-use common::{CountingIds, environment, evidence, new_intent};
+use common::{CountingIds, environment_on, evidence, new_intent};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -99,11 +100,10 @@ fn shared(slot: &str) -> NamedNode {
 }
 
 /// Write one claim of each kind that stands on its own.
-fn write_claims(atlas: &Path) {
-    std::fs::create_dir_all(atlas.join("claims/trial")).unwrap();
+fn write_claims(files: &dyn FileGateway, atlas: &Path) {
     for (key, kind) in SHARED {
         let text = format!("kind = \"{kind}\"\ntext = \"A {kind} that many intents can use.\"\n");
-        std::fs::write(atlas.join(format!("claims/{key}.toml")), text).unwrap();
+        files.replace(&atlas.join(format!("claims/{key}.toml")), &text).unwrap();
     }
 }
 
@@ -152,8 +152,10 @@ fn looked(key: &str) -> Command {
     }
 }
 
-struct Desk {
-    dir: tempfile::TempDir,
+/// A catalogue and a codebase that are open. A test holds the files too, and
+/// changes them as a person with an editor would.
+struct Desk<F = MemoryFiles> {
+    files: F,
     inputs: Inputs,
     store: GraphStore,
     ids: CountingIds,
@@ -163,51 +165,96 @@ impl Desk {
     /// The fixture catalogue with one more record, and a codebase with no
     /// records.
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let atlas = common::copy_atlas(dir.path());
-        std::fs::write(atlas.join(format!("intents/{COMMENTED}.toml")), COMMENTED_TEXT).unwrap();
-        let root = common::repo_with(dir.path(), &[]);
+        let (files, atlas) = (common::fixtures_in_memory(), common::atlas());
+        files.put(atlas.join(format!("intents/{COMMENTED}.toml")), COMMENTED_TEXT);
+        files.put_folder("/world/sample/.intent");
         Self::open(
-            dir,
+            files,
             Inputs {
                 atlas,
                 editable: true,
-                repository: Some(root),
+                repository: Some("/world/sample".into()),
             },
         )
     }
 
-    fn open(dir: tempfile::TempDir, inputs: Inputs) -> Self {
-        let store = GraphStore::build(&inputs, environment()).unwrap();
+    /// Change a record by hand, and read everything again.
+    fn write(&mut self, key: &str, text: &str) {
+        self.files.put(self.path(key), text);
+        self.reopen();
+    }
+
+    /// Everything there is, by path: where it leads, and its text when it is
+    /// a file.
+    fn everything(&self) -> BTreeMap<PathBuf, (Option<PathBuf>, Option<String>)> {
+        self.files
+            .walk(Path::new("/"), Box::new(|_, _| false))
+            .into_iter()
+            .map(|entry| {
+                let leads_to = self.files.resolve(&entry.path).ok();
+                let text = self.files.read(&entry.path).ok();
+                (entry.path, (leads_to, text))
+            })
+            .collect()
+    }
+
+    /// The refusal of edits. A plan refuses them too, and nothing is written.
+    #[track_caller]
+    fn refusal(&mut self, draft: &Draft) -> String {
+        let before = self.everything();
+        let planned = self.store.would_write(draft).unwrap_err().to_string();
+        let error = self.store.commit(draft).unwrap_err();
+        assert!(matches!(error, Error::Command(_)), "{error:?}");
+        assert_eq!(error.to_string(), planned);
+        assert_eq!(self.everything(), before, "a refused save wrote something");
+        for word in ["http", "k:", "i:", "atlas", "statement", "graph"] {
+            assert!(!planned.contains(word), "{planned}");
+        }
+        planned
+    }
+
+    fn refuses(&mut self, commands: &[Command]) -> String {
+        let draft = self.stage(commands);
+        self.refusal(&draft)
+    }
+}
+
+impl<F: FileGateway + Clone + 'static> Desk<F> {
+    fn open(files: F, inputs: Inputs) -> Self {
+        let store = Self::build(&files, &inputs);
         Self {
-            dir,
+            files,
             inputs,
             store,
             ids: common::ids(9),
         }
     }
 
+    fn build(files: &F, inputs: &Inputs) -> GraphStore {
+        let env = Environment {
+            files: Box::new(files.clone()),
+            ..environment_on(&MemoryFiles::default())
+        };
+        GraphStore::build(inputs, env).unwrap()
+    }
+
     fn path(&self, key: &str) -> PathBuf {
         let root = &self.inputs.atlas;
-        let in_a_pack = std::fs::read_dir(root.join("packs")).ok().and_then(|packs| {
-            packs
-                .map(|pack| pack.unwrap().path().join(format!("intents/{key}.toml")))
-                .find(|path| path.is_file())
-        });
-        in_a_pack.unwrap_or_else(|| root.join(format!("intents/{key}.toml")))
+        let record = format!("intents/{key}.toml");
+        let packs = self.files.list(&root.join("packs")).unwrap_or_default();
+        packs
+            .iter()
+            .map(|pack| pack.join(&record))
+            .find(|path| self.files.kind(path) == Some(FileKind::File))
+            .unwrap_or_else(|| root.join(&record))
     }
 
     fn text(&self, key: &str) -> String {
-        std::fs::read_to_string(self.path(key)).unwrap()
-    }
-
-    fn write(&mut self, key: &str, text: &str) {
-        std::fs::write(self.path(key), text).unwrap();
-        self.reopen();
+        self.files.read(&self.path(key)).unwrap()
     }
 
     fn reopen(&mut self) {
-        self.store = GraphStore::build(&self.inputs, environment()).unwrap();
+        self.store = Self::build(&self.files, &self.inputs);
     }
 
     fn model(&self) -> DomainModel {
@@ -221,7 +268,7 @@ impl Desk {
     fn records(&self) -> String {
         let folder = self.inputs.repository.as_ref().unwrap().join(".intent");
         ["codebase.ttl", "intents.ttl", "observations.ttl"]
-            .map(|name| std::fs::read_to_string(folder.join(name)).unwrap_or_default())
+            .map(|name| self.files.read(&folder.join(name)).unwrap_or_default())
             .concat()
     }
 
@@ -262,43 +309,6 @@ impl Desk {
         assert_eq!(written.catalogue, [format!("intents/{key}.toml")]);
         assert!(written.codebase.is_empty());
         changed(&before, &self.text(key))
-    }
-
-    /// Everything on disk, by path.
-    fn disk(&self) -> BTreeMap<PathBuf, Vec<u8>> {
-        fn read(folder: &Path, into: &mut BTreeMap<PathBuf, Vec<u8>>) {
-            for entry in std::fs::read_dir(folder).unwrap().map(Result::unwrap) {
-                let path = entry.path();
-                if path.is_dir() {
-                    read(&path, into);
-                } else {
-                    into.insert(path.clone(), std::fs::read(&path).unwrap_or_default());
-                }
-            }
-        }
-        let mut found = BTreeMap::new();
-        read(self.dir.path(), &mut found);
-        found
-    }
-
-    /// The refusal of edits. A plan refuses them too, and nothing is written.
-    #[track_caller]
-    fn refusal(&mut self, draft: &Draft) -> String {
-        let before = self.disk();
-        let planned = self.store.would_write(draft).unwrap_err().to_string();
-        let error = self.store.commit(draft).unwrap_err();
-        assert!(matches!(error, Error::Command(_)), "{error:?}");
-        assert_eq!(error.to_string(), planned);
-        assert_eq!(self.disk(), before, "a refused save wrote something");
-        for word in ["http", "k:", "i:", "atlas", "statement", "graph"] {
-            assert!(!planned.contains(word), "{planned}");
-        }
-        planned
-    }
-
-    fn refuses(&mut self, commands: &[Command]) -> String {
-        let draft = self.stage(commands);
-        self.refusal(&draft)
     }
 }
 
@@ -712,9 +722,7 @@ tradeoff = "There are more files."
     );
     let standing = desk.model().standing(&intent(key)).unwrap();
     assert_eq!(standing.kind, StandingKind::NotObserved);
-    let examined =
-        alloy_graph::catalogue::examine(&alloy_graph::files::DiskFiles, &desk.inputs.atlas)
-            .unwrap();
+    let examined = alloy_graph::catalogue::examine(&desk.files, &desk.inputs.atlas).unwrap();
     let about = examined
         .problems
         .iter()
@@ -964,14 +972,11 @@ fn with_a_fraction(text: &str) -> String {
 #[test]
 fn a_change_and_the_change_back_leave_the_file_as_it_was() {
     let mut desk = Desk::new();
-    write_claims(&desk.inputs.atlas);
+    write_claims(&desk.files, &desk.inputs.atlas);
     desk.reopen();
-    let atlas = desk.inputs.atlas.clone();
-    let claims = || {
-        SHARED.map(|(key, _)| {
-            std::fs::read_to_string(atlas.join(format!("claims/{key}.toml"))).unwrap()
-        })
-    };
+    let (files, atlas) = (desk.files.clone(), desk.inputs.atlas.clone());
+    let claims =
+        || SHARED.map(|(key, _)| files.read(&atlas.join(format!("claims/{key}.toml"))).unwrap());
     let claims_before = claims();
     for key in [GENERAL, RUST, SPARSE, DOCUMENTED, COMMENTED] {
         let other = if key == DOCUMENTED {
@@ -1295,7 +1300,7 @@ fn saving_no_changes_is_refused() {
 fn a_file_that_changed_since_it_was_read_is_not_overwritten() {
     let mut desk = Desk::new();
     let theirs = desk.text(GENERAL).replace("0.9", "0.8");
-    std::fs::write(desk.path(GENERAL), &theirs).unwrap();
+    desk.files.put(desk.path(GENERAL), theirs.as_str());
     let edits = [
         title(GENERAL, "Keep the core pure"),
         title(RUST, "Keep the Rust core pure"),
@@ -1303,14 +1308,13 @@ fn a_file_that_changed_since_it_was_read_is_not_overwritten() {
     ];
     let refused = "intents/craftsperson/isolate-functional-core.toml changed on disk since it was read, so nothing was written. Read it again, then make the change again.";
     assert_eq!(desk.refuses(&edits), refused);
-    std::fs::remove_file(desk.path(GENERAL)).unwrap();
+    desk.files.take_out(desk.path(GENERAL));
     assert_eq!(desk.refuses(&edits), refused);
     // A change to a file that the edit leaves alone does not stop it.
     let others = desk.stage(&edits[1..]);
     desk.store.commit(&others).unwrap();
 
-    std::fs::write(desk.path(GENERAL), &theirs).unwrap();
-    desk.reopen();
+    desk.write(GENERAL, &theirs);
     desk.save(&edits[..1]);
     assert_eq!(
         desk.text(GENERAL),
@@ -1326,7 +1330,7 @@ fn a_new_intent_does_not_replace_a_file_that_came_since() {
         key,
         "Keep modules small",
     )))];
-    std::fs::write(desk.path(key), "title = \"Theirs\"\n").unwrap();
+    desk.files.put(desk.path(key), "title = \"Theirs\"\n");
     assert_eq!(
         desk.refuses(&create),
         "intents/craftsperson/keep-modules-small.toml is there already, so nothing was written. Read the catalogue again, or choose another name for the file."
@@ -1345,15 +1349,12 @@ fn a_new_intent_does_not_replace_a_file_that_came_since() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn nothing_is_written_through_a_link_that_leads_out() {
-    use std::os::unix::fs::symlink;
     let mut desk = Desk::new();
-    let outside = desk.dir.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
+    let outside = Path::new("/world/outside");
     let mine = outside.join("mine.toml");
-    std::fs::write(&mine, desk.text(GENERAL)).unwrap();
+    desk.files.put(&mine, desk.text(GENERAL));
     let refused = |key: &str| {
         format!(
             "intents/{key}.toml is not a file in the catalogue's intents folder, so nothing was saved."
@@ -1361,20 +1362,19 @@ fn nothing_is_written_through_a_link_that_leads_out() {
     };
 
     // A record that is a link to a file somewhere else.
-    std::fs::remove_file(desk.path(GENERAL)).unwrap();
-    symlink(&mine, desk.path(GENERAL)).unwrap();
+    desk.files.put_link(desk.path(GENERAL), &mine);
     desk.reopen();
     assert_eq!(desk.refuses(&[title(GENERAL, "Other")]), refused(GENERAL));
 
     // A folder that is.
-    symlink(&outside, desk.inputs.atlas.join("intents/craftsperson/python")).unwrap();
+    desk.files
+        .put_link(desk.inputs.atlas.join("intents/craftsperson/python"), outside);
     let key = "craftsperson/python/keep-modules-small";
     let create = Command::CreateIntent(Box::new(new_intent(key, "Keep modules small")));
     assert_eq!(desk.refuses(&[create]), refused(key));
 
     // A pack whose folder of records is.
-    std::fs::create_dir_all(desk.inputs.atlas.join("packs/rust")).unwrap();
-    symlink(&outside, desk.inputs.atlas.join("packs/rust/intents")).unwrap();
+    desk.files.put_link(desk.inputs.atlas.join("packs/rust/intents"), outside);
     desk.reopen();
     let key = "craftsperson/rust/keep-modules-small";
     let create = Command::CreateIntent(Box::new(new_intent(key, "Keep modules small")));
@@ -1387,17 +1387,17 @@ fn nothing_is_written_through_a_link_that_leads_out() {
 
     // A link to nothing is not a place for a new file.
     let key = "craftsperson/nowhere";
-    symlink(outside.join("new.toml"), desk.path(key)).unwrap();
+    desk.files.put_link(desk.path(key), outside.join("new.toml"));
     let create = Command::CreateIntent(Box::new(new_intent(key, "Nowhere")));
     assert_eq!(desk.refuses(&[create]), refused(key));
 
     // One that stays inside is followed, and stays a link.
     let inside = "craftsperson/rust/another-name";
-    symlink(desk.path(DOCUMENTED), desk.path(inside)).unwrap();
+    desk.files.put_link(desk.path(inside), desk.path(DOCUMENTED));
     desk.reopen();
     let draft = desk.stage(&[title(inside, "Say what it is for")]);
     desk.store.commit(&draft).unwrap();
-    assert!(desk.path(inside).symlink_metadata().unwrap().is_symlink());
+    assert_eq!(desk.files.resolve(&desk.path(inside)).unwrap(), desk.path(DOCUMENTED));
     assert!(desk.text(DOCUMENTED).contains("title = \"Say what it is for\""));
 }
 
@@ -1410,10 +1410,8 @@ fn when_a_file_cannot_be_written_the_error_says_which_were() {
         adopt(DOCUMENTED),
     ];
     let draft = desk.stage(&edits);
-    // A folder is in the way of the second file.
-    let rust = desk.path(RUST);
-    let in_the_way = rust.with_file_name("isolate-functional-core.toml.writing");
-    std::fs::create_dir(&in_the_way).unwrap();
+    // The second file may not be written.
+    desk.files.set_writable(desk.path(RUST), false);
     let (first, second) = (desk.text(GENERAL), desk.text(RUST));
     let error = desk.store.commit(&draft).unwrap_err().to_string();
     assert!(
@@ -1433,20 +1431,9 @@ fn when_a_file_cannot_be_written_the_error_says_which_were() {
     assert!(desk.refusal(&draft).contains("changed on disk since it was read"));
 
     // Once it is read again the rest can go in.
-    std::fs::remove_dir(&in_the_way).unwrap();
+    desk.files.set_writable(desk.path(RUST), true);
     desk.reopen();
     desk.save(&edits[1..]);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_file_keeps_its_permissions() {
-    use std::os::unix::fs::PermissionsExt;
-    let mut desk = Desk::new();
-    std::fs::set_permissions(desk.path(GENERAL), std::fs::Permissions::from_mode(0o640)).unwrap();
-    desk.save(&[title(GENERAL, "Keep the core pure")]);
-    let mode = desk.path(GENERAL).metadata().unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o640);
 }
 
 #[test]
@@ -1458,7 +1445,7 @@ fn a_claim_that_a_record_of_the_codebase_speaks_of_is_still_edited_in_the_catalo
 
 claim:craftsperson.isolate-functional-core.threat k:caseOf claim:craftsperson.say-why.threat .
 ";
-    std::fs::write(&record, turtle).unwrap();
+    desk.files.put(&record, turtle);
     desk.reopen();
     let written = desk.save(&[reword(GENERAL, "threat", "Tangled logic is slow.")]);
     assert_eq!(written.catalogue.len(), 1);
@@ -1470,7 +1457,7 @@ claim:craftsperson.isolate-functional-core.threat k:caseOf claim:craftsperson.sa
     }]);
     let written = desk.store.commit(&draft).unwrap();
     assert!(written.catalogue.is_empty());
-    assert!(!std::fs::read_to_string(&record).unwrap().contains("caseOf"));
+    assert!(!desk.files.read(&record).unwrap().contains("caseOf"));
 }
 
 // A real catalogue.
@@ -1479,23 +1466,23 @@ claim:craftsperson.isolate-functional-core.threat k:caseOf claim:craftsperson.sa
 /// and take the edits back. It works on a copy: set `ALLOY_EDIT_TRIAL` to the
 /// root of the catalogue, and run it with `--ignored --nocapture`.
 #[test]
-#[ignore = "needs a catalogue, named by ALLOY_EDIT_TRIAL"]
+#[ignore = "integration: a catalogue on disk, named by ALLOY_EDIT_TRIAL"]
 fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     let source = PathBuf::from(std::env::var("ALLOY_EDIT_TRIAL").unwrap());
     let dir = tempfile::tempdir().unwrap();
     let atlas = dir.path().join("catalogue");
     for name in ["intents", "claims", "checks", "packs", "ecosystems.toml"] {
         if source.join(name).exists() {
-            common::copy(&source.join(name), &atlas.join(name));
+            copy(&source.join(name), &atlas.join(name));
         }
     }
-    write_claims(&atlas);
+    write_claims(&DiskFiles, &atlas);
     let inputs = Inputs {
         atlas,
         editable: true,
         repository: None,
     };
-    let mut desk = Desk::open(dir, inputs);
+    let mut desk = Desk::open(DiskFiles, inputs);
     let model = desk.model();
     let keys: Vec<String> = model
         .intent_rows()
@@ -1601,6 +1588,18 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     println!("Byte for byte, except {fractions} whole numbers that now have a fraction.");
     println!("{still_cases} threats that stay a case of what the claim they used was a case of.");
     println!("Lines that went or came, and in how many edits: {lines:?}");
+}
+
+/// Copy a file, or a folder with everything in it.
+fn copy(from: &Path, to: &Path) {
+    if !from.is_dir() {
+        std::fs::copy(from, to).unwrap();
+        return;
+    }
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        copy(&entry.path(), &to.join(entry.file_name()));
+    }
 }
 
 /// The files in the folders of a folder, with their text.

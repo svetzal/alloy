@@ -1,4 +1,5 @@
-//! The git gateway against real temporary repositories.
+//! The git gateway against real temporary repositories. What it makes of the words of
+//! git is tested in `src/git.rs`, without git.
 #![expect(clippy::unwrap_used, reason = "a helper of a test stops it by failing")]
 use alloy_graph::{
     Revision, Scope, env::RevisionGateway, git::GitRevision, repository::FOLDER,
@@ -66,6 +67,7 @@ fn git_folder(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 #[test]
+#[ignore = "integration: git"]
 fn a_tree_is_at_a_commit_until_a_file_in_scope_changes() {
     let dir = tempfile::tempdir().unwrap();
     let (root, start) = committed_repo(dir.path());
@@ -87,6 +89,7 @@ fn a_tree_is_at_a_commit_until_a_file_in_scope_changes() {
 }
 
 #[test]
+#[ignore = "integration: git"]
 fn editing_what_is_written_about_the_checks_does_not_change_the_check_code() {
     const CHECK_CODE: Scope<'static> = Scope::OnlyCode {
         under: &["checks", "packs"],
@@ -133,6 +136,7 @@ fn editing_what_is_written_about_the_checks_does_not_change_the_check_code() {
 }
 
 #[test]
+#[ignore = "integration: git"]
 fn a_tree_read_before_its_commit_has_the_fingerprint_of_that_commit() {
     let dir = tempfile::tempdir().unwrap();
     let (root, start) = committed_repo(dir.path());
@@ -159,6 +163,7 @@ fn a_tree_read_before_its_commit_has_the_fingerprint_of_that_commit() {
 }
 
 #[test]
+#[ignore = "integration: git"]
 fn reading_leaves_everything_git_keeps_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
     let (root, start) = committed_repo(dir.path());
@@ -175,6 +180,7 @@ fn reading_leaves_everything_git_keeps_as_it_was() {
 }
 
 #[test]
+#[ignore = "integration: git"]
 fn a_folder_with_no_history_or_an_unknown_commit_gives_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nowhere");

@@ -8,16 +8,16 @@
 mod common;
 
 use alloy_graph::{
-    Draft,
+    Draft, GraphStore,
     domain::{
         ClaimKind, StandingGroup, ThreatView,
         commands::{Command, stage},
     },
+    files::{FileGateway, MemoryFiles},
     model::{NamedNode, Term},
     vocab::{self, Kind},
 };
 use common::{Desk, new_intent};
-use std::path::{Path, PathBuf};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
 const RUST: &str = "craftsperson/rust/isolate-functional-core";
@@ -32,8 +32,7 @@ const MIDDLE: &str = "A reader cannot tell what the code does.";
 
 /// The fixture atlas, which is only read, with edits laid over it.
 struct World {
-    _dir: tempfile::TempDir,
-    repository: Option<PathBuf>,
+    files: MemoryFiles,
     desk: Desk,
 }
 
@@ -90,24 +89,20 @@ fn texts<'a>(refs: impl IntoIterator<Item = &'a alloy_graph::domain::ClaimRef>) 
 
 impl World {
     fn new() -> Self {
-        Self::build(None)
-    }
-
-    /// With a copy of the fixture repository open.
-    fn with_repository() -> Self {
-        Self::build(Some(common::copy_repo))
-    }
-
-    fn build(repository: Option<fn(&Path) -> PathBuf>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let repository = repository.map(|copy| copy(dir.path()));
-        let store = match &repository {
-            Some(root) => common::build_with_repo(root),
-            None => common::build_fixture(),
-        };
+        let files = common::fixtures_in_memory();
+        let store = GraphStore::build(&common::fixture(), common::environment_on(&files)).unwrap();
         Self {
-            _dir: dir,
-            repository,
+            files,
+            desk: Desk::new(store),
+        }
+    }
+
+    /// With the records of the fixture repository open too.
+    fn with_repository() -> Self {
+        let files = common::fixture_codebase();
+        let store = common::build_with_repo(&files);
+        Self {
+            files,
             desk: Desk::new(store),
         }
     }
@@ -399,20 +394,15 @@ fn a_codebases_own_threat_counts_for_the_intent_it_shares() {
     assert_eq!(view.guarded_by.len(), 1);
     assert_eq!(view.guarded_by[0].iri, intent(RUST));
     // What is said about the codebase's own threat is in its own records.
-    let records =
-        std::fs::read_to_string(world.repository.as_ref().unwrap().join(".intent/intents.ttl"))
-            .unwrap();
+    let records = world.files.read(&common::sample().join(".intent/intents.ttl")).unwrap();
     assert_eq!(records.matches("k:caseOf").count(), 1);
 }
 
 #[test]
 fn links_that_go_in_a_circle_in_a_file_are_read_without_hanging() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = common::repo_with(
-        dir.path(),
-        &[(
-            "records.ttl",
-            r#"@prefix k: <https://vetzal.com/ns/knowledge#> .
+    let files = common::codebase_with(&[(
+        "records.ttl",
+        r#"@prefix k: <https://vetzal.com/ns/knowledge#> .
 @prefix claim: <https://vetzal.com/id/claim/> .
 claim:craftsperson.isolate-functional-core.threat
     k:caseOf claim:craftsperson.rust.isolate-functional-core.threat ,
@@ -421,9 +411,8 @@ claim:craftsperson.isolate-functional-core.threat
 claim:craftsperson.rust.isolate-functional-core.threat
     k:caseOf claim:craftsperson.isolate-functional-core.threat .
 "#,
-        )],
-    );
-    let store = common::build_with_repo(&root);
+    )]);
+    let store = common::build_with_repo(&files);
     assert!(common::ask(&store, "ASK { ?a k:caseOf ?b . ?b k:caseOf ?a FILTER (?a != ?b) }"));
     let model = store.domain().unwrap();
     for (key, other) in [(GENERAL, LEAKS), (RUST, TANGLED)] {

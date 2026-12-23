@@ -12,7 +12,7 @@ use alloy_graph::{
     },
     ecosystems::Project,
     env::{Clock, IdSource, RevisionGateway},
-    files::{DiskFiles, MemoryFiles},
+    files::{FileGateway, MemoryFiles},
     model::{NamedNode, Term},
     repository::FOLDER,
     store::{ExportFormat, QueryOutcome},
@@ -21,6 +21,7 @@ use alloy_graph::{
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
@@ -115,20 +116,13 @@ impl RevisionGateway for FixedRevision {
     }
 }
 
-pub fn environment() -> Environment {
+/// The effects of a test, with these files in memory: a store that is built with
+/// them does no I/O.
+pub fn environment_on(files: &MemoryFiles) -> Environment {
     Environment {
         clock: Box::new(FixedClock),
         revisions: Box::new(FixedRevision::at(Some("abc123"))),
-        files: Box::new(DiskFiles),
-    }
-}
-
-/// The same effects, on files in memory. A test that builds its stores with this
-/// does no I/O.
-pub fn environment_on(files: &MemoryFiles) -> Environment {
-    Environment {
         files: Box::new(files.clone()),
-        ..environment()
     }
 }
 
@@ -187,73 +181,70 @@ pub fn fixture_repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repo")
 }
 
-/// A copy of the fixture repository in `dir`, safe to write to.
-pub fn copy_repo(dir: &Path) -> PathBuf {
-    let root = dir.join("sample");
-    std::fs::create_dir_all(root.join(FOLDER)).unwrap();
-    for entry in std::fs::read_dir(fixture_repo().join(FOLDER)).unwrap() {
-        let entry = entry.unwrap();
-        std::fs::copy(entry.path(), root.join(FOLDER).join(entry.file_name())).unwrap();
-    }
-    root
+/// A codebase in memory, named "sample".
+pub fn sample() -> PathBuf {
+    "/world/sample".into()
 }
 
-/// A repository in `dir` with the given record files and nothing else.
-pub fn repo_with(dir: &Path, files: &[(&str, &str)]) -> PathBuf {
-    let root = dir.join("sample");
-    std::fs::create_dir_all(root.join(FOLDER)).unwrap();
-    for (name, text) in files {
-        std::fs::write(root.join(FOLDER).join(name), text).unwrap();
+/// The fixture atlas in memory, and the [`sample`] codebase with these record files
+/// and nothing else.
+pub fn codebase_with(records: &[(&str, &str)]) -> MemoryFiles {
+    let files = fixtures_in_memory();
+    files.put_folder(sample().join(FOLDER));
+    for (name, text) in records {
+        files.put(sample().join(FOLDER).join(name), *text);
     }
-    root
+    files
 }
 
-/// The fixture atlas with a repository open.
-pub fn build_with_repo(repository: &Path) -> GraphStore {
+/// The fixture atlas in memory, and the [`sample`] codebase with the records of the
+/// fixture repository.
+pub fn fixture_codebase() -> MemoryFiles {
+    let records: Vec<_> = FIXTURES
+        .iter()
+        .filter_map(|(path, text)| Some((path.strip_prefix("repo/.intent/")?, *text)))
+        .collect();
+    codebase_with(&records)
+}
+
+/// The fixture atlas, which is only read, with the [`sample`] codebase open.
+pub fn build_with_repo(files: &MemoryFiles) -> GraphStore {
     let inputs = Inputs {
-        repository: Some(repository.into()),
+        repository: Some(sample()),
         ..fixture()
     };
-    GraphStore::build(&inputs, environment()).unwrap()
+    GraphStore::build(&inputs, environment_on(files)).unwrap()
 }
 
-/// Copy a file, or a folder with everything in it.
-pub fn copy(from: &Path, to: &Path) {
-    if !from.is_dir() {
-        std::fs::copy(from, to).unwrap();
-        return;
-    }
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-        copy(&entry.path(), &to.join(entry.file_name()));
-    }
-}
-
-/// A copy of the fixture atlas in `dir`, safe to change.
-pub fn copy_atlas(dir: &Path) -> PathBuf {
-    let root = dir.join("atlas");
-    copy(&atlas(), &root);
-    root
-}
-
-/// An atlas of the caller's own, to edit, with a repository open, the trees
-/// standing as given.
-pub fn build_from(atlas: &Path, repository: &Path, revisions: FixedRevision) -> GraphStore {
+/// The fixture atlas, to edit, with the [`sample`] codebase open, the trees standing
+/// as given.
+pub fn build_to_edit(files: &MemoryFiles, revisions: FixedRevision) -> GraphStore {
     let inputs = Inputs {
-        atlas: atlas.into(),
         editable: true,
-        repository: Some(repository.into()),
+        repository: Some(sample()),
+        ..fixture()
     };
     let env = Environment {
         revisions: Box::new(revisions),
-        ..environment()
+        ..environment_on(files)
     };
     GraphStore::build(&inputs, env).unwrap()
 }
 
-/// The fixture atlas alone.
+/// Every file in a folder and below it, with what it holds. Two of these are the
+/// same when nothing was written, made or removed there.
+pub fn files_in(files: &MemoryFiles, folder: impl AsRef<Path>) -> BTreeMap<PathBuf, String> {
+    files
+        .walk(folder.as_ref(), Box::new(|_, _| false))
+        .into_iter()
+        .filter(|entry| !entry.is_folder)
+        .map(|entry| (entry.path.clone(), files.read(&entry.path).unwrap()))
+        .collect()
+}
+
+/// The fixture atlas alone, which is only read.
 pub fn build_fixture() -> GraphStore {
-    GraphStore::build(&fixture(), environment()).unwrap()
+    GraphStore::build(&fixture(), environment_on(&fixtures_in_memory())).unwrap()
 }
 
 pub fn ask(store: &GraphStore, sparql: &str) -> bool {

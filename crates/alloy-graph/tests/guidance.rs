@@ -12,26 +12,27 @@ use alloy_graph::{
         ClaimKind, Decision, Guidance, Guide, LintRules, Outcome,
         commands::{Command, stage},
     },
+    files::MemoryFiles,
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
-use common::{environment, project};
-use std::fs;
+use common::{environment_on, project};
 
-/// A codebase called "sample", and the catalogue its decisions are about.
+/// A codebase in `/world/sample`, and in `/world/atlas` the catalogue that its
+/// decisions are about.
 struct World {
-    folder: tempfile::TempDir,
+    files: MemoryFiles,
     ids: common::CountingIds,
 }
 
 impl World {
     fn new(records: &[(&str, &str)]) -> Self {
         let world = Self {
-            folder: tempfile::tempdir().unwrap(),
+            files: MemoryFiles::default(),
             ids: common::ids(3),
         };
-        fs::create_dir_all(world.folder.path().join("sample")).unwrap();
-        fs::create_dir_all(world.folder.path().join("atlas/intents")).unwrap();
+        world.files.put_folder("/world/sample");
+        world.files.put_folder("/world/atlas/intents");
         for (key, text) in records {
             world.teach(key, text);
         }
@@ -39,18 +40,16 @@ impl World {
     }
 
     fn teach(&self, key: &str, text: &str) {
-        let file = self.folder.path().join("atlas/intents").join(format!("{key}.toml"));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
+        self.files.put(format!("/world/atlas/intents/{key}.toml"), text);
     }
 
     fn store(&self) -> GraphStore {
         let inputs = Inputs {
-            atlas: self.folder.path().join("atlas"),
+            atlas: "/world/atlas".into(),
             editable: false,
-            repository: Some(self.folder.path().join("sample")),
+            repository: Some("/world/sample".into()),
         };
-        GraphStore::build(&inputs, environment()).unwrap()
+        GraphStore::build(&inputs, environment_on(&self.files)).unwrap()
     }
 
     fn make(&self, command: &Command) {
@@ -335,7 +334,7 @@ fn intents_that_specialize_each_other_all_stay() {
 fn a_decision_about_an_intent_that_left_the_catalogue_is_named_apart() {
     let world = World::new(&[("team/a", &titled("A", "")), ("team/b", &titled("B", ""))]);
     world.adopt(&["team/a", "team/b"]);
-    fs::remove_file(world.folder.path().join("atlas/intents/team/a.toml")).unwrap();
+    world.files.take_out("/world/atlas/intents/team/a.toml");
     let guidance = world.guidance(&[]);
     assert_eq!(titles(&guidance.adopted), ["B"]);
     assert_eq!(guidance.unknown, [vocab::instance(Kind::Intent, &["team/a"])]);

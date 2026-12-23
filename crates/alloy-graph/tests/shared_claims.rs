@@ -1,6 +1,6 @@
 //! The claims of a catalogue that have a file of their own: what the files
 //! say, what is wrong with them, and what each edit does to them. Every
-//! catalogue here is a copy in a temporary folder.
+//! catalogue here is in memory.
 #![expect(
     clippy::panic,
     clippy::unwrap_used,
@@ -16,12 +16,15 @@ use alloy_graph::{
         commands::{Command, stage},
         shared::NewClaim,
     },
-    files::DiskFiles,
+    files::{FileGateway, MemoryFiles},
     model::NamedNode,
     vocab::{self, Kind},
 };
-use common::{CountingIds, ask, environment};
-use std::path::PathBuf;
+use common::{CountingIds, ask, environment_on};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
 const RUST: &str = "craftsperson/rust/isolate-functional-core";
@@ -83,8 +86,10 @@ fn reword(claim: &str, text: &str) -> Command {
     }
 }
 
+/// A catalogue that is open. A test holds the files too, and changes them as
+/// a person with an editor would.
 struct Desk {
-    dir: tempfile::TempDir,
+    files: MemoryFiles,
     inputs: Inputs,
     store: GraphStore,
     ids: CountingIds,
@@ -101,22 +106,19 @@ impl Desk {
     }
 
     /// The fixture catalogue with these files.
-    fn with(files: &[(&str, &str)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let atlas = common::copy_atlas(dir.path());
-        for (path, text) in files {
-            let path = atlas.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+    fn with(more: &[(&str, &str)]) -> Self {
+        let (files, atlas) = (common::fixtures_in_memory(), common::atlas());
+        for (path, text) in more {
+            files.put(atlas.join(path), *text);
         }
         let inputs = Inputs {
             atlas,
             editable: true,
             repository: None,
         };
-        let store = GraphStore::build(&inputs, environment()).unwrap();
+        let store = GraphStore::build(&inputs, environment_on(&files)).unwrap();
         Self {
-            dir,
+            files,
             inputs,
             store,
             ids: common::ids(9),
@@ -128,18 +130,37 @@ impl Desk {
     }
 
     fn text(&self, file: &str) -> String {
-        std::fs::read_to_string(self.path(file)).unwrap()
+        self.files.read(&self.path(file)).unwrap()
+    }
+
+    /// Write a file by hand.
+    fn put(&self, file: &str, text: &str) {
+        self.files.put(self.path(file), text);
+    }
+
+    /// Everything there is, by path: where it leads, and its text when it is
+    /// a file.
+    fn everything(&self) -> BTreeMap<PathBuf, (Option<PathBuf>, Option<String>)> {
+        self.files
+            .walk(Path::new("/"), Box::new(|_, _| false))
+            .into_iter()
+            .map(|entry| {
+                let leads_to = self.files.resolve(&entry.path).ok();
+                let text = self.files.read(&entry.path).ok();
+                (entry.path, (leads_to, text))
+            })
+            .collect()
     }
 
     fn reopen(&mut self) {
-        self.store = GraphStore::build(&self.inputs, environment()).unwrap();
+        self.store = GraphStore::build(&self.inputs, environment_on(&self.files)).unwrap();
     }
 
     /// Change one text of a file by hand.
     fn rewrite(&mut self, file: &str, from: &str, to: &str) {
         let before = self.text(file);
         assert!(before.contains(from), "{file} has no {from}");
-        std::fs::write(self.path(file), before.replacen(from, to, 1)).unwrap();
+        self.put(file, &before.replacen(from, to, 1));
         self.reopen();
     }
 
@@ -147,7 +168,7 @@ impl Desk {
     fn prepend(&mut self, key: &str, lines: &str) {
         let file = record(key);
         let text = self.text(&file);
-        std::fs::write(self.path(&file), format!("{lines}{text}")).unwrap();
+        self.put(&file, &format!("{lines}{text}"));
         self.reopen();
     }
 
@@ -169,8 +190,7 @@ impl Desk {
     /// Save, and give the lines that went and came in each file.
     #[track_caller]
     fn save(&mut self, commands: &[Command]) -> Vec<(String, Vec<String>)> {
-        let read =
-            |desk: &Self, file: &str| std::fs::read_to_string(desk.path(file)).unwrap_or_default();
+        let read = |desk: &Self, file: &str| desk.files.read(&desk.path(file)).unwrap_or_default();
         let draft = self.stage(commands).unwrap();
         let planned = self.store.would_write(&draft).unwrap();
         let before: Vec<String> = planned.catalogue.iter().map(|file| read(self, file)).collect();
@@ -194,14 +214,16 @@ impl Desk {
     /// The problems with the shared claims. The fixture has others.
     fn problems(&self) -> Vec<Problem> {
         let first = examine_fixture();
-        let mut problems = catalogue::examine(&DiskFiles, &self.inputs.atlas).unwrap().problems;
+        let mut problems = catalogue::examine(&self.files, &self.inputs.atlas).unwrap().problems;
         problems.retain(|problem| !first.contains(problem));
         problems
     }
 }
 
 fn examine_fixture() -> Vec<Problem> {
-    catalogue::examine(&DiskFiles, &common::atlas()).unwrap().problems
+    catalogue::examine(&common::fixtures_in_memory(), &common::atlas())
+        .unwrap()
+        .problems
 }
 
 fn record(key: &str) -> String {
@@ -257,9 +279,7 @@ fn a_claim_file_is_a_claim_that_intents_and_other_threats_name() {
 fn no_intent_can_have_the_name_of_a_claim_file() {
     let mut desk = Desk::new();
     let text = desk.text(&record(SPARSE));
-    let path = desk.path("intents/claims/comprehension/purpose.toml");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
+    desk.put("intents/claims/comprehension/purpose.toml", &text);
     desk.reopen();
     assert_eq!(desk.store.domain().unwrap().claim(&shared(PURPOSE)).unwrap().text.value, {
         "A reader cannot tell what the code is for."
@@ -277,7 +297,7 @@ fn no_intent_can_have_the_name_of_a_claim_file() {
 fn a_claim_that_nothing_uses_is_no_problem() {
     let desk = Desk::new();
     assert_eq!(desk.problems(), []);
-    let examined = catalogue::examine(&DiskFiles, &desk.inputs.atlas).unwrap();
+    let examined = catalogue::examine(&desk.files, &desk.inputs.atlas).unwrap();
     assert_eq!((examined.claims, examined.records), (3, 6));
 }
 
@@ -285,7 +305,7 @@ fn a_claim_that_nothing_uses_is_no_problem() {
 fn a_claim_file_that_cannot_be_used_is_reported_and_the_rest_still_loads() {
     let mut desk = Desk::new();
     desk.save(&[uses(GENERAL, PURPOSE)]);
-    std::fs::write(desk.path("claims/comprehension/purpose.toml"), "kind = ").unwrap();
+    desk.put("claims/comprehension/purpose.toml", "kind = ");
     desk.reopen();
     let failures = &desk.store.report().parse_failures;
     assert!(
@@ -550,7 +570,7 @@ fn old_words_are_those_of_an_intent_that_uses_the_claim() {
         desk.save(&[uses(GENERAL, PURPOSE)]);
         let file = "claims/comprehension/purpose.toml";
         let text = desk.text(file);
-        std::fs::write(desk.path(file), text + &entry).unwrap();
+        desk.put(file, &(text + &entry));
         let problems = desk.problems();
         let found = problems.iter().find(|one| one.field.as_deref() == Some(field));
         assert_eq!(found.map(|one| one.problem.as_str()), Some(problem), "{problems:?}");
@@ -581,7 +601,7 @@ case_of = [\"comprehension/purpose\", \"comprehension/understanding\"]
 #[test]
 fn a_catalogue_without_claims_gets_its_first_one() {
     let mut desk = Desk::with(&[]);
-    assert!(!desk.path("claims").exists());
+    assert!(!desk.files.is_there(&desk.path("claims")));
     let saved = desk.save(&[
         new_claim(UNDERSTANDING, "Code is hard to follow.", &[]),
         Command::MarkCaseOf {
@@ -740,7 +760,7 @@ fn a_claim_is_removed_with_its_file_once_nothing_uses_it() {
         remove(PURPOSE),
     ]);
     assert_eq!(saved.len(), 2);
-    assert!(!desk.path("claims/comprehension/purpose.toml").exists());
+    assert!(!desk.files.is_there(&desk.path("claims/comprehension/purpose.toml")));
     assert!(desk.store.domain().unwrap().claim(&shared(PURPOSE)).is_none());
 }
 
@@ -821,27 +841,27 @@ fn a_claim_file_that_changed_since_it_was_read_is_not_overwritten() {
         } else {
             file
         };
-        std::fs::write(desk.path(place), &by_hand).unwrap();
+        desk.put(place, &by_hand);
+        let before = desk.everything();
         let error = desk.store.commit(&draft).unwrap_err().to_string();
         assert!(error.contains(place), "{error}");
         assert_eq!(desk.text(place), by_hand);
-        std::fs::write(desk.path(file), PURPOSE_TEXT).unwrap();
+        assert_eq!(desk.everything(), before, "a refused save wrote something");
+        desk.put(file, PURPOSE_TEXT);
         desk.reopen();
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn nothing_is_written_through_a_link_that_leads_out_of_the_catalogue() {
     let mut desk = Desk::new();
-    let outside = desk.dir.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
+    let outside = Path::new("/world/outside");
     let file = outside.join("purpose.toml");
-    std::fs::write(&file, PURPOSE_TEXT).unwrap();
-    std::fs::remove_file(desk.path("claims/comprehension/purpose.toml")).unwrap();
-    std::os::unix::fs::symlink(&file, desk.path("claims/comprehension/purpose.toml")).unwrap();
-    std::os::unix::fs::symlink(&outside, desk.path("claims/away")).unwrap();
+    desk.files.put(&file, PURPOSE_TEXT);
+    desk.files.put_link(desk.path("claims/comprehension/purpose.toml"), &file);
+    desk.files.put_link(desk.path("claims/away"), outside);
     desk.reopen();
+    let before = desk.everything();
     for change in [
         reword(PURPOSE, "A reader is lost."),
         Command::RemoveClaim {
@@ -854,8 +874,9 @@ fn nothing_is_written_through_a_link_that_leads_out_of_the_catalogue() {
         if let Ok(draft) = desk.stage(&[change]) {
             desk.store.commit(&draft).unwrap_err();
         }
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), PURPOSE_TEXT);
-        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+        assert_eq!(desk.files.read(&file).unwrap(), PURPOSE_TEXT);
+        assert_eq!(desk.files.list(outside).unwrap(), [file.as_path()]);
+        assert_eq!(desk.everything(), before, "a refused save wrote something");
     }
 }
 
@@ -871,7 +892,7 @@ fn other_ways_to_write_the_same_in_toml_can_be_edited_too() {
         let mut desk = Desk::new();
         desk.rewrite(&general, own_threat, at_its_place);
         let text = desk.text(&general);
-        std::fs::write(desk.path(&general), text + at_the_end).unwrap();
+        desk.put(&general, &(text + at_the_end));
         let entry = "reworded = [{ intent = 'craftsperson/isolate-functional-core', was = 'Old.', as = 'New.' }]\n";
         desk.rewrite("claims/comprehension/purpose.toml", "kind", &format!("{entry}kind"));
         assert_eq!(desk.problems(), [], "{at_its_place}{at_the_end}");

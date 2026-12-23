@@ -48,7 +48,7 @@ fn import_provenance_is_reachable_by_sparql() {
 
 #[test]
 fn a_missing_atlas_revision_is_left_out() {
-    let mut env = common::environment();
+    let mut env = common::environment_on(&common::fixtures_in_memory());
     env.revisions = Box::new(common::FixedRevision::at(None));
     let store = alloy_graph::GraphStore::build(&common::fixture(), env).unwrap();
     assert!(ask(&store, "ASK { ?activity a prov:Activity ; prov:startedAtTime ?t }"));

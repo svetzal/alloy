@@ -17,6 +17,7 @@ use alloy_graph::{
         commands::{Command, FindingInput, IntentField, stage},
         resolve::{Tree, Verdict},
     },
+    files::{FileGateway, MemoryFiles},
     model::NamedNode,
     repository::FOLDER,
     store::ExportFormat,
@@ -24,12 +25,12 @@ use alloy_graph::{
 };
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use common::{
-    CountingIds, FixedRevision, ask, build_from, column, copy_repo, found, passing, quads,
-    repo_with, reports, run,
+    CountingIds, FixedRevision, ask, atlas, build_to_edit, codebase_with, column, files_in,
+    fixture_codebase, found, passing, quads, reports, run, sample,
 };
 use oxigraph::io::{RdfFormat, RdfParser};
 use serde_json::json;
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 const PREFIXES: &str = "
 @prefix k: <https://vetzal.com/ns/knowledge#> .
@@ -65,26 +66,20 @@ fn noon(day: u32) -> DateTime<Utc> {
 }
 
 struct World {
-    _dir: tempfile::TempDir,
-    atlas: PathBuf,
-    root: PathBuf,
+    files: MemoryFiles,
     store: GraphStore,
     ids: CountingIds,
 }
 
 impl World {
-    /// The fixture atlas with a copy of the fixture repository open.
+    /// The fixture atlas, with the records of the fixture repository.
     fn fixture() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = copy_repo(dir.path());
-        Self::open(dir, root)
+        Self::open(fixture_codebase(), FixedRevision::at(Some("abc123")))
     }
 
     /// The fixture atlas with a repository that has these record files.
-    fn with(files: &[(&str, &str)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = repo_with(dir.path(), files);
-        Self::open(dir, root)
+    fn with(records: &[(&str, &str)]) -> Self {
+        Self::open(codebase_with(records), FixedRevision::at(Some("abc123")))
     }
 
     /// A repository whose one record file is the prefixes, the codebase and
@@ -96,40 +91,28 @@ impl World {
     /// A repository with one record file of the prefixes, the codebase and
     /// the given Turtle, with the trees standing as given.
     fn standing_as(turtle: &str, revisions: FixedRevision) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = repo_with(dir.path(), &[("records.ttl", &format!("{PREFIXES}{turtle}"))]);
-        let atlas = common::copy_atlas(dir.path());
-        let store = build_from(&atlas, &root, revisions);
+        let records = format!("{PREFIXES}{turtle}");
+        Self::open(codebase_with(&[("records.ttl", &records)]), revisions)
+    }
+
+    fn open(files: MemoryFiles, revisions: FixedRevision) -> Self {
+        let store = build_to_edit(&files, revisions);
         Self {
-            _dir: dir,
-            atlas,
-            root,
+            files,
             store,
             ids: common::ids(9),
         }
     }
 
-    /// Build again from what is on disk, with the trees standing as given:
-    /// time has passed and commits may have been made.
-    fn reopen_as(&mut self, revisions: FixedRevision) {
-        self.store = build_from(&self.atlas, &self.root, revisions);
-    }
-
-    fn open(dir: tempfile::TempDir, root: PathBuf) -> Self {
-        let atlas = common::copy_atlas(dir.path());
-        let store = build_from(&atlas, &root, FixedRevision::at(Some("abc123")));
-        Self {
-            _dir: dir,
-            atlas,
-            root,
-            store,
-            ids: common::ids(9),
-        }
-    }
-
-    /// Build again from what is on disk.
+    /// Build again from the files.
     fn reopen(&mut self) {
-        self.store = build_from(&self.atlas, &self.root, FixedRevision::at(Some("abc123")));
+        self.reopen_as(FixedRevision::at(Some("abc123")));
+    }
+
+    /// Build again from the files, with the trees standing as given: time has
+    /// passed and commits may have been made.
+    fn reopen_as(&mut self, revisions: FixedRevision) {
+        self.store = build_to_edit(&self.files, revisions);
     }
 
     fn model(&self) -> DomainModel {
@@ -151,15 +134,26 @@ impl World {
         self.try_apply(&command).unwrap()
     }
 
+    /// The message of a command that must be refused. No file changes.
+    #[track_caller]
     fn refusal(&mut self, command: Command) -> String {
-        match self.try_apply(&command) {
+        let before = self.all_files();
+        let message = match self.try_apply(&command) {
             Err(Error::Command(message)) => message,
             other => panic!("expected a refusal, got {other:?}"),
-        }
+        };
+        assert_eq!(self.all_files(), before, "a refused command wrote something");
+        message
     }
 
+    /// The text of a record file, and nothing when there is no such file.
     fn file(&self, name: &str) -> String {
-        std::fs::read_to_string(self.root.join(FOLDER).join(name)).unwrap_or_default()
+        self.files.read(&record(name)).unwrap_or_default()
+    }
+
+    /// Every file there is, of the atlas and of the codebase.
+    fn all_files(&self) -> BTreeMap<PathBuf, String> {
+        files_in(&self.files, "/")
     }
 
     /// Record what checks found in the codebase as it is open now.
@@ -182,6 +176,11 @@ impl World {
     fn move_to(&mut self, commit: &str) {
         self.reopen_as(code_at(commit));
     }
+}
+
+/// Where a record file of the codebase is.
+fn record(name: &str) -> PathBuf {
+    sample().join(FOLDER).join(name)
 }
 
 fn adopt(intent: NamedNode) -> Command {
@@ -662,8 +661,10 @@ fn adopting_a_shared_intent_writes_the_codebases_own_intent_and_not_the_catalogu
         world.model().with_draft(&draft).describe_draft(&draft)[0].text,
         "Adopted 'Isolate the functional core in Rust' in this codebase"
     );
+    let catalogue = files_in(&world.files, atlas());
     let outcome = world.store.commit(&draft).unwrap();
     assert!(outcome.catalogue.is_empty());
+    assert_eq!(files_in(&world.files, atlas()), catalogue);
     assert_eq!(outcome.codebase, [".intent/codebase.ttl", ".intent/intents.ttl"]);
 
     assert_eq!(
@@ -693,7 +694,7 @@ fn adopting_a_shared_intent_writes_the_codebases_own_intent_and_not_the_catalogu
         codebase
             .contains("agent:stacey-vetzal a prov:Agent ;\n    rdfs:label \"Stacey Vetzal\" .\n")
     );
-    assert!(!world.root.join(".intent/observations.ttl").exists());
+    assert!(!world.files.is_there(&record("observations.ttl")));
     for file in ["codebase.ttl", "intents.ttl"] {
         assert!(no_angle_brackets(&world.file(file)), "{file}");
     }
@@ -1042,7 +1043,7 @@ fn one_save_sends_shared_edits_to_the_catalogue_and_local_edits_to_the_codebase(
     let outcome = world.store.commit(&draft).unwrap();
     assert_eq!(outcome.catalogue, ["intents/craftsperson/isolate-functional-core.toml"]);
     assert_eq!(outcome.codebase, [".intent/intents.ttl"]);
-    let record = std::fs::read_to_string(world.atlas.join(&outcome.catalogue[0])).unwrap();
+    let record = world.files.read(&atlas().join(&outcome.catalogue[0])).unwrap();
     assert!(record.contains("strategy = \"Keep decisions pure.\""), "{record}");
     assert!(!record.contains("local.sample"));
     assert!(!world.file("intents.ttl").contains("Keep decisions pure."));
@@ -1065,8 +1066,8 @@ fn the_shared_title_of_an_adopted_intent_is_still_a_shared_edit() {
         field: IntentField::Title,
         text: "Keep the Rust core pure".into(),
     });
-    let record = world.atlas.join("intents/craftsperson/rust/isolate-functional-core.toml");
-    let text = std::fs::read_to_string(record).unwrap();
+    let record = atlas().join("intents/craftsperson/rust/isolate-functional-core.toml");
+    let text = world.files.read(&record).unwrap();
     assert!(text.contains("title = \"Keep the Rust core pure\""), "{text}");
     assert_eq!(world.standing(&rust()).title, "Keep the Rust core pure");
 }
@@ -1089,8 +1090,7 @@ fn a_file_that_is_not_a_record_is_not_read_and_not_touched() {
     const PAGE: &str = "# Guidance\n\n@prefix this is not Turtle .\n";
     let mut world = World::fixture();
     let without = common::quads(&world.store);
-    let page = world.root.join(FOLDER).join("guidance.md");
-    std::fs::write(&page, PAGE).unwrap();
+    world.files.put(record("guidance.md"), PAGE);
 
     world.reopen();
     assert_eq!(common::quads(&world.store), without);
@@ -1098,7 +1098,7 @@ fn a_file_that_is_not_a_record_is_not_read_and_not_touched() {
 
     world.apply(adopt(sparse()));
     assert!(world.file("intents.ttl").contains("rust.sparse"));
-    assert_eq!(std::fs::read_to_string(&page).unwrap(), PAGE);
+    assert_eq!(world.file("guidance.md"), PAGE);
 }
 
 #[test]
@@ -1213,24 +1213,26 @@ fn what_a_commit_would_write_is_known_before_it_and_writing_nothing_new_names_no
     let draft =
         |world: &World| check::draft(&reports(&world.model()), &world.model(), &run(4)).unwrap().0;
     let first = draft(&world);
-    let before = world.file("codebase.ttl");
+    let before = world.all_files();
     let planned = world.store.would_write(&first).unwrap();
     assert_eq!(planned.codebase, [".intent/codebase.ttl", ".intent/observations.ttl"]);
-    assert_eq!(
-        (world.file("codebase.ttl"), world.file("observations.ttl")),
-        (before, "".into())
-    );
+    assert_eq!(world.all_files(), before);
+    assert_eq!(world.file("observations.ttl"), "");
     assert_eq!(world.store.commit(&first).unwrap(), planned);
     // The same run again would change no file.
     let again = draft(&world);
+    let before = world.all_files();
     assert_eq!(world.store.would_write(&again).unwrap(), alloy_graph::Written::default());
+    assert_eq!(world.all_files(), before);
 
     // It fails where the commit would.
     let broken = World::with(&[
         ("codebase.ttl", PREFIXES),
         ("observations.ttl", "not turtle"),
     ]);
+    let before = broken.all_files();
     let error = broken.store.would_write(&draft(&broken)).unwrap_err();
+    assert_eq!(broken.all_files(), before);
     assert!(error.to_string().contains("could not be read"), "{error}");
 }
 
@@ -1242,19 +1244,19 @@ fn a_record_file_that_changed_since_it_was_read_is_not_overwritten() {
     let (codebase, intents) = (world.file("codebase.ttl"), world.file("intents.ttl"));
 
     // Someone else decides something, and then takes the file away.
-    let path = world.root.join(FOLDER).join("intents.ttl");
+    let path = record("intents.ttl");
     let theirs = format!("{intents}# From another program.\n");
-    std::fs::write(&path, &theirs).unwrap();
+    world.files.put(&path, theirs.as_str());
     const REFUSAL: &str = ".intent/intents.ttl changed on disk since it was read, so nothing was written. Read it again, then make the change again.";
     assert_eq!(world.refusal(adopt(odd())), REFUSAL);
     assert_eq!(world.file("intents.ttl"), theirs);
-    std::fs::remove_file(&path).unwrap();
+    world.files.take_out(&path);
     assert_eq!(world.refusal(adopt(odd())), REFUSAL);
-    assert!(!path.exists());
+    assert!(!world.files.is_there(&path));
     assert_eq!(world.file("codebase.ttl"), codebase);
 
     // Once it is read again, the change goes in beside theirs.
-    std::fs::write(&path, &theirs).unwrap();
+    world.files.put(&path, theirs.as_str());
     world.reopen();
     world.apply(adopt(odd()));
     world.reopen();
@@ -1268,7 +1270,8 @@ fn a_refused_edit_of_several_files_writes_none_of_them_and_says_so_beforehand() 
     // The folder had no records when it was read, and another program has
     // described the codebase since.
     let theirs = format!("{PREFIXES}# From another program.\n");
-    std::fs::write(world.root.join(FOLDER).join("codebase.ttl"), &theirs).unwrap();
+    world.files.put(record("codebase.ttl"), theirs.as_str());
+    let before = world.all_files();
 
     let mut draft = Draft::default();
     stage(&adopt(rust()), &world.model(), &world.ids, &mut draft).unwrap();
@@ -1276,8 +1279,9 @@ fn a_refused_edit_of_several_files_writes_none_of_them_and_says_so_beforehand() 
     let refused = world.store.commit(&draft).unwrap_err().to_string();
     assert!(planned.starts_with(".intent/codebase.ttl changed on disk"), "{planned}");
     assert_eq!(refused, planned);
+    assert_eq!(world.all_files(), before);
     assert_eq!(world.file("codebase.ttl"), theirs);
-    assert!(!world.root.join(FOLDER).join("intents.ttl").exists());
+    assert!(!world.files.is_there(&record("intents.ttl")));
 }
 
 #[test]
@@ -1286,7 +1290,7 @@ fn a_change_to_a_file_that_an_edit_leaves_alone_does_not_stop_it() {
     world.apply(adopt(rust()));
     world.apply(looked(rust(), Outcome::BorneOut, 5));
     let theirs = format!("{}# From another program.\n", world.file("observations.ttl"));
-    std::fs::write(world.root.join(FOLDER).join("observations.ttl"), &theirs).unwrap();
+    world.files.put(record("observations.ttl"), theirs.as_str());
     // Two edits in a row: what this program wrote itself is no surprise.
     world.apply(adopt(odd()));
     world.apply(adopt(sparse()));
@@ -1658,7 +1662,7 @@ fn a_check_on_the_next_commit_keeps_a_fingerprint_and_a_check_at_a_commit_keeps_
 #[test]
 fn a_pointer_resolves_to_the_one_later_commit_with_the_same_files() {
     let (mut world, pending) = observed_before_its_commit();
-    let before = world.file("observations.ttl");
+    let before = world.all_files();
     // The work is committed as it was checked. A second commit follows it,
     // and an unrelated branch commit has other files.
     let committed = FixedRevision {
@@ -1683,7 +1687,7 @@ fn a_pointer_resolves_to_the_one_later_commit_with_the_same_files() {
         "Isolate the functional core in Rust, the codebase, next after abc123: resolved: at revision ccc333"
     );
     // Looking changes nothing.
-    assert_eq!(world.file("observations.ttl"), before);
+    assert_eq!(world.all_files(), before);
     assert_eq!(
         world.standing(&rust()).observation.as_ref().unwrap().pointer_notes,
         ["What was checked in the codebase has since been committed as revision ccc333."]
@@ -1707,7 +1711,7 @@ fn a_pointer_resolves_to_the_one_later_commit_with_the_same_files() {
 #[test]
 fn a_pointer_is_left_alone_when_what_was_committed_differs_or_two_commits_match() {
     let (mut world, pending) = observed_before_its_commit();
-    let before = world.file("observations.ttl");
+    let before = world.all_files();
     let differs = FixedRevision {
         commits: vec![("ccc333", "abc123", files("ed17ed"))],
         ..pending.clone()
@@ -1715,7 +1719,7 @@ fn a_pointer_is_left_alone_when_what_was_committed_differs_or_two_commits_match(
     world.reopen_as(differs);
     assert!(world.store.resolutions().iter().all(|r| r.verdict == Verdict::Differs));
     assert!(world.store.resolve_draft().unwrap().is_empty());
-    assert_eq!(world.file("observations.ttl"), before);
+    assert_eq!(world.all_files(), before);
     let observation = world.standing(&rust()).observation.clone().unwrap();
     assert_eq!(observation.revision, Some(Revision::NextAfter("abc123".into())));
     assert_eq!(

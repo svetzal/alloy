@@ -414,15 +414,18 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   Neither gateway holds a rule: what an answer means is decided by what asks.
 - `files::MemoryFiles` is for tests and examples, also those of the front ends. When a
   gateway gets a new method or behaviour, add a case to `tests/files.rs`. Each case there
-  runs on files in memory in every build, and on disk when somebody asks for it:
+  runs on files in memory in every build, and on disk when somebody asks for it.
+- No test that runs by default does I/O. `common::environment_on` gives the effects on
+  files in memory, and `common::fixtures_in_memory` the fixtures. `tests/undecided.rs`
+  shows how. A test that needs the disk or git is marked
+  `#[ignore = "integration: <what it needs>"]`, and what it decides is also tested without
+  I/O. `MemoryFiles` does not read `.gitignore` files, so a test about them needs the disk.
+- The gates do not run the ignored tests. Run them after a change to `files/disk.rs`,
+  `files/memory.rs`, `git.rs` or the crates that those use:
 
   ```bash
-  cargo test -p alloy-graph --test files -- --ignored
+  cargo test -p alloy-graph --test files --test git --test projects -- --ignored
   ```
-- New tests use files in memory: `common::environment_on` gives the effects, and
-  `common::fixtures_in_memory` the fixtures. `tests/undecided.rs` shows how. The tests that
-  still use files on disk are being moved over. `MemoryFiles` does not read `.gitignore`
-  files, so a test about them needs the disk and is marked `#[ignore]`.
 - Tests never write to `tests/fixtures/`. The fixtures in memory are a test's own to
   change. A test on disk copies what it changes to a temporary folder. A new fixture file
   also goes in the list `common::FIXTURES`.

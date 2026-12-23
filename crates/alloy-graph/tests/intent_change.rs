@@ -1,6 +1,6 @@
 //! Intent leads and code follows. When an intent is changed, the code that
 //! met it has a new target to reach: it has not been checked against the
-//! intent as it is now. These tests change a real atlas record on disk, or
+//! intent as it is now. These tests change the file of an atlas record, or
 //! save an edit, and read how each intent then stands in the codebase.
 #![expect(
     clippy::panic,
@@ -17,13 +17,15 @@ use alloy_graph::{
         commands::{Command, IntentField, stage},
         resolve::Verdict,
     },
+    files::{FileGateway, MemoryFiles},
     model::{Literal, NamedNode},
     store::ExportFormat,
     vocab::{self, Kind},
 };
 use chrono::{DateTime, TimeZone, Utc};
-use common::{CountingIds, FixedRevision, build_from, copy_atlas, repo_with, reports, run};
-use std::path::PathBuf;
+use common::{
+    CountingIds, FixedRevision, build_to_edit, codebase_with, files_in, reports, run, sample,
+};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
 const RUST: &str = "craftsperson/rust/isolate-functional-core";
@@ -40,9 +42,7 @@ fn noon(day: u32) -> DateTime<Utc> {
 /// An atlas of its own, which the test may change, and a repository with no
 /// records yet.
 struct World {
-    _dir: tempfile::TempDir,
-    atlas: PathBuf,
-    root: PathBuf,
+    files: MemoryFiles,
     store: GraphStore,
     ids: CountingIds,
 }
@@ -59,31 +59,27 @@ impl World {
 
     /// A repository whose one record file holds the given Turtle.
     fn with_records(turtle: &str, revisions: FixedRevision) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let atlas = copy_atlas(dir.path());
-        let files: &[(&str, &str)] = if turtle.is_empty() {
+        let records: &[(&str, &str)] = if turtle.is_empty() {
             &[]
         } else {
             &[("records.ttl", turtle)]
         };
-        let root = repo_with(dir.path(), files);
-        let store = build_from(&atlas, &root, revisions);
+        let files = codebase_with(records);
+        let store = build_to_edit(&files, revisions);
         Self {
-            _dir: dir,
-            atlas,
-            root,
+            files,
             store,
             ids: common::ids(9),
         }
     }
 
-    /// Build again from what is on disk, as a later start of the program.
+    /// Build again from the files, as a later start of the program.
     fn reopen(&mut self) {
         self.reopen_as(FixedRevision::at(Some("abc123")));
     }
 
     fn reopen_as(&mut self, revisions: FixedRevision) {
-        self.store = build_from(&self.atlas, &self.root, revisions);
+        self.store = build_to_edit(&self.files, revisions);
     }
 
     fn model(&self) -> DomainModel {
@@ -101,16 +97,16 @@ impl World {
     }
 
     fn observations(&self) -> String {
-        std::fs::read_to_string(self.root.join(".intent/observations.ttl")).unwrap_or_default()
+        self.files.read(&sample().join(".intent/observations.ttl")).unwrap_or_default()
     }
 
-    /// Change the text of an atlas record on disk, as an edit to the atlas.
+    /// Change the text of an atlas record, as an edit to the atlas.
     fn rewrite(&self, key: &str, change: impl Fn(&str) -> String) {
-        let path = self.atlas.join("intents").join(format!("{key}.toml"));
-        let before = std::fs::read_to_string(&path).unwrap();
+        let path = common::atlas().join("intents").join(format!("{key}.toml"));
+        let before = self.files.read(&path).unwrap();
         let after = change(&before);
         assert_ne!(before, after, "the record should change");
-        std::fs::write(path, after).unwrap();
+        self.files.put(path, after);
     }
 
     /// Record what the five checks of the fixture found.
@@ -488,7 +484,9 @@ fn a_property_that_is_not_named_as_covered_does_not_count_wherever_it_is_stated(
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 ";
-    std::fs::write(world.root.join(".intent/more.ttl"), format!("{prefixes}{everywhere}")).unwrap();
+    world
+        .files
+        .put(sample().join(".intent/more.ttl"), format!("{prefixes}{everywhere}"));
     world.reopen();
     let local = "SELECT ?x { ?x i:addedLater ?y ; i:stance i:adopted }";
     assert_eq!(common::column(&world.store, local).len(), 1);
@@ -589,6 +587,7 @@ fn editing_one_intent_changes_the_standing_of_that_intent_only() {
     let written = world.observations();
 
     reword_rust(&world);
+    let files = files_in(&world.files, "/");
     // The edit is committed to the atlas, so the atlas is at a new commit.
     // Its check code is as it was.
     let check = || vec![TreeEntry::new("checks/rust/core-has-no-io.py", "c4ec")];
@@ -613,6 +612,7 @@ fn editing_one_intent_changes_the_standing_of_that_intent_only() {
     assert!(!other.observation.as_ref().unwrap().intent_changed);
     // Reading changes no record.
     assert_eq!(world.observations(), written);
+    assert_eq!(files_in(&world.files, "/"), files);
 }
 
 #[test]

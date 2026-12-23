@@ -16,12 +16,12 @@ use alloy_graph::{
         ClaimKind, DomainModel, Outcome, StandingKind,
         commands::{Command, IntentField},
     },
+    files::{FileGateway, FileKind, MemoryFiles},
     model::{Literal, NamedNode, Term},
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
-use common::{Desk, FixedRevision, build_from, copy_atlas, new_intent, repo_with};
-use std::path::{Path, PathBuf};
+use common::{Desk, FixedRevision, build_to_edit, codebase_with, new_intent};
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
 const RUST: &str = "craftsperson/rust/isolate-functional-core";
@@ -33,9 +33,7 @@ const CHANGED: StandingKind = StandingKind::IntentChanged {
 };
 
 struct World {
-    _dir: tempfile::TempDir,
-    atlas: PathBuf,
-    root: PathBuf,
+    files: MemoryFiles,
     desk: Desk,
 }
 
@@ -100,21 +98,17 @@ fn looked(outcome: Outcome) -> Command {
     }
 }
 
-fn store(atlas: &Path, root: &Path) -> GraphStore {
-    build_from(atlas, root, FixedRevision::at(Some("abc123")))
+fn store(files: &MemoryFiles) -> GraphStore {
+    build_to_edit(files, FixedRevision::at(Some("abc123")))
 }
 
 impl World {
     /// The fixture atlas, and a repository with no records.
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let atlas = copy_atlas(dir.path());
-        let root = repo_with(dir.path(), &[]);
-        let store = store(&atlas, &root);
+        let files = codebase_with(&[]);
+        let store = store(&files);
         Self {
-            _dir: dir,
-            atlas,
-            root,
+            files,
             desk: Desk::new(store),
         }
     }
@@ -131,17 +125,17 @@ impl World {
         self.new_claim(SHARED, ClaimKind::Threat)
     }
 
-    /// Build again from what is on disk, as a later start of the program.
+    /// Build again from the files, as a later start of the program.
     fn reopen(&mut self) {
-        self.desk.store = store(&self.atlas, &self.root);
+        self.desk.store = store(&self.files);
     }
 
-    /// Change one text of a file of the atlas on disk, by hand.
+    /// Change one text of a file of the atlas, by hand.
     fn rewrite(&mut self, file: &str, from: &str, to: &str) {
-        let path = self.atlas.join(file);
-        let before = std::fs::read_to_string(&path).unwrap();
+        let path = common::atlas().join(file);
+        let before = self.files.read(&path).unwrap();
         assert!(before.contains(from), "the record has the text");
-        std::fs::write(path, before.replacen(from, to, 1)).unwrap();
+        self.files.put(path, before.replacen(from, to, 1));
         self.reopen();
     }
 
@@ -497,7 +491,8 @@ fn what_the_codebase_states_for_an_intent_can_be_reworded_by_a_merge() {
     assert_eq!(world.stands(), StandingKind::Held);
     world.apply(reword(&third, "Prices never change."));
     assert_eq!(world.stands(), CHANGED);
-    assert!(world.root.join(".intent/intents.ttl").is_file());
+    let intents = common::sample().join(".intent/intents.ttl");
+    assert_eq!(world.files.kind(&intents), Some(FileKind::File));
 }
 
 // Whether a failed check has drifted uses the same comparison.

@@ -22,6 +22,16 @@ const SET_FOR_HOOKS: [&str; 6] = [
     "GIT_OBJECT_DIRECTORY",
 ];
 
+/// Git, told to read this checkout.
+fn command(tree: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    for variable in SET_FOR_HOOKS {
+        command.env_remove(variable);
+    }
+    command.arg("--no-optional-locks").arg("-C").arg(tree).args(arguments);
+    command
+}
+
 /// Run git in a checkout, give it `input`, and return what it printed when
 /// it succeeds. Give it only commands that read: `--no-optional-locks` keeps
 /// git from refreshing the index, and nothing may be added to the object
@@ -43,15 +53,7 @@ const SET_FOR_HOOKS: [&str; 6] = [
 /// }
 /// ```
 pub fn read(tree: &Path, arguments: &[&str], input: &[u8]) -> Option<Vec<u8>> {
-    let mut command = Command::new("git");
-    for variable in SET_FOR_HOOKS {
-        command.env_remove(variable);
-    }
-    let mut child = command
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(tree)
-        .args(arguments)
+    let mut child = command(tree, arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -75,35 +77,142 @@ fn paths(listing: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The arguments with which git lists the changed and untracked files in scope.
+fn status_arguments(scope: Scope<'_>) -> Vec<String> {
+    let mut arguments = ["status", "--porcelain", "--"].map(String::from).to_vec();
+    match scope {
+        Scope::Whole => arguments.push(".".into()),
+        Scope::Only(paths) => arguments.extend(paths.iter().map(|path| (*path).to_owned())),
+        Scope::OnlyCode { under, except } => {
+            arguments.extend(under.iter().map(|folder| (*folder).to_owned()));
+            arguments.extend(except.iter().map(|folder| format!(":(exclude,glob){folder}/**")));
+            arguments.extend(
+                [":(exclude,glob)**/*.md", ":(exclude,glob)**/fixtures/**"].map(Into::into),
+            );
+        }
+        Scope::Without(path) => arguments.extend([".".into(), format!(":(exclude){path}")]),
+    }
+    arguments
+}
+
+/// Where a tree stands, from what `rev-parse HEAD` and `status` printed.
+fn revision_from(head: &[u8], status: &[u8]) -> Option<Revision> {
+    let commit = std::str::from_utf8(head).ok()?;
+    // Changed and untracked files, one to a line. None means clean.
+    Some(Revision::new(commit.trim(), status.is_empty()))
+}
+
+/// The files that git listed, without those that it listed as deleted.
+fn without_deleted(listed: &[u8], deleted: &[u8]) -> Vec<String> {
+    let deleted: HashSet<String> = paths(deleted).into_iter().collect();
+    paths(listed).into_iter().filter(|path| !deleted.contains(path)).collect()
+}
+
+/// What has a path that git listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Found {
+    File,
+    /// A link, with the text that says where it leads.
+    Link(Vec<u8>),
+    /// Nothing, or something that git keeps no content of. A folder here is
+    /// another repository's checkout, and its files are not part of this tree.
+    NoContent,
+}
+
+/// Look at what has a path, without following a link. `None` when a link cannot
+/// be read.
+fn look(path: &Path) -> Option<Found> {
+    let Ok(about) = std::fs::symlink_metadata(path) else {
+        return Some(Found::NoContent);
+    };
+    if about.is_symlink() {
+        let target = std::fs::read_link(path).ok()?;
+        return Some(Found::Link(target.as_os_str().as_encoded_bytes().to_vec()));
+    }
+    Some(if about.is_file() {
+        Found::File
+    } else {
+        Found::NoContent
+    })
+}
+
+/// What git has to give a hash.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ToHash {
+    /// Files, by their paths.
+    files: Vec<String>,
+    /// Links, each by its path and its text. Git keeps the text of a link, not
+    /// what it points at.
+    links: Vec<(String, Vec<u8>)>,
+}
+
+fn to_hash(found: Vec<(String, Found)>) -> ToHash {
+    let mut all = ToHash::default();
+    for (path, what) in found {
+        match what {
+            Found::File => all.files.push(path),
+            Found::Link(text) => all.links.push((path, text)),
+            Found::NoContent => {}
+        }
+    }
+    all
+}
+
+/// The entry of a link, from what `hash-object` printed for its text.
+fn link_entry(path: String, printed: &[u8]) -> TreeEntry {
+    TreeEntry::new(path, String::from_utf8_lossy(printed).trim())
+}
+
+/// The entries of these files, from the hashes that `hash-object` printed, one to
+/// a line and in the same order. `None` when there is not one for each file.
+fn file_entries(files: Vec<String>, printed: &[u8]) -> Option<Vec<TreeEntry>> {
+    let blobs: Vec<&str> = std::str::from_utf8(printed).ok()?.lines().collect();
+    (blobs.len() == files.len()).then(|| {
+        files
+            .into_iter()
+            .zip(blobs)
+            .map(|(path, blob)| TreeEntry::new(path, blob))
+            .collect()
+    })
+}
+
+/// The files of a commit, from what `ls-tree -r -z` printed.
+fn committed_entries(listing: &[u8]) -> Vec<TreeEntry> {
+    paths(listing)
+        .iter()
+        .filter_map(|line| {
+            // "<mode> <type> <hash>\t<path>"
+            let (about, path) = line.split_once('\t')?;
+            let mut fields = about.split(' ');
+            let (_mode, kind, blob) = (fields.next()?, fields.next()?, fields.next()?);
+            (kind == "blob").then(|| TreeEntry::new(path, blob))
+        })
+        .collect()
+}
+
+/// The commits with this parent, from what `rev-list --parents` printed: on each
+/// line a commit, and then its parents.
+fn children_of(commit: &str, listing: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(listing)
+        .lines()
+        .filter_map(|line| {
+            let mut names = line.split(' ');
+            let child = names.next()?;
+            names.any(|parent| parent == commit).then(|| child.to_owned())
+        })
+        .collect()
+}
+
 /// Reads where a checkout stands by running git. When git is not installed,
 /// or the folder has no history, every answer is that nothing is known.
 pub struct GitRevision;
 
 impl RevisionGateway for GitRevision {
     fn revision(&self, tree: &Path, scope: Scope<'_>) -> Option<Revision> {
-        let commit = String::from_utf8(read(tree, &["rev-parse", "HEAD"], b"")?).ok()?;
-        let (outside, excluded);
-        let mut arguments = vec!["status", "--porcelain", "--"];
-        match scope {
-            Scope::Whole => arguments.push("."),
-            Scope::Only(paths) => arguments.extend(paths),
-            Scope::OnlyCode { under, except } => {
-                arguments.extend(under);
-                excluded = except
-                    .iter()
-                    .map(|folder| format!(":(exclude,glob){folder}/**"))
-                    .collect::<Vec<_>>();
-                arguments.extend(excluded.iter().map(String::as_str));
-                arguments.extend([":(exclude,glob)**/*.md", ":(exclude,glob)**/fixtures/**"]);
-            }
-            Scope::Without(path) => {
-                outside = format!(":(exclude){path}");
-                arguments.extend([".", outside.as_str()]);
-            }
-        }
-        // Changed and untracked files, one to a line. None means clean.
-        let status = read(tree, &arguments, b"")?;
-        Some(Revision::new(commit.trim(), status.is_empty()))
+        let head = read(tree, &["rev-parse", "HEAD"], b"")?;
+        let arguments = status_arguments(scope);
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        revision_from(&head, &read(tree, &arguments, b"")?)
     }
 
     fn working_tree(&self, tree: &Path) -> Option<Vec<TreeEntry>> {
@@ -118,69 +227,175 @@ impl RevisionGateway for GitRevision {
             ],
             b"",
         )?;
-        let deleted: HashSet<String> =
-            paths(&read(tree, &["ls-files", "-z", "--deleted"], b"")?).into_iter().collect();
-        let mut files = vec![];
-        let mut entries = vec![];
-        for path in paths(&listed) {
-            if deleted.contains(&path) {
-                continue;
-            }
-            let Ok(kind) = std::fs::symlink_metadata(tree.join(&path)) else {
-                continue;
-            };
-            if kind.is_symlink() {
-                // Git keeps the text of a link, not what it points at.
-                let target = std::fs::read_link(tree.join(&path)).ok()?;
-                let blob =
-                    read(tree, &["hash-object", "--stdin"], target.as_os_str().as_encoded_bytes())?;
-                entries.push(TreeEntry::new(path, String::from_utf8_lossy(&blob).trim()));
-            } else if kind.is_file() {
-                files.push(path);
-            }
-            // A folder here is another repository's checkout. Its files are
-            // not part of this tree.
-        }
+        let deleted = read(tree, &["ls-files", "-z", "--deleted"], b"")?;
+        let found = without_deleted(&listed, &deleted)
+            .into_iter()
+            .map(|path| look(&tree.join(&path)).map(|what| (path, what)))
+            .collect::<Option<Vec<_>>>()?;
+        let ToHash { files, links } = to_hash(found);
         // `hash-object` without `-w` names the content and stores nothing.
-        let blobs = read(tree, &["hash-object", "--stdin-paths"], files.join("\n").as_bytes())?;
-        let blobs = String::from_utf8(blobs).ok()?;
-        let blobs: Vec<&str> = blobs.lines().collect();
-        if blobs.len() != files.len() {
-            return None;
+        let mut entries = vec![];
+        for (path, text) in links {
+            entries.push(link_entry(path, &read(tree, &["hash-object", "--stdin"], &text)?));
         }
-        entries.extend(files.into_iter().zip(blobs).map(|(path, blob)| TreeEntry::new(path, blob)));
+        let blobs = read(tree, &["hash-object", "--stdin-paths"], files.join("\n").as_bytes())?;
+        entries.extend(file_entries(files, &blobs)?);
         Some(entries)
     }
 
     fn committed_tree(&self, tree: &Path, commit: &str) -> Option<Vec<TreeEntry>> {
-        let listing = read(tree, &["ls-tree", "-r", "-z", commit], b"")?;
-        Some(
-            paths(&listing)
-                .iter()
-                .filter_map(|line| {
-                    // "<mode> <type> <hash>\t<path>"
-                    let (about, path) = line.split_once('\t')?;
-                    let mut fields = about.split(' ');
-                    let (_mode, kind, blob) = (fields.next()?, fields.next()?, fields.next()?);
-                    (kind == "blob").then(|| TreeEntry::new(path, blob))
-                })
-                .collect(),
-        )
+        read(tree, &["ls-tree", "-r", "-z", commit], b"").map(|listing| committed_entries(&listing))
     }
 
     fn children(&self, tree: &Path, commit: &str) -> Vec<String> {
-        // Each line is a commit followed by its parents.
-        let range = format!("{commit}..HEAD");
-        let Some(listing) = read(tree, &["rev-list", "--parents", &range], b"") else {
-            return vec![];
+        read(tree, &["rev-list", "--parents", &format!("{commit}..HEAD")], b"")
+            .map(|listing| children_of(commit, &listing))
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::revision::fingerprint;
+    use std::ffi::OsStr;
+
+    const START: &str = "fc16afe7a56ec0da3bed2e2bae20588415c45165";
+    const NEXT: &str = "0b5e1c9d1f0f4f0c8f5a3b7c2d6e9a8b7c6d5e4f";
+
+    #[test]
+    fn git_is_told_to_leave_the_checkout_as_it_is_and_to_forget_the_hook() {
+        let command = command(Path::new("/rates"), &["status", "--porcelain"]);
+        let arguments: Vec<&OsStr> = command.get_args().collect();
+        assert_eq!(
+            arguments,
+            [
+                "--no-optional-locks",
+                "-C",
+                "/rates",
+                "status",
+                "--porcelain"
+            ]
+        );
+        let forgotten: Vec<&OsStr> = command
+            .get_envs()
+            .filter_map(|(name, value)| value.is_none().then_some(name))
+            .collect();
+        for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+            assert!(forgotten.contains(&OsStr::new(variable)), "{variable}");
+        }
+    }
+
+    #[test]
+    fn git_is_asked_only_about_the_files_in_scope() {
+        let check_code = Scope::OnlyCode {
+            under: &["checks", "packs"],
+            except: &["packs/*/intents"],
         };
-        String::from_utf8_lossy(&listing)
-            .lines()
-            .filter_map(|line| {
-                let mut names = line.split(' ');
-                let child = names.next()?;
-                names.any(|parent| parent == commit).then(|| child.to_owned())
-            })
-            .collect()
+        let cases: [(Scope<'_>, &[&str]); 4] = [
+            (Scope::Whole, &["."]),
+            (Scope::Without(".intent"), &[".", ":(exclude).intent"]),
+            (Scope::Only(&["a.ttl", "b.ttl"]), &["a.ttl", "b.ttl"]),
+            (
+                check_code,
+                &[
+                    "checks",
+                    "packs",
+                    ":(exclude,glob)packs/*/intents/**",
+                    ":(exclude,glob)**/*.md",
+                    ":(exclude,glob)**/fixtures/**",
+                ],
+            ),
+        ];
+        for (scope, paths) in cases {
+            let expected = [&["status", "--porcelain", "--"], paths].concat();
+            assert_eq!(status_arguments(scope), expected, "{scope:?}");
+        }
+    }
+
+    #[test]
+    fn a_tree_is_at_its_commit_when_git_lists_no_change() {
+        let head = format!("{START}\n");
+        let revision = |status: &str| revision_from(head.as_bytes(), status.as_bytes());
+        assert_eq!(revision(""), Some(Revision::At(START.into())));
+        for changed in [" M src/code.rs\n", "?? src/run.rs\n", " D src/old.rs\n"] {
+            assert_eq!(revision(changed), Some(Revision::NextAfter(START.into())), "{changed}");
+        }
+        assert_eq!(revision_from(&[0xff], b""), None);
+    }
+
+    #[test]
+    fn a_listing_is_split_only_where_a_path_ends() {
+        assert_eq!(paths(b""), [""; 0]);
+        assert_eq!(paths(b"src/a b.rs\0odd\nname\0"), ["src/a b.rs", "odd\nname"]);
+        assert_eq!(paths(b"caf\xff\0"), ["caf\u{fffd}"]);
+    }
+
+    #[test]
+    fn a_deleted_file_is_not_in_the_tree() {
+        let listed = b"src/code.rs\0src/old.rs\0src/run.rs\0";
+        assert_eq!(without_deleted(listed, b"src/old.rs\0"), ["src/code.rs", "src/run.rs"]);
+        assert_eq!(without_deleted(b"a\0", b""), ["a"]);
+    }
+
+    #[test]
+    fn files_and_links_have_content_and_nothing_else_does() {
+        let found = vec![
+            ("src/code.rs".to_owned(), Found::File),
+            ("docs".to_owned(), Found::Link(b"../docs".to_vec())),
+            ("another-checkout".to_owned(), Found::NoContent),
+            ("src/run.rs".to_owned(), Found::File),
+        ];
+        let expected = ToHash {
+            files: vec!["src/code.rs".into(), "src/run.rs".into()],
+            links: vec![("docs".into(), b"../docs".to_vec())],
+        };
+        assert_eq!(to_hash(found), expected);
+    }
+
+    #[test]
+    fn each_file_has_the_hash_on_its_own_line() {
+        let files = || vec!["src/code.rs".to_owned(), "src/run.rs".to_owned()];
+        let expected = vec![
+            TreeEntry::new("src/code.rs", "1111"),
+            TreeEntry::new("src/run.rs", "2222"),
+        ];
+        assert_eq!(file_entries(files(), b"1111\n2222\n"), Some(expected));
+        assert_eq!(file_entries(vec![], b""), Some(vec![]));
+        // With a hash too few or too many, nobody can tell which is whose.
+        for printed in ["", "1111\n", "1111\n2222\n3333\n"] {
+            assert_eq!(file_entries(files(), printed.as_bytes()), None, "{printed}");
+        }
+        assert_eq!(file_entries(files(), b"1111\n\xff\n"), None);
+    }
+
+    #[test]
+    fn a_commit_holds_files_and_links_and_not_other_repositories() {
+        let listing = b"100644 blob 1111\tsrc/a b.rs\x00120000 blob 2222\tdocs\x00160000 commit 3333\ttools\0not a line\0";
+        let expected = [
+            TreeEntry::new("src/a b.rs", "1111"),
+            TreeEntry::new("docs", "2222"),
+        ];
+        assert_eq!(committed_entries(listing), expected);
+        assert!(committed_entries(b"").is_empty());
+    }
+
+    #[test]
+    fn a_tree_read_before_its_commit_has_the_fingerprint_of_that_commit() {
+        let mut read = vec![link_entry("docs".into(), b"3333\n")];
+        let files = vec!["src/code.rs".into(), "src/run.rs".into()];
+        read.extend(file_entries(files, b"1111\n2222\n").unwrap());
+        let committed = committed_entries(
+            b"120000 blob 3333\tdocs\x00100644 blob 1111\tsrc/code.rs\x00100755 blob 2222\tsrc/run.rs\0",
+        );
+        assert_eq!(fingerprint(&read, Scope::Whole), fingerprint(&committed, Scope::Whole));
+    }
+
+    #[test]
+    fn a_child_of_a_commit_has_it_as_any_of_its_parents() {
+        let listing = format!("merge {NEXT} {START}\n{NEXT} {START}\nlater {NEXT}\n");
+        assert_eq!(children_of(START, listing.as_bytes()), ["merge", NEXT]);
+        assert_eq!(children_of("later", listing.as_bytes()), [""; 0]);
+        assert_eq!(children_of(START, b""), [""; 0]);
     }
 }

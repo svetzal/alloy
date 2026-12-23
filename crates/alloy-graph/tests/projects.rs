@@ -7,9 +7,15 @@
 )]
 mod common;
 
-use alloy_graph::{Error, GraphStore, Inputs, ecosystems, files::DiskFiles};
-use common::environment;
-use std::{fs, path::Path};
+use alloy_graph::{
+    DomainModel, Error, GraphStore, Inputs, ecosystems,
+    files::{DiskFiles, FileGateway, MemoryFiles},
+};
+use common::environment_on;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const DECLARED: &str = r#"
 [elixir]
@@ -28,34 +34,43 @@ implies = ["typescript"]
 signatures = [{ all = [{ file = "bun.lock" }, { file = "package.json", contains = '"bin"' }] }]
 "#;
 
-fn write(root: &Path, files: &[(&str, &str)]) {
-    for (name, text) in files {
-        let file = root.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
-    }
+/// A codebase in `/world/code` with these files.
+fn codebase(files: &[(&str, &str)]) -> MemoryFiles {
+    let code = Path::new("/world/code");
+    let codebase = MemoryFiles::new(files.iter().map(|(name, text)| (code.join(name), *text)));
+    codebase.put_folder(code);
+    codebase
 }
 
-/// The projects of a codebase, for a catalogue that declares this and has a
-/// check for COBOL.
-fn projects(declared: &str, root: &Path) -> Result<Vec<ecosystems::Project>, Error> {
-    let atlas = tempfile::tempdir().unwrap();
+/// The model of a catalogue that declares this and has a check for COBOL.
+fn model(declared: &str) -> DomainModel {
     let check =
         "title = 'A'\nevidence = [{ type = 'check', language = 'cobol', run = 'checks/x' }]";
-    write(atlas.path(), &[("intents/team/a.toml", check), (ecosystems::FILE, declared)]);
+    let atlas = Path::new("/world/atlas");
+    let files = MemoryFiles::new([
+        (atlas.join("intents/team/a.toml"), check),
+        (atlas.join(ecosystems::FILE), declared),
+    ]);
+    files.put_folder("/world/code");
     let inputs = Inputs {
-        atlas: atlas.path().into(),
+        atlas: atlas.into(),
         editable: false,
-        repository: Some(root.into()),
+        repository: Some("/world/code".into()),
     };
-    let model = GraphStore::build(&inputs, environment()).unwrap().domain().unwrap();
-    ecosystems::of_codebase(&DiskFiles, atlas.path(), root, &model)
+    GraphStore::build(&inputs, environment_on(&files)).unwrap().domain().unwrap()
 }
 
-/// Each project as "folder: ecosystems", with those checked elsewhere in
-/// brackets.
-fn told(declared: &str, root: &Path) -> Result<Vec<String>, String> {
-    let projects = projects(declared, root).map_err(|error| error.to_string())?;
+/// The projects of the codebase in `root`, for the catalogue in `atlas` that
+/// declares this. Each is told as "folder: ecosystems", with those checked
+/// elsewhere in brackets.
+fn told_with(
+    files: &dyn FileGateway,
+    atlas: &Path,
+    declared: &str,
+    root: &Path,
+) -> Result<Vec<String>, String> {
+    let projects = ecosystems::of_codebase(files, atlas, root, &model(declared))
+        .map_err(|error| error.to_string())?;
     Ok(projects
         .iter()
         .map(|project| {
@@ -75,11 +90,43 @@ fn told(declared: &str, root: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// The projects of the codebase in this folder of the files.
+fn told_in(root: &str, declared: &str, files: &MemoryFiles) -> Result<Vec<String>, String> {
+    let atlas = Path::new("/world/atlas");
+    files.put(atlas.join(ecosystems::FILE), declared);
+    told_with(files, atlas, declared, Path::new(root))
+}
+
+fn told(declared: &str, files: &MemoryFiles) -> Result<Vec<String>, String> {
+    told_in("/world/code", declared, files)
+}
+
 /// The projects of a codebase with these files.
 fn with(files: &[(&str, &str)]) -> Vec<String> {
+    told(DECLARED, &codebase(files)).unwrap()
+}
+
+/// Write files in a folder on disk.
+fn write(root: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+}
+
+/// The projects of a codebase on disk.
+fn told_on_disk(root: &Path) -> Vec<String> {
+    let atlas = tempfile::tempdir().unwrap();
+    write(atlas.path(), &[(ecosystems::FILE, DECLARED)]);
+    told_with(&DiskFiles, atlas.path(), DECLARED, root).unwrap()
+}
+
+/// The projects of a codebase on disk with these files.
+fn with_on_disk(files: &[(&str, &str)]) -> Vec<String> {
     let root = tempfile::tempdir().unwrap();
     write(root.path(), files);
-    told(DECLARED, root.path()).unwrap()
+    told_on_disk(root.path())
 }
 
 #[test]
@@ -145,15 +192,11 @@ fn a_signature_can_need_several_things_and_files_anywhere_below() {
 
 #[test]
 fn a_signature_with_a_path_starts_from_the_folder_that_is_tried() {
-    let root = tempfile::tempdir().unwrap();
-    write(
-        root.path(),
-        &[
-            ("apps/a/config/app.toml", ""),
-            ("apps/b/.tool/version", ""),
-            ("apps/c/fixtures/x", ""),
-        ],
-    );
+    let files = codebase(&[
+        ("apps/a/config/app.toml", ""),
+        ("apps/b/.tool/version", ""),
+        ("apps/c/fixtures/x", ""),
+    ]);
     // What is in a folder that is not entered can still be named.
     let declared = "
 [a]
@@ -162,7 +205,7 @@ signatures = [{ file = 'config/app.toml' }]
 signatures = [{ file = '.tool/version' }]
 [c]
 signatures = [{ file = './fixtures' }]";
-    assert_eq!(told(declared, root.path()).unwrap(), ["apps/a: a", "apps/b: b", "apps/c: c"]);
+    assert_eq!(told(declared, &files).unwrap(), ["apps/a: a", "apps/b: b", "apps/c: c"]);
 }
 
 #[test]
@@ -184,11 +227,12 @@ fn folders_whose_code_is_not_the_codebases_own_are_not_entered() {
     assert_eq!(with(&[("mix.exs", ""), ("targets/Cargo.toml", "")]).len(), 2);
 
     // The codebase itself can be in such a folder.
-    let folder = tempfile::tempdir().unwrap();
-    for name in ["vendor", ".hidden"] {
-        let root = folder.path().join(name);
-        write(&root, &[("Cargo.toml", ""), ("web/mix.exs", "")]);
-        assert_eq!(told(DECLARED, &root).unwrap(), [".: rust", "web: elixir"]);
+    for root in ["/world/vendor", "/world/.hidden"] {
+        let files = MemoryFiles::new([
+            (format!("{root}/Cargo.toml"), ""),
+            (format!("{root}/web/mix.exs"), ""),
+        ]);
+        assert_eq!(told_in(root, DECLARED, &files).unwrap(), [".: rust", "web: elixir"]);
     }
 }
 
@@ -209,6 +253,7 @@ fn a_repository_inside_the_codebase_is_not_entered() {
 }
 
 #[test]
+#[ignore = "integration: the file system"]
 fn what_the_codebase_ignores_says_nothing_with_or_without_git() {
     let files = [
         (".gitignore", "/scratch/\n*.sln\n"),
@@ -218,11 +263,11 @@ fn what_the_codebase_ignores_says_nothing_with_or_without_git() {
         ("apps/.gitignore", "generated\n"),
         ("apps/generated/Cargo.toml", ""),
     ];
-    assert_eq!(with(&files), [".: elixir"]);
-    assert_eq!(with(&[&files[..], &[(".git/HEAD", "")]].concat()), [".: elixir"]);
+    assert_eq!(with_on_disk(&files), [".: elixir"]);
+    assert_eq!(with_on_disk(&[&files[..], &[(".git/HEAD", "")]].concat()), [".: elixir"]);
     // What one person told their own git to ignore changes nothing.
     assert_eq!(
-        with(&[
+        with_on_disk(&[
             (".git/info/exclude", "tools\n"),
             (".ignore", "tools\n"),
             ("tools/Cargo.toml", ""),
@@ -233,64 +278,78 @@ fn what_the_codebase_ignores_says_nothing_with_or_without_git() {
     // Nor does what is ignored around the codebase.
     let around = tempfile::tempdir().unwrap();
     write(around.path(), &[(".gitignore", "web\n"), ("code/web/mix.exs", "")]);
-    assert_eq!(told(DECLARED, &around.path().join("code")).unwrap(), ["web: elixir"]);
+    assert_eq!(told_on_disk(&around.path().join("code")), ["web: elixir"]);
+}
+
+/// The files of a codebase with this name.
+fn named(files: &dyn FileGateway, root: &Path, name: &str) -> Vec<PathBuf> {
+    ecosystems::files_named(files, root, name).unwrap()
 }
 
 #[test]
 fn files_of_a_name_are_found_in_the_folders_that_are_entered() {
-    let root = tempfile::tempdir().unwrap();
-    write(
-        root.path(),
-        &[
-            ("Cargo.toml", ""),
-            ("crates/b/Cargo.toml", ""),
-            ("crates/a/Cargo.toml", ""),
-            ("crates/a/Cargo.toml.orig", ""),
-            // A folder can have the name.
-            ("odd/Cargo.toml/x", ""),
-            ("target/package/x/Cargo.toml", ""),
-            ("tests/fixtures/app/Cargo.toml", ""),
-            (".gitignore", "scratch\n"),
-            ("scratch/Cargo.toml", ""),
-            // This keeps projects from being looked for, and hides no file.
-            (ecosystems::SETTINGS, "leave_out = ['prototypes']"),
-            ("prototypes/Cargo.toml", ""),
-            // A file can be hidden, and a hidden folder is not entered.
-            (".credo.exs", ""),
-            ("config/.credo.exs", ""),
-            (".cache/.credo.exs", ""),
-        ],
-    );
-    let found = ecosystems::files_named(&DiskFiles, root.path(), "Cargo.toml").unwrap();
+    let files = codebase(&[
+        ("Cargo.toml", ""),
+        ("crates/b/Cargo.toml", ""),
+        ("crates/a/Cargo.toml", ""),
+        ("crates/a/Cargo.toml.orig", ""),
+        // A folder can have the name.
+        ("odd/Cargo.toml/x", ""),
+        ("target/package/x/Cargo.toml", ""),
+        ("tests/fixtures/app/Cargo.toml", ""),
+        // This keeps projects from being looked for, and hides no file.
+        (ecosystems::SETTINGS, "leave_out = ['prototypes']"),
+        ("prototypes/Cargo.toml", ""),
+        // A file can be hidden, and a hidden folder is not entered.
+        (".credo.exs", ""),
+        ("config/.credo.exs", ""),
+        (".cache/.credo.exs", ""),
+    ]);
+    let root = Path::new("/world/code");
     let expected = [
         "Cargo.toml",
         "crates/a/Cargo.toml",
         "crates/b/Cargo.toml",
         "prototypes/Cargo.toml",
     ];
-    assert_eq!(found, expected.map(std::path::PathBuf::from));
-    let found = ecosystems::files_named(&DiskFiles, root.path(), ".credo.exs").unwrap();
-    assert_eq!(found, [".credo.exs", "config/.credo.exs"].map(std::path::PathBuf::from));
+    assert_eq!(named(&files, root, "Cargo.toml"), expected.map(PathBuf::from));
+    let expected = [".credo.exs", "config/.credo.exs"];
+    assert_eq!(named(&files, root, ".credo.exs"), expected.map(PathBuf::from));
     assert!(matches!(
-        ecosystems::files_named(&DiskFiles, &root.path().join("nowhere"), "x"),
+        ecosystems::files_named(&files, &root.join("nowhere"), "x"),
         Err(Error::Io { .. })
     ));
 }
 
-/// The projects of one codebase with these settings.
-fn settled(settings: &str) -> Result<Vec<String>, String> {
+#[test]
+#[ignore = "integration: the file system"]
+fn files_of_a_name_are_not_found_in_a_folder_that_the_codebase_ignores() {
     let root = tempfile::tempdir().unwrap();
     write(
         root.path(),
         &[
-            ("mix.exs", ""),
-            ("prototypes/a/Cargo.toml", ""),
-            ("prototypes-kept/Cargo.toml", ""),
-            ("tools/old/Cargo.toml", ""),
-            (ecosystems::SETTINGS, settings),
+            ("Cargo.toml", ""),
+            ("crates/a/Cargo.toml", ""),
+            (".gitignore", "scratch\n"),
+            ("scratch/Cargo.toml", ""),
         ],
     );
-    told(DECLARED, root.path())
+    assert_eq!(
+        named(&DiskFiles, root.path(), "Cargo.toml"),
+        ["Cargo.toml", "crates/a/Cargo.toml"].map(PathBuf::from)
+    );
+}
+
+/// The projects of one codebase with these settings.
+fn settled(settings: &str) -> Result<Vec<String>, String> {
+    let files = codebase(&[
+        ("mix.exs", ""),
+        ("prototypes/a/Cargo.toml", ""),
+        ("prototypes-kept/Cargo.toml", ""),
+        ("tools/old/Cargo.toml", ""),
+        (ecosystems::SETTINGS, settings),
+    ]);
+    told(DECLARED, &files)
 }
 
 #[test]
@@ -364,8 +423,7 @@ fn ecosystems_that_cannot_be_known_say_why() {
         ),
         ("not toml", "ecosystems.toml of the catalogue cannot be used: "),
     ] {
-        let root = tempfile::tempdir().unwrap();
-        let error = told(declared, root.path()).unwrap_err();
+        let error = told(declared, &codebase(&[])).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
 }

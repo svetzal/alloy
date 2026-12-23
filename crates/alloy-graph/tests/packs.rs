@@ -8,21 +8,24 @@
 mod common;
 
 use alloy_graph::{
-    DomainModel, Draft, GraphStore, Revision, Statement, TreeEntry,
+    DomainModel, Draft, Environment, GraphStore, Inputs, Revision, Statement, TreeEntry,
     domain::{
         Decision, EvidenceView, Guide, NoRecordReason, Outcome, Standing, StandingKind,
         commands::{Command, IntentField, stage},
     },
+    files::{FileGateway, FileKind, MemoryFiles},
     model::{NamedNode, Term},
     store::ExportFormat,
     vocab::{self, Kind},
 };
 use chrono::{TimeZone, Utc};
 use common::{
-    CountingIds, FixedRevision, ask, build_from, evidence, new_intent, project, repo_with,
-    sentences,
+    CountingIds, FixedRevision, ask, environment_on, evidence, new_intent, project, sentences,
 };
-use std::{fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 const GENERAL: &str = "team/say-why";
 const OTHER: &str = "team/keep-it-small";
@@ -69,10 +72,10 @@ description = "Each component says why."
 
 const ECOSYSTEMS: &str = "[rust]\n[elixir]\n[phoenix]\nimplies = ['elixir']\n";
 
-/// A catalogue without packs, and a codebase that adopted the general intent
-/// and has seen it held.
+/// A catalogue without packs in `/world/catalogue`, and a codebase with no records
+/// in `/world/sample`.
 struct World {
-    dir: tempfile::TempDir,
+    files: MemoryFiles,
     ids: CountingIds,
 }
 
@@ -110,14 +113,14 @@ fn catalogue_at(commit: &str) -> FixedRevision {
 impl World {
     fn new() -> Self {
         let world = Self {
-            dir: tempfile::tempdir().unwrap(),
+            files: MemoryFiles::default(),
             ids: common::ids(5),
         };
         world.write("ecosystems.toml", ECOSYSTEMS);
         world.write(&record(GENERAL), GENERAL_TEXT);
         world.write(&record(OTHER), "title = \"Keep it small\"\n");
         world.write(&record(RUST), "title = \"Do not panic\"\n");
-        repo_with(world.dir.path(), &[]);
+        world.files.put_folder("/world/sample/.intent");
         world
     }
 
@@ -129,14 +132,22 @@ impl World {
         world
     }
 
-    fn catalogue(&self) -> PathBuf {
-        self.dir.path().join("catalogue")
+    fn write(&self, path: &str, text: &str) {
+        self.files.put(in_catalogue(path), text);
     }
 
-    fn write(&self, path: &str, text: &str) {
-        let path = self.catalogue().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+    fn take_out(&self, path: &str) {
+        self.files.take_out(in_catalogue(path));
+    }
+
+    /// Every file there is, with its text.
+    fn everything(&self) -> BTreeMap<PathBuf, String> {
+        self.files
+            .walk(Path::new("/world"), Box::new(|_, _| false))
+            .into_iter()
+            .filter(|entry| !entry.is_folder)
+            .map(|entry| (entry.path.clone(), self.files.read(&entry.path).unwrap()))
+            .collect()
     }
 
     fn pack(&self, name: &str, text: &str) {
@@ -144,11 +155,20 @@ impl World {
     }
 
     fn text(&self, path: &str) -> String {
-        fs::read_to_string(self.catalogue().join(path)).unwrap()
+        self.files.read(&in_catalogue(path)).unwrap()
     }
 
     fn store_at(&self, revisions: FixedRevision) -> GraphStore {
-        build_from(&self.catalogue(), &self.dir.path().join("sample"), revisions)
+        let inputs = Inputs {
+            atlas: in_catalogue(""),
+            editable: true,
+            repository: Some("/world/sample".into()),
+        };
+        let env = Environment {
+            revisions: Box::new(revisions),
+            ..environment_on(&self.files)
+        };
+        GraphStore::build(&inputs, env).unwrap()
     }
 
     fn store(&self) -> GraphStore {
@@ -187,6 +207,11 @@ impl World {
         let model = self.store_at(catalogue_at(commit)).domain().unwrap();
         model.standing(&intent(GENERAL)).unwrap()
     }
+}
+
+/// A path in the catalogue, in full.
+fn in_catalogue(path: &str) -> PathBuf {
+    Path::new("/world/catalogue").join(path)
 }
 
 /// A sound record of an intent for one ecosystem.
@@ -360,7 +385,7 @@ fn a_pack_that_comes_changes_or_goes_leaves_the_intent_unchanged() {
     assert!(held("bbb222"));
     world.pack("phoenix", &PHOENIX_PACK.replace("says why", "explains itself"));
     assert!(held("ddd444"));
-    fs::remove_dir_all(world.catalogue().join("packs")).unwrap();
+    world.take_out("packs");
     assert!(!held("aaa111"));
 }
 
@@ -433,6 +458,7 @@ fn an_edit_of_the_check_of_a_pack_is_refused_and_names_the_file() {
     let mut store = world.store();
     let model = store.domain().unwrap();
     let check = of_pack(&world, "rust").iri;
+    let before = world.everything();
     let refusal = "That check is from the rust pack, which is written by hand, so nothing was changed. Change packs/rust/pack.toml instead.";
     for command in [
         Command::EditEvidence {
@@ -464,6 +490,7 @@ fn an_edit_of_the_check_of_a_pack_is_refused_and_names_the_file() {
         assert_eq!(store.would_write(&draft).unwrap_err().to_string(), refusal);
         assert_eq!(store.commit(&draft).unwrap_err().to_string(), refusal);
     }
+    assert_eq!(world.everything(), before);
     assert_eq!(world.text(&pack_path("rust")), RUST_PACK);
     assert_eq!(world.text(&record(GENERAL)), GENERAL_TEXT);
 }
@@ -562,7 +589,7 @@ fn a_record_that_moves_to_a_pack_is_the_record_of_the_same_intent() {
     assert_eq!((before.0, before.1), (StandingKind::Held, false));
 
     world.write(&in_pack("rust", RUST), &specific(RUST));
-    fs::remove_file(world.catalogue().join(record(RUST))).unwrap();
+    world.take_out(&record(RUST));
     assert_eq!(seen(&world), before);
     assert_eq!(but_for_the_path(&world), all);
     assert!(
@@ -580,7 +607,7 @@ fn a_record_that_moves_to_a_pack_is_the_record_of_the_same_intent() {
 fn a_record_in_a_pack_is_edited_where_it_is() {
     let world = World::with_packs();
     let path = in_pack("rust", RUST);
-    fs::remove_file(world.catalogue().join(record(RUST))).unwrap();
+    world.take_out(&record(RUST));
     world.write(&path, &specific(RUST));
     let mut store = world.store();
     let commands = [
@@ -599,7 +626,7 @@ fn a_record_in_a_pack_is_edited_where_it_is() {
     assert_eq!(store.commit(&draft).unwrap().catalogue, std::slice::from_ref(&path));
     let text = world.text(&path);
     assert!(text.contains("title = \"Never panic\"") && !text.contains("A person reads it."));
-    assert!(!world.catalogue().join(record(RUST)).exists());
+    assert!(!world.files.is_there(&in_catalogue(&record(RUST))));
 
     // What is refused names the same file.
     let last = Command::RemoveEvidence {
@@ -637,14 +664,14 @@ fn a_new_intent_goes_in_the_pack_of_its_ecosystem_when_that_holds_records() {
         let draft = world.draft(&store, &[Command::CreateIntent(Box::new(new_intent(key, key)))]);
         let written = store.commit(&draft).unwrap().catalogue;
         assert_eq!(written, std::slice::from_ref(&shown));
-        assert!(world.catalogue().join(&shown).is_file());
+        assert_eq!(world.files.kind(&in_catalogue(&shown)), Some(FileKind::File));
         assert_eq!(world.model().record_path(key), shown);
         shown
     };
     // The packs have checks and no folder of records.
     assert_eq!(create(&world, "team/rust/one"), "intents/team/rust/one.toml");
-    fs::create_dir_all(world.catalogue().join("packs/rust/intents")).unwrap();
-    fs::create_dir_all(world.catalogue().join("packs/elixir/intents")).unwrap();
+    world.files.put_folder(in_catalogue("packs/rust/intents"));
+    world.files.put_folder(in_catalogue("packs/elixir/intents"));
     assert_eq!(create(&world, "team/rust/two"), in_pack("rust", "team/rust/two"));
     assert_eq!(
         create(&world, "team/elixir/phoenix/three"),
@@ -680,7 +707,7 @@ fn two_records_of_one_intent_are_never_both_read() {
     assert_eq!(failures(&world), [unused(&elixir, &record(RUST)), unused(&rust, &record(RUST))]);
     assert_eq!(world.store().report().records, 3);
     // Without the one at the root, it is the first by the name of the pack.
-    fs::remove_file(world.catalogue().join(record(RUST))).unwrap();
+    world.take_out(&record(RUST));
     assert_eq!(title(&world), "In the Elixir pack");
     assert_eq!(failures(&world), [unused(&rust, &elixir)]);
 }
