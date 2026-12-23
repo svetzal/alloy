@@ -212,17 +212,66 @@ fn committed_entries(listing: &[u8]) -> Vec<TreeEntry> {
         .collect()
 }
 
-/// The commits with this parent, from what `rev-list --parents` printed: on each
-/// line a commit, and then its parents.
-fn children_of(commit: &str, listing: &[u8]) -> Vec<String> {
+/// How `rev-list` is told to print a commit for [`commits`]: its name, its parents,
+/// its tree, and who wrote it and when.
+const COMMIT_FORMAT: &str = "--format=%H%x00%P%x00%T%x00%an%x00%ae%x00%at";
+
+/// A commit, as git printed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Listed {
+    name: String,
+    parents: Vec<String>,
+    tree: String,
+    /// The name and the email of the author, and the time. They stay when a commit is
+    /// amended or rebased.
+    written: [String; 3],
+}
+
+/// The commits that `rev-list` printed with [`COMMIT_FORMAT`]. It prints a line of its
+/// own before each, which has none of the fields and is passed over.
+fn commits(listing: &[u8]) -> Vec<Listed> {
     String::from_utf8_lossy(listing)
         .lines()
         .filter_map(|line| {
-            let mut names = line.split(' ');
-            let child = names.next()?;
-            names.any(|parent| parent == commit).then(|| child.to_owned())
+            let mut fields = line.split('\0').map(str::to_owned);
+            Some(Listed {
+                name: fields.next()?,
+                parents: fields.next()?.split_whitespace().map(str::to_owned).collect(),
+                tree: fields.next()?,
+                written: [fields.next()?, fields.next()?, fields.next()?],
+            })
         })
         .collect()
+}
+
+/// The commits with this parent.
+fn children_of(commit: &str, listed: &[Listed]) -> Vec<String> {
+    listed
+        .iter()
+        .filter(|child| child.parents.iter().any(|parent| parent == commit))
+        .map(|child| child.name.clone())
+        .collect()
+}
+
+/// What follows a commit that is not in the history any more, from the commits that are
+/// there and not in its own. One by the same author at the same time is that commit,
+/// rewritten. With the same files, it stands in for the commit, and its children
+/// follow. With others, it took in what was to come next, so it follows itself.
+fn after_rewriting(gone: &Listed, listed: &[Listed]) -> Vec<String> {
+    let mut found: Vec<String> = vec![];
+    for rewritten in listed.iter().filter(|commit| commit.written == gone.written) {
+        let next = if rewritten.tree == gone.tree {
+            children_of(&rewritten.name, listed)
+        } else {
+            vec![rewritten.name.clone()]
+        };
+        for commit in next {
+            if !found.contains(&commit) {
+                found.push(commit);
+            }
+        }
+    }
+    found
 }
 
 /// Reads where a checkout stands by running git. When git is not installed,
@@ -271,9 +320,20 @@ impl RevisionGateway for GitRevision {
     }
 
     fn children(&self, tree: &Path, commit: &str) -> Vec<String> {
-        read(tree, &["rev-list", "--parents", &format!("{commit}..HEAD")], b"")
-            .map(|listing| children_of(commit, &listing))
-            .unwrap_or_default()
+        let list = |arguments: &[&str]| {
+            let arguments = [&["rev-list", COMMIT_FORMAT], arguments].concat();
+            read(tree, &arguments, b"").map(|printed| commits(&printed)).unwrap_or_default()
+        };
+        let since = list(&[&format!("{commit}..HEAD")]);
+        let children = children_of(commit, &since);
+        // An ancestor of the head has a child here, unless it is the head.
+        if !children.is_empty() || since.is_empty() {
+            return children;
+        }
+        match list(&["--no-walk", commit]).first() {
+            Some(gone) => after_rewriting(gone, &since),
+            None => vec![],
+        }
     }
 }
 
@@ -438,11 +498,73 @@ mod tests {
         }
     }
 
+    /// A commit by one person, at this time.
+    fn listed(name: &str, parents: &[&str], tree: &str, time: &str) -> Listed {
+        Listed {
+            name: name.into(),
+            parents: parents.iter().map(|parent| (*parent).to_owned()).collect(),
+            tree: tree.into(),
+            written: ["Robin".into(), "robin@example.com".into(), time.into()],
+        }
+    }
+
+    #[test]
+    fn a_commit_is_read_from_the_line_with_its_fields() {
+        let printed = format!(
+            "commit {NEXT}\n{NEXT}\0{START} other\0t2\0Robin\0robin@example.com\x0020\ncommit {START}\n{START}\0\0t1\0Robin\0robin@example.com\x0010\n"
+        );
+        let expected = [
+            listed(NEXT, &[START, "other"], "t2", "20"),
+            listed(START, &[], "t1", "10"),
+        ];
+        assert_eq!(commits(printed.as_bytes()), expected);
+        assert_eq!(commits(b""), []);
+        assert_eq!(commits(b"a\0b\0c\n"), []);
+    }
+
     #[test]
     fn a_child_of_a_commit_has_it_as_any_of_its_parents() {
-        let listing = format!("merge {NEXT} {START}\n{NEXT} {START}\nlater {NEXT}\n");
-        assert_eq!(children_of(START, listing.as_bytes()), ["merge", NEXT]);
-        assert_eq!(children_of("later", listing.as_bytes()), [""; 0]);
-        assert_eq!(children_of(START, b""), [""; 0]);
+        let all = [
+            listed("merge", &[NEXT, START], "t", "3"),
+            listed(NEXT, &[START], "t", "2"),
+            listed("later", &[NEXT], "t", "4"),
+        ];
+        assert_eq!(children_of(START, &all), ["merge", NEXT]);
+        assert_eq!(children_of("later", &all), [""; 0]);
+        assert_eq!(children_of(START, &[]), [""; 0]);
+    }
+
+    #[test]
+    fn what_follows_a_rewritten_commit_depends_on_whether_its_files_changed() {
+        let gone = listed("gone", &[START], "files", "10");
+        let next = listed("next", &["again"], "more", "20");
+        let same = [next.clone(), listed("again", &["other"], "files", "10")];
+        assert_eq!(after_rewriting(&gone, &same), ["next"]);
+        assert_eq!(after_rewriting(&gone, &same[1..]), [""; 0]);
+        let changed = [next, listed("again", &["other"], "more", "10")];
+        assert_eq!(after_rewriting(&gone, &changed), ["again"]);
+    }
+
+    #[test]
+    fn a_commit_that_two_rewritten_ones_lead_to_is_named_once() {
+        let gone = listed("gone", &[START], "files", "10");
+        let both = [
+            listed("second", &["first"], "more", "10"),
+            listed("first", &[START], "files", "10"),
+        ];
+        assert_eq!(after_rewriting(&gone, &both), ["second"]);
+    }
+
+    #[test]
+    fn a_commit_by_another_person_or_at_another_time_is_not_the_one_that_is_gone() {
+        let gone = listed("gone", &[START], "files", "10");
+        let mut others = vec![listed("sibling", &[START], "files", "11")];
+        for field in [0, 1] {
+            let mut other = listed("sibling", &[START], "more", "10");
+            other.written[field] = "somebody else".into();
+            others.push(other);
+        }
+        others.push(listed("child", &["sibling"], "more", "12"));
+        assert_eq!(after_rewriting(&gone, &others), [""; 0]);
     }
 }

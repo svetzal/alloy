@@ -36,8 +36,17 @@ pub trait RevisionGateway: Send + Sync {
     /// known.
     fn committed_tree(&self, tree: &Path, commit: &str) -> Option<Vec<TreeEntry>>;
 
-    /// The commits that have `commit` as a parent and are part of the
-    /// history of the current head.
+    /// The commits in the history of the current head that come right after
+    /// `commit`: those that have it as a parent.
+    ///
+    /// When `commit` is not in that history, it can have been amended or rebased. The
+    /// commits there that it became are then looked at: those with the same author at
+    /// the same time. One with the same files stands in for `commit`, and those that
+    /// have it as a parent are given. One with other files took in what was to come
+    /// next, and is given itself.
+    ///
+    /// Empty when no commit came after it yet, when nothing in the history is what it
+    /// became, and when it is not known.
     fn children(&self, tree: &Path, commit: &str) -> Vec<String>;
 }
 

@@ -234,7 +234,9 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 - An observation written with a "next after" pointer keeps a fingerprint of the
   tree, taken at that moment. Never work one out afterwards for a run that is
   over. `GraphStore::resolve_draft` turns a pointer into "at" only when exactly
-  one later commit has the same fingerprint, and otherwise leaves it. A
+  one later commit has the same fingerprint, and otherwise leaves it. When the named
+  commit was amended or rebased, `RevisionGateway::children` looks for what follows
+  from the commit that has its author and author time. A
   codebase's fingerprint leaves out its `.intent` folder. The catalogue's covers
   only the check code: what is in `checks` and `packs`, without the records in
   `packs/*/intents`, and without documentation (`.md`) and `fixtures`, which cannot

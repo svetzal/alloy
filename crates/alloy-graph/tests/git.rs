@@ -2,7 +2,12 @@
 //! git is tested in `src/git.rs`, without git.
 #![expect(clippy::unwrap_used, reason = "a helper of a test stops it by failing")]
 use alloy_graph::{
-    Revision, Scope, env::RevisionGateway, git::GitRevision, repository::FOLDER,
+    Environment, GraphStore, Inputs, Revision, Scope,
+    domain::resolve::Verdict,
+    env::{RevisionGateway, SystemClock},
+    files::DiskFiles,
+    git::GitRevision,
+    repository::FOLDER,
     revision::fingerprint,
 };
 use std::{
@@ -34,6 +39,22 @@ fn write(root: &Path, path: &str, text: &str) {
 fn commit(root: &Path, message: &str) -> String {
     git(root, &["add", "."]);
     git(root, &["commit", "--quiet", "-m", message]);
+    git(root, &["rev-parse", "HEAD"])
+}
+
+/// Commit at a time of its own. The tests are quicker than the clock of git, which
+/// counts seconds, and people are not.
+fn commit_at(root: &Path, message: &str, minute: u32) -> String {
+    let date = format!("--date=2026-12-04T12:{minute:02}:00Z");
+    git(root, &["add", "."]);
+    git(root, &["commit", "--quiet", "--allow-empty", &date, "-m", message]);
+    git(root, &["rev-parse", "HEAD"])
+}
+
+/// Change the last commit, as a person does who forgot something.
+fn amend(root: &Path, message: &str) -> String {
+    git(root, &["add", "."]);
+    git(root, &["commit", "--quiet", "--amend", "-m", message]);
     git(root, &["rev-parse", "HEAD"])
 }
 
@@ -217,4 +238,118 @@ fn a_file_with_an_odd_name_is_read_like_any_other() {
     let made = commit(&root, "Add odd names");
     let committed = GitRevision.committed_tree(&root, &made).unwrap();
     assert_eq!(fingerprint(&read, Scope::Whole), fingerprint(&committed, Scope::Whole));
+}
+
+#[test]
+#[ignore = "integration: git"]
+fn a_commit_that_was_amended_is_followed_by_what_took_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _) = committed_repo(dir.path());
+    write(&root, "src/run.rs", "pub fn run() {}\n");
+    let named = commit_at(&root, "Run", 1);
+
+    // With the message alone changed, the next commit is still to come.
+    let reworded = amend(&root, "Run it");
+    assert_ne!(reworded, named);
+    assert!(GitRevision.children(&root, &named).is_empty());
+    write(&root, "src/run.rs", "pub fn run() { go() }\n");
+    let next = commit_at(&root, "Go", 2);
+    commit_at(&root, "Rest", 3);
+    assert_eq!(GitRevision.children(&root, &named), [next]);
+
+    // What was pending can go into the commit itself.
+    git(&root, &["reset", "--quiet", "--hard", &named]);
+    write(&root, "src/run.rs", "pub fn run() { go() }\n");
+    let changed = amend(&root, "Run");
+    commit_at(&root, "Rest", 3);
+    assert_eq!(GitRevision.children(&root, &named), [changed]);
+}
+
+#[test]
+#[ignore = "integration: git"]
+fn a_commit_that_was_rebased_is_followed_by_what_took_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, start) = committed_repo(dir.path());
+    let branch = git(&root, &["branch", "--show-current"]);
+    write(&root, "src/run.rs", "pub fn run() {}\n");
+    let named = commit_at(&root, "Run", 1);
+    write(&root, "src/run.rs", "pub fn run() { go() }\n");
+    let next = commit_at(&root, "Go", 2);
+    let rebase_onto = |base: &str| {
+        git(&root, &["checkout", "--quiet", &branch]);
+        git(&root, &["reset", "--quiet", "--hard", &next]);
+        git(&root, &["rebase", "--quiet", "--onto", base, &start]);
+        [
+            git(&root, &["rev-parse", "HEAD~1"]),
+            git(&root, &["rev-parse", "HEAD"]),
+        ]
+    };
+
+    // The commit before them got another message, so their files are the same.
+    git(&root, &["checkout", "--quiet", "--detach", &start]);
+    let reworded = amend(&root, "Begin");
+    let [_, moved_next] = rebase_onto(&reworded);
+    assert_ne!(moved_next, next);
+    assert_eq!(GitRevision.children(&root, &named), [moved_next]);
+
+    // Onto other work, their files differ.
+    git(&root, &["checkout", "--quiet", "--detach", &start]);
+    write(&root, "src/other.rs", "pub fn other() {}\n");
+    let other = commit_at(&root, "Other", 3);
+    let [moved, _] = rebase_onto(&other);
+    assert_eq!(GitRevision.children(&root, &named), [moved]);
+}
+
+#[test]
+#[ignore = "integration: git"]
+fn a_commit_on_another_branch_does_not_take_the_place_of_the_one_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, start) = committed_repo(dir.path());
+    write(&root, "src/run.rs", "pub fn run() {}\n");
+    let named = commit_at(&root, "Run", 1);
+    // The same parent, the same person and the same files.
+    git(&root, &["checkout", "--quiet", "--detach", &start]);
+    write(&root, "src/run.rs", "pub fn run() {}\n");
+    commit_at(&root, "Run", 2);
+    commit_at(&root, "Rest", 3);
+    assert!(GitRevision.children(&root, &named).is_empty());
+}
+
+#[test]
+#[ignore = "integration: git"]
+fn a_check_made_before_its_commit_is_settled_when_that_went_into_the_commit_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _) = committed_repo(dir.path());
+    let named = commit_at(&root, "Run", 1);
+    write(&root, "src/run.rs", "pub fn run() {}\n");
+    let looked_at = fingerprint(&GitRevision.working_tree(&root).unwrap(), CODE);
+    write(
+        &root,
+        ".intent/observations.ttl",
+        &format!(
+            "@prefix o: <https://vetzal.com/ns/observation#> .
+@prefix observation: <https://vetzal.com/id/observation/> .
+@prefix intent: <https://vetzal.com/id/intent/> .
+observation:a a o:Observation ; o:of intent:team.say-why ;
+    o:nextAfterRevision \"{named}\" ; o:treeFingerprint \"{looked_at}\" .
+"
+        ),
+    );
+    let verdict = || {
+        let inputs = Inputs {
+            atlas: None,
+            editable: false,
+            repository: Some(root.clone()),
+        };
+        let environment = Environment {
+            clock: Box::new(SystemClock),
+            revisions: Box::new(GitRevision),
+            files: Box::new(DiskFiles),
+        };
+        let store = GraphStore::build(&inputs, environment).unwrap();
+        store.resolutions()[0].verdict.clone()
+    };
+    assert_eq!(verdict(), Verdict::Pending);
+    let amended = amend(&root, "Run");
+    assert_eq!(verdict(), Verdict::Resolved(amended));
 }

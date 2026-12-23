@@ -2,6 +2,9 @@
 //! commit after a named one keeps a fingerprint of the tree it looked at.
 //! Once that commit exists, the commit whose tree has the same fingerprint
 //! is the one that was looked at, and the pointer becomes "at" that commit.
+//! When the named commit was amended or rebased, what follows it is looked for
+//! from the commit that took its place, which can hold the change itself: see
+//! [`RevisionGateway::children`](crate::env::RevisionGateway::children).
 //! Nothing here guesses: without a fingerprint, or without exactly one
 //! matching commit, the pointer stays as it is.
 use super::{DomainModel, T};
@@ -28,8 +31,8 @@ impl Tree {
     }
 }
 
-/// A commit that follows the one a pointer names, with the fingerprint of
-/// its tree.
+/// A commit that follows the one a pointer names, or that this one became with
+/// the change in it, with the fingerprint of its tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     /// The commit, in full.
