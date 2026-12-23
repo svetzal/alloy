@@ -708,8 +708,9 @@ pub enum IntentIssue {
     },
 }
 
-/// End a sentence with a full stop, unless it already ends with one. One just
-/// inside a closing single quote counts.
+/// End a sentence with a full stop, unless it has an end already: a full stop, a
+/// question mark, an exclamation mark or an ellipsis. One just inside closing
+/// quotes counts.
 ///
 /// ```
 /// use alloy_graph::domain::close;
@@ -718,9 +719,14 @@ pub enum IntentIssue {
 /// assert_eq!(close("Split large modules."), "Split large modules.");
 /// assert_eq!(close("Reworded to 'Split it.'"), "Reworded to 'Split it.'");
 /// assert_eq!(close("Now called 'Small modules'"), "Now called 'Small modules'.");
+/// assert_eq!(close("Why split it?"), "Why split it?");
+/// assert_eq!(close("He said \"Split it.\""), "He said \"Split it.\"");
+/// // What is in brackets does not end the sentence around them.
+/// assert_eq!(close("Split it (why?)"), "Split it (why?).");
 /// ```
 pub fn close(sentence: &str) -> String {
-    if sentence.ends_with(".'") || sentence.ends_with('.') {
+    let words = sentence.trim_end_matches(['\'', '"', '\u{2019}', '\u{201d}']);
+    if words.ends_with(['.', '?', '!', '\u{2026}']) {
         sentence.to_owned()
     } else {
         format!("{sentence}.")
@@ -2225,6 +2231,34 @@ mod tests {
         assert_eq!(normalise("Sleeps, make tests flaky!"), normalise("sleeps make tests flaky"));
         assert_ne!(normalise("Sleeps make tests slow"), normalise("Sleeps make tests flaky"));
         assert_eq!(normalise("..."), "");
+    }
+
+    #[test]
+    fn a_sentence_gets_a_full_stop_only_when_it_has_no_end() {
+        for ended in [
+            "Split it.",
+            "Why?",
+            "Stop!",
+            "And so on...",
+            "And so on\u{2026}",
+            "Reworded to 'Split it.'",
+            "He said \"Split it.\"",
+            "He said \u{201c}Why?\u{201d}",
+            "He said \u{2018}Stop!\u{2019}",
+            "She wrote \"he said 'Why?'\"",
+        ] {
+            assert_eq!(close(ended), ended);
+        }
+        for open in [
+            "Split it",
+            "Now called 'Small modules'",
+            "Use it (why?)",
+            "Use it (now.)",
+            "First, second:",
+            "",
+        ] {
+            assert_eq!(close(open), format!("{open}."));
+        }
     }
 
     #[test]
