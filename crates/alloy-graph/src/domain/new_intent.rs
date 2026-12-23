@@ -72,6 +72,43 @@ pub fn proposed_name(title: &str) -> String {
         .join("-")
 }
 
+/// Why no intent can have a key that was refused: the part of it that is at fault,
+/// and what to do.
+fn fault_of(key: &str) -> String {
+    const USE: &str = "Use letters, digits, '-' and '_'.";
+    if parted(key).0.is_empty() {
+        return "A new intent has to be in a collection, so say which collection it is in.".into();
+    }
+    if let Some(other) = vocab::kept_for(key) {
+        let (first, _) = key.split_once('/').unwrap_or((key, ""));
+        return format!(
+            "An intent cannot be in '{first}', because that first folder is kept for {other}. Choose another collection."
+        );
+    }
+    // The first part with which the key is no name any more.
+    let ends = key.match_indices('/').map(|(end, _)| end).chain([key.len()]);
+    let up_to = ends
+        .map(|end| &key[..end])
+        .find(|start| vocab::mint(Kind::Intent, &[start]).is_err())
+        .unwrap_or(key);
+    let (before, part) = parted(up_to);
+    let is_file = up_to.len() == key.len();
+    if part.is_empty() {
+        return if is_file {
+            format!("The file of a new intent needs a name. {USE}")
+        } else {
+            format!("A folder in '{key}' has no name. {USE}")
+        };
+    }
+    if before.is_empty() && vocab::mint(Kind::Intent, &["x", part]).is_ok() {
+        return format!(
+            "'{part}' cannot be the name of the first folder. Start it with a letter, a digit or '_'."
+        );
+    }
+    let what = if is_file { "file" } else { "folder" };
+    format!("'{part}' cannot be the name of a {what} in the catalogue. {USE}")
+}
+
 fn parted(key: &str) -> (&str, &str) {
     key.rsplit_once('/').unwrap_or(("", key))
 }
@@ -217,7 +254,7 @@ impl DomainModel {
     }
 
     /// The name of a new intent with this key. It fails when no new intent can
-    /// have the key.
+    /// have the key, and says which part of it is at fault.
     ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
@@ -236,17 +273,15 @@ impl DomainModel {
     ///     "The catalogue has intents/team/say-why.toml already. Choose another name for the file."
     /// );
     ///
-    /// // An intent has to be in a collection.
+    /// // An intent has to be in a collection, and some first folders are kept for others.
     /// assert!(model.check_new_key("fail-loudly").is_err());
+    /// assert!(model.check_new_key("claims/fail-loudly").is_err());
     /// # Ok::<(), alloy_graph::Error>(())
     /// ```
     pub fn check_new_key(&self, key: &str) -> Result<NamedNode, Error> {
-        let (folder, name) = parted(key);
-        let intent = projection::intent_iri(key).ok().filter(|_| !folder.is_empty());
-        let Some(intent) = intent else {
-            return Err(Error::Command(format!(
-                "'{name}' cannot be the name of a file in the catalogue. Use letters, digits, '-' and '_', and say which collection it is in."
-            )));
+        let in_a_collection = !parted(key).0.is_empty();
+        let Some(intent) = projection::intent_iri(key).ok().filter(|_| in_a_collection) else {
+            return Err(Error::Command(fault_of(key)));
         };
         if self.is_intent(&intent) {
             return Err(Error::Command(format!(

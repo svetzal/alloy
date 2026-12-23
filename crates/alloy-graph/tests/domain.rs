@@ -459,13 +459,46 @@ fn a_new_intent_with_something_missing_or_a_key_that_is_taken_is_refused() {
         refusal(&|new| new.key = "craftsperson/rust/sparse".into()),
         "The catalogue has intents/craftsperson/rust/sparse.toml already. Choose another name for the file."
     );
-    for key in [
-        "craftsperson/a.b",
-        "craftsperson/",
-        "alone",
-        "craftsperson/../x",
+    let use_only = "Use letters, digits, '-' and '_'.";
+    let kept = |folder: &str, what: &str| {
+        format!(
+            "An intent cannot be in '{folder}', because that first folder is kept for {what}. Choose another collection."
+        )
+    };
+    let no_collection = "A new intent has to be in a collection, so say which collection it is in.";
+    for (key, message) in [
+        ("claims/x", kept("claims", "the claims with a file of their own")),
+        ("packs/x", kept("packs", "the checks of language packs")),
+        ("packs/rust/x", kept("packs", "the checks of language packs")),
+        (
+            "craftsperson/a.b",
+            format!("'a.b' cannot be the name of a file in the catalogue. {use_only}"),
+        ),
+        (
+            "craftsperson/../x",
+            format!("'..' cannot be the name of a folder in the catalogue. {use_only}"),
+        ),
+        (
+            "my team/rust/x",
+            format!("'my team' cannot be the name of a folder in the catalogue. {use_only}"),
+        ),
+        (
+            "-team/x",
+            "'-team' cannot be the name of the first folder. Start it with a letter, a digit or '_'."
+                .to_owned(),
+        ),
+        (
+            "craftsperson/",
+            format!("The file of a new intent needs a name. {use_only}"),
+        ),
+        (
+            "craftsperson//x",
+            format!("A folder in 'craftsperson//x' has no name. {use_only}"),
+        ),
+        ("alone", no_collection.to_owned()),
+        ("/alone", no_collection.to_owned()),
     ] {
-        assert!(refusal(&|new| new.key = key.into()).contains("cannot be the name of a file"));
+        assert_eq!(refusal(&|new| new.key = key.into()), message, "{key}");
     }
     assert!(refusal(&|new| new.category = "a b".into()).contains("cannot be a category"));
     assert_eq!(
