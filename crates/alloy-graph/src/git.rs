@@ -69,13 +69,28 @@ pub fn read(tree: &Path, arguments: &[&str], input: &[u8]) -> Option<Vec<u8>> {
     output.status.success().then_some(output.stdout)
 }
 
-/// The NUL-separated paths git printed.
-fn paths(listing: &[u8]) -> Vec<String> {
-    listing
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect()
+/// The NUL-separated paths git printed, as their bytes. A path need not be text.
+fn paths(listing: &[u8]) -> Vec<&[u8]> {
+    listing.split(|byte| *byte == 0).filter(|path| !path.is_empty()).collect()
+}
+
+/// The entry of a file, before its commit and after it. What is not text in the
+/// path becomes U+FFFD in both, so the two have the same fingerprint.
+fn entry(path: &[u8], blob: &str) -> TreeEntry {
+    TreeEntry::new(String::from_utf8_lossy(path), blob)
+}
+
+/// A path that git printed, as the file system has it.
+#[cfg(unix)]
+fn on_disk(path: &[u8]) -> &Path {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    Path::new(OsStr::from_bytes(path))
+}
+
+/// A path that git printed, as the file system has it. Git prints UTF-8 here.
+#[cfg(not(unix))]
+fn on_disk(path: &[u8]) -> std::path::PathBuf {
+    String::from_utf8_lossy(path).into_owned().into()
 }
 
 /// The arguments with which git lists the changed and untracked files in scope.
@@ -104,8 +119,8 @@ fn revision_from(head: &[u8], status: &[u8]) -> Option<Revision> {
 }
 
 /// The files that git listed, without those that it listed as deleted.
-fn without_deleted(listed: &[u8], deleted: &[u8]) -> Vec<String> {
-    let deleted: HashSet<String> = paths(deleted).into_iter().collect();
+fn without_deleted<'a>(listed: &'a [u8], deleted: &[u8]) -> Vec<&'a [u8]> {
+    let deleted: HashSet<&[u8]> = paths(deleted).into_iter().collect();
     paths(listed).into_iter().filter(|path| !deleted.contains(path)).collect()
 }
 
@@ -139,15 +154,15 @@ fn look(path: &Path) -> Option<Found> {
 
 /// What git has to give a hash.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct ToHash {
+struct ToHash<'a> {
     /// Files, by their paths.
-    files: Vec<String>,
+    files: Vec<&'a [u8]>,
     /// Links, each by its path and its text. Git keeps the text of a link, not
     /// what it points at.
-    links: Vec<(String, Vec<u8>)>,
+    links: Vec<(&'a [u8], Vec<u8>)>,
 }
 
-fn to_hash(found: Vec<(String, Found)>) -> ToHash {
+fn to_hash(found: Vec<(&[u8], Found)>) -> ToHash<'_> {
     let mut all = ToHash::default();
     for (path, what) in found {
         match what {
@@ -160,54 +175,50 @@ fn to_hash(found: Vec<(String, Found)>) -> ToHash {
 }
 
 /// The entry of a link, from what `hash-object` printed for its text.
-fn link_entry(path: String, printed: &[u8]) -> TreeEntry {
-    TreeEntry::new(path, String::from_utf8_lossy(printed).trim())
+fn link_entry(path: &[u8], printed: &[u8]) -> TreeEntry {
+    entry(path, String::from_utf8_lossy(printed).trim())
 }
 
 /// A path as a line of what `hash-object --stdin-paths` is given. Git reads a line
 /// that starts with a quote as a quoted path, and drops a return at the end of one,
-/// so a name that would be read as another one is given in quotes.
-fn path_line(path: &str) -> Cow<'_, str> {
-    if !path.starts_with('"') && !path.contains(['\n', '\r']) {
+/// so a name that would be read as another one is given in quotes. Every other byte
+/// is given as it is, whether it is text or not.
+fn path_line(path: &[u8]) -> Cow<'_, [u8]> {
+    if !path.starts_with(b"\"") && !path.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
         return Cow::Borrowed(path);
     }
-    let mut line = String::from("\"");
-    for letter in path.chars() {
-        match letter {
-            '\\' => line.push_str("\\\\"),
-            '"' => line.push_str("\\\""),
-            '\n' => line.push_str("\\n"),
-            '\r' => line.push_str("\\r"),
-            other => line.push(other),
+    let mut line = vec![b'"'];
+    for byte in path {
+        match byte {
+            b'\\' => line.extend(b"\\\\"),
+            b'"' => line.extend(b"\\\""),
+            b'\n' => line.extend(b"\\n"),
+            b'\r' => line.extend(b"\\r"),
+            other => line.push(*other),
         }
     }
-    line.push('"');
+    line.push(b'"');
     Cow::Owned(line)
 }
 
 /// The entries of these files, from the hashes that `hash-object` printed, one to
 /// a line and in the same order. `None` when there is not one for each file.
-fn file_entries(files: Vec<String>, printed: &[u8]) -> Option<Vec<TreeEntry>> {
+fn file_entries(files: &[&[u8]], printed: &[u8]) -> Option<Vec<TreeEntry>> {
     let blobs: Vec<&str> = std::str::from_utf8(printed).ok()?.lines().collect();
-    (blobs.len() == files.len()).then(|| {
-        files
-            .into_iter()
-            .zip(blobs)
-            .map(|(path, blob)| TreeEntry::new(path, blob))
-            .collect()
-    })
+    (blobs.len() == files.len())
+        .then(|| files.iter().zip(blobs).map(|(path, blob)| entry(path, blob)).collect())
 }
 
 /// The files of a commit, from what `ls-tree -r -z` printed.
 fn committed_entries(listing: &[u8]) -> Vec<TreeEntry> {
     paths(listing)
-        .iter()
+        .into_iter()
         .filter_map(|line| {
             // "<mode> <type> <hash>\t<path>"
-            let (about, path) = line.split_once('\t')?;
-            let mut fields = about.split(' ');
+            let tab = line.iter().position(|byte| *byte == b'\t')?;
+            let mut fields = std::str::from_utf8(&line[..tab]).ok()?.split(' ');
             let (_mode, kind, blob) = (fields.next()?, fields.next()?, fields.next()?);
-            (kind == "blob").then(|| TreeEntry::new(path, blob))
+            (kind == "blob").then(|| entry(&line[tab + 1..], blob))
         })
         .collect()
 }
@@ -301,7 +312,7 @@ impl RevisionGateway for GitRevision {
         let deleted = read(tree, &["ls-files", "-z", "--deleted"], b"")?;
         let found = without_deleted(&listed, &deleted)
             .into_iter()
-            .map(|path| look(&tree.join(&path)).map(|what| (path, what)))
+            .map(|path| look(&tree.join(on_disk(path))).map(|what| (path, what)))
             .collect::<Option<Vec<_>>>()?;
         let ToHash { files, links } = to_hash(found);
         // `hash-object` without `-w` names the content and stores nothing.
@@ -309,9 +320,9 @@ impl RevisionGateway for GitRevision {
         for (path, text) in links {
             entries.push(link_entry(path, &read(tree, &["hash-object", "--stdin"], &text)?));
         }
-        let lines: Vec<Cow<'_, str>> = files.iter().map(|path| path_line(path)).collect();
-        let blobs = read(tree, &["hash-object", "--stdin-paths"], lines.join("\n").as_bytes())?;
-        entries.extend(file_entries(files, &blobs)?);
+        let lines: Vec<Cow<'_, [u8]>> = files.iter().map(|path| path_line(path)).collect();
+        let blobs = read(tree, &["hash-object", "--stdin-paths"], &lines.join(&b'\n'))?;
+        entries.extend(file_entries(&files, &blobs)?);
         Some(entries)
     }
 
@@ -409,47 +420,47 @@ mod tests {
 
     #[test]
     fn a_listing_is_split_only_where_a_path_ends() {
-        assert_eq!(paths(b""), [""; 0]);
-        assert_eq!(paths(b"src/a b.rs\0odd\nname\0"), ["src/a b.rs", "odd\nname"]);
-        assert_eq!(paths(b"caf\xff\0"), ["caf\u{fffd}"]);
+        assert_eq!(paths(b""), [b""; 0]);
+        assert_eq!(paths(b"src/a b.rs\0odd\nname\0"), [&b"src/a b.rs"[..], b"odd\nname"]);
+        assert_eq!(paths(b"caf\xff\0"), [b"caf\xff"]);
     }
 
     #[test]
     fn a_deleted_file_is_not_in_the_tree() {
         let listed = b"src/code.rs\0src/old.rs\0src/run.rs\0";
-        assert_eq!(without_deleted(listed, b"src/old.rs\0"), ["src/code.rs", "src/run.rs"]);
-        assert_eq!(without_deleted(b"a\0", b""), ["a"]);
+        assert_eq!(without_deleted(listed, b"src/old.rs\0"), [&b"src/code.rs"[..], b"src/run.rs"]);
+        assert_eq!(without_deleted(b"a\0", b""), [b"a"]);
     }
 
     #[test]
     fn files_and_links_have_content_and_nothing_else_does() {
         let found = vec![
-            ("src/code.rs".to_owned(), Found::File),
-            ("docs".to_owned(), Found::Link(b"../docs".to_vec())),
-            ("another-checkout".to_owned(), Found::NoContent),
-            ("src/run.rs".to_owned(), Found::File),
+            (&b"src/code.rs"[..], Found::File),
+            (b"docs", Found::Link(b"../docs".to_vec())),
+            (b"another-checkout", Found::NoContent),
+            (b"src/run.rs", Found::File),
         ];
         let expected = ToHash {
-            files: vec!["src/code.rs".into(), "src/run.rs".into()],
-            links: vec![("docs".into(), b"../docs".to_vec())],
+            files: vec![b"src/code.rs", b"src/run.rs"],
+            links: vec![(b"docs", b"../docs".to_vec())],
         };
         assert_eq!(to_hash(found), expected);
     }
 
     #[test]
     fn each_file_has_the_hash_on_its_own_line() {
-        let files = || vec!["src/code.rs".to_owned(), "src/run.rs".to_owned()];
+        let files = [&b"src/code.rs"[..], b"src/run.rs"];
         let expected = vec![
             TreeEntry::new("src/code.rs", "1111"),
             TreeEntry::new("src/run.rs", "2222"),
         ];
-        assert_eq!(file_entries(files(), b"1111\n2222\n"), Some(expected));
-        assert_eq!(file_entries(vec![], b""), Some(vec![]));
+        assert_eq!(file_entries(&files, b"1111\n2222\n"), Some(expected));
+        assert_eq!(file_entries(&[], b""), Some(vec![]));
         // With a hash too few or too many, nobody can tell which is whose.
         for printed in ["", "1111\n", "1111\n2222\n3333\n"] {
-            assert_eq!(file_entries(files(), printed.as_bytes()), None, "{printed}");
+            assert_eq!(file_entries(&files, printed.as_bytes()), None, "{printed}");
         }
-        assert_eq!(file_entries(files(), b"1111\n\xff\n"), None);
+        assert_eq!(file_entries(&files, b"1111\n\xff\n"), None);
     }
 
     #[test]
@@ -465,13 +476,37 @@ mod tests {
 
     #[test]
     fn a_tree_read_before_its_commit_has_the_fingerprint_of_that_commit() {
-        let mut read = vec![link_entry("docs".into(), b"3333\n")];
-        let files = vec!["src/code.rs".into(), "src/run.rs".into()];
-        read.extend(file_entries(files, b"1111\n2222\n").unwrap());
+        let mut read = vec![link_entry(b"docs", b"3333\n")];
+        let files = [&b"src/code.rs"[..], b"src/run.rs"];
+        read.extend(file_entries(&files, b"1111\n2222\n").unwrap());
         let committed = committed_entries(
             b"120000 blob 3333\tdocs\x00100644 blob 1111\tsrc/code.rs\x00100755 blob 2222\tsrc/run.rs\0",
         );
         assert_eq!(fingerprint(&read, Scope::Whole), fingerprint(&committed, Scope::Whole));
+    }
+
+    #[test]
+    fn a_file_whose_name_is_not_text_is_the_same_entry_before_and_after_its_commit() {
+        let listed = b"caf\xe9.rs\0plain.rs\0";
+        // Another name that is not text, and that is deleted, is not taken for it.
+        let left = without_deleted(b"caf\xe8.rs\0caf\xe9.rs\0plain.rs\0", b"caf\xe8.rs\0");
+        assert_eq!(left, paths(listed));
+        // It is looked for, and given to git, by the bytes of its name.
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            assert_eq!(on_disk(b"caf\xe9.rs").as_os_str().as_bytes(), b"caf\xe9.rs");
+        }
+        assert_eq!(&*path_line(b"caf\xe9.rs"), b"caf\xe9.rs");
+        assert_eq!(&*path_line(b"caf\xe9\n"), b"\"caf\xe9\\n\"");
+
+        let read = file_entries(&paths(listed), b"1111\n2222\n").unwrap();
+        let committed =
+            committed_entries(b"100644 blob 1111\tcaf\xe9.rs\x00100644 blob 2222\tplain.rs\0");
+        assert_eq!(read, committed);
+        assert_eq!(read[0].path, "caf\u{fffd}.rs");
+        let link = committed_entries(b"120000 blob 3333\tcaf\xe9\0");
+        assert_eq!([link_entry(b"caf\xe9", b"3333\n")], *link);
     }
 
     #[test]
@@ -484,7 +519,7 @@ mod tests {
             "caf\u{e9}",
             "",
         ] {
-            assert_eq!(path_line(plain), plain);
+            assert_eq!(&*path_line(plain.as_bytes()), plain.as_bytes());
         }
         for (path, line) in [
             ("two\nlines", r#""two\nlines""#),
@@ -494,7 +529,7 @@ mod tests {
             ("back\\slash\n", r#""back\\slash\n""#),
             ("caf\u{e9}\t\n", "\"caf\u{e9}\t\\n\""),
         ] {
-            assert_eq!(path_line(path), line, "{path:?}");
+            assert_eq!(&*path_line(path.as_bytes()), line.as_bytes(), "{path:?}");
         }
     }
 

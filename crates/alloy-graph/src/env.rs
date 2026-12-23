@@ -29,7 +29,8 @@ pub trait RevisionGateway: Send + Sync {
     /// Every file in the checkout at `tree` as it is on disk now: tracked
     /// files and untracked files that are not ignored. Reading it writes
     /// nothing, in the checkout or in its history. `None` when it cannot be
-    /// read.
+    /// read. A file has the same entry here as in [`Self::committed_tree`] of a
+    /// commit that has it, also when its name is not text.
     fn working_tree(&self, tree: &Path) -> Option<Vec<TreeEntry>>;
 
     /// Every file of a commit, under `tree`. `None` when the commit is not

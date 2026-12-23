@@ -157,7 +157,8 @@ impl Scope<'_> {
 /// gives its content (the blob hash).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TreeEntry {
-    /// The path, with `/` between its parts.
+    /// The path, with `/` between its parts. What is not text in a name is U+FFFD
+    /// here, for a working tree and for a commit.
     pub path: String,
     /// The blob hash of the content.
     pub blob: String,
