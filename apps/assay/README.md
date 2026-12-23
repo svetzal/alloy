@@ -388,7 +388,8 @@ for it. With a project in Rust and another in Elixir, a general intent that only
 intent for Rust specializes is still listed, for the one in Elixir. An intent in a
 nested ecosystem, such as `craftsperson/elixir/phoenix/`, needs both ecosystems in
 one project. An intent with the status `deprecated`, `contradicted` or `superseded`
-is for no codebase, and stands for nothing. A check of one still runs.
+is for no codebase, stands for nothing and is not in these lists. A check of one still
+runs, and what it finds is reported and recorded like the rest.
 
 ### Exit codes
 

@@ -350,8 +350,9 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 - `DomainModel::without_record` lists the intents that have neither a decision
   nor an observation: those that nothing checks, and those with a check and no
   recorded result. An intent with a check for the codebase is listed even when
-  another stands for it, because a run of every check runs it. The list is
-  worked out when it is asked for. Do not store it.
+  another stands for it, because a run of every check runs it. One whose status says
+  that it should no longer guide work is not listed, although `assay check` still runs
+  its check. The list is worked out when it is asked for. Do not store it.
 - `DomainModel::undecided` lists the intents for a codebase that nobody decided
   about, whatever a check found. It leaves out one that a person said does not apply.
   `assay adopt --all` adopts these. A general intent that another stands for is

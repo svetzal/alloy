@@ -216,6 +216,10 @@ impl DomainModel {
     /// with a check for one of the ecosystems is listed wherever its record
     /// sits, because a run of every check runs that check too.
     ///
+    /// An intent whose status says that it should no longer guide work is not
+    /// listed, also when it has a check. Nothing is missing when nobody decides
+    /// about it.
+    ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
     /// use alloy_graph::model::{Literal, Term};
@@ -271,7 +275,7 @@ impl DomainModel {
         let mut found: Vec<(&IntentRow, NoRecordReason)> = self
             .intent_rows
             .iter()
-            .filter(|row| !recorded.contains(&row.iri))
+            .filter(|row| !recorded.contains(&row.iri) && self.guides_work(&row.iri))
             .filter_map(|row| {
                 let why = if self.has_check(&row.iri, &ecosystems) {
                     NoRecordReason::NoResult

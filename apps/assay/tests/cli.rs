@@ -540,6 +540,21 @@ fn a_check_with_no_result_recorded_is_said_until_one_is() {
 }
 
 #[test]
+fn an_intent_that_should_no_longer_guide_work_is_checked_and_not_missed() {
+    let world = World::described();
+    let missing = no_record(&world.json(&["status"]).1);
+    let evidence = "evidence = [{ language = \"rust\", run = \"checks/pass.sh\" }]";
+    world.teach(&[("team/old", &format!("status = \"deprecated\"\n{evidence}"))]);
+    assert_eq!(no_record(&world.json(&["status"]).1), missing);
+
+    // Its check still runs, and what it finds is recorded.
+    let (_, report) = world.json(&["check", "--apply"]);
+    assert_eq!(entry(&report, "team/old")["group"], "undecided_held");
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(entry(&status, "team/old")["standing"], "held_undecided");
+}
+
+#[test]
 fn status_is_told_whatever_the_codebase_is_written_in() {
     let world = World::adopting(&["fails"]);
     world.remove("Cargo.toml");

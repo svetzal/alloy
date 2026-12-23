@@ -169,6 +169,26 @@ fn a_check_counts_only_for_an_ecosystem_of_the_codebase() {
 }
 
 #[test]
+fn an_intent_that_should_no_longer_guide_work_is_not_listed_even_with_a_check() {
+    let with = |status: &str| format!("status = \"{status}\"\n{}", check("rust"));
+    let model = model_of(&[
+        ("team/active", &with("active")),
+        ("team/contradicted", &with("contradicted")),
+        ("team/deprecated", &with("deprecated")),
+        ("team/rust/superseded", &with("superseded")),
+        ("team/superseded", "status = \"superseded\""),
+        ("team/unsaid", &check("rust")),
+    ]);
+    assert_eq!(
+        told(&model.without_record(&[project("", &["rust"])])),
+        [
+            ("team/active".to_owned(), NoRecordReason::NoResult),
+            ("team/unsaid".into(), NoRecordReason::NoResult),
+        ]
+    );
+}
+
+#[test]
 fn rules_of_a_linter_are_a_check_whatever_the_entry_calls_itself() {
     let entry = |kind: &str, more: &str| {
         format!("evidence = [{{ type = \"{kind}\", language = \"rust\", {more} }}]")
