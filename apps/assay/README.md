@@ -509,6 +509,7 @@ list is 1. These are problems:
 | A record | It is not TOML, or a field has the wrong kind of value |
 | | It has no `id`, `title`, `category`, `status`, `capability`, `threat`, `expectation`, `strategy`, `evidence` or `tradeoff`, or an entry of `evidence` has no `type` or `description` |
 | | The path of the file, the `category`, a tag or the name of an example has a character other than a letter, a digit, `_` or `-` |
+| | It is in a folder `claims`, `packs` or `local` right under `intents/`. Those names are kept for claim files, for language packs and for a codebase's own intents |
 | | Another record in the same folder has its `id`. An `id` can recur in another folder |
 | | The `status` is not one of the seven |
 | | `threat`, `expectation` or `tradeoff` is a table with anything else in it than `claim`, or names a claim file that is not there, cannot be used or is of another kind |

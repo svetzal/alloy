@@ -248,14 +248,18 @@ pub(crate) fn prov(local: &str) -> NamedNode {
 }
 
 /// The first part of the name of anything minted as local to a codebase. The
-/// store uses it to send an edit to the repository's records.
+/// store uses it to send an edit to the repository's records, so no shared
+/// intent has a name that starts with it.
 pub const LOCAL_PART: &str = "local.";
+
+/// [`LOCAL_PART`] as the first folder of a key.
+const LOCAL_FOLDER: &str = "local";
 
 /// The identifier of something that belongs to one codebase, such as its own
 /// intent or the reason it gave for a decision.
 pub(crate) fn local(kind: Kind, codebase: &NamedNode, parts: &[&str]) -> NamedNode {
     let owner = split(codebase).map_or("codebase", |(_, name)| name);
-    let mut all = vec!["local", owner];
+    let mut all = vec![LOCAL_FOLDER, owner];
     all.extend(parts);
     instance(kind, &all)
 }
@@ -338,6 +342,7 @@ pub(crate) fn kept_for(key: &str) -> Option<&'static str> {
     match key.split('/').next() {
         Some(SHARED_PART) => Some("the claims with a file of their own"),
         Some(PACK_PART) => Some("the checks of language packs"),
+        Some(LOCAL_FOLDER) => Some("a codebase's own intents"),
         _ => None,
     }
 }
@@ -572,6 +577,18 @@ mod tests {
         }
         assert_eq!(pack_of(&mint(Kind::Intent, &["packs/rust/a"]).unwrap()), None);
         assert!(kept_for("packs/a").is_some() && kept_for("packsaddle/a").is_none());
+    }
+
+    #[test]
+    fn what_is_local_to_a_codebase_has_a_name_that_no_shared_intent_can_have() {
+        for key in ["local/a", "local/rust/a"] {
+            assert!(is_local(&mint(Kind::Intent, &[key]).unwrap()), "{key}");
+            assert!(kept_for(key).is_some(), "{key}");
+        }
+        for key in ["locale/a", "team/local/a"] {
+            assert!(!is_local(&mint(Kind::Intent, &[key]).unwrap()), "{key}");
+            assert_eq!(kept_for(key), None, "{key}");
+        }
     }
 
     #[test]

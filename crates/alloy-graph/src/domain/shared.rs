@@ -8,7 +8,7 @@
 use super::{
     ClaimKind, ClaimRef, ClaimRow, DomainModel, IntentRef, T,
     commands::{Stager, refuse, required_text, text_literal},
-    new_intent::proposed_name,
+    new_intent::{fault_of_part, parted, proposed_name},
 };
 use crate::{
     error::Error,
@@ -266,13 +266,13 @@ impl DomainModel {
     }
 
     /// The name of a new claim that stands on its own. It fails when none can
-    /// have this key.
+    /// have this key, and says which part of it is at fault.
     pub(crate) fn check_new_claim_key(&self, key: &str) -> Result<NamedNode, Error> {
         let Ok(claim) = vocab::shared_claim(key) else {
-            let name = key.rsplit('/').next().unwrap_or(key);
-            return refuse(format!(
-                "'{name}' cannot be the name of a claim. Use letters, digits, '-' and '_', and say which folder it is in."
-            ));
+            if parted(key).0.is_empty() {
+                return refuse("A new claim has to be in a folder, so say which folder it is in.");
+            }
+            return refuse(fault_of_part(key, "claim"));
         };
         if self.claim_kind(&claim).is_some() {
             return refuse(format!(

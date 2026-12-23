@@ -341,7 +341,8 @@ pub(crate) const THREAT_CASE_OF: &str = "threat_case_of";
 
 /// The IRI of the intent with the given record key. Fails when the key
 /// cannot be an identifier, and when its first folder is one whose names are
-/// kept for the claims that have a file of their own or for language packs.
+/// kept for the claims that have a file of their own, for language packs or for
+/// what belongs to one codebase.
 pub(crate) fn intent_iri(key: &str) -> Result<NamedNode, Error> {
     let intent = vocab::mint(Kind::Intent, &[key])?;
     if let Some(other) = vocab::kept_for(key) {
@@ -363,7 +364,7 @@ pub(crate) fn owner_of(claim: &NamedNode) -> Option<(String, ClaimKind)> {
     let name = vocab::key(claim, Kind::Claim)?;
     let (key, last) = name.rsplit_once('/')?;
     let kind = ClaimKind::ALL.into_iter().find(|kind| slot(*kind) == last)?;
-    (vocab::kept_for(key).is_none() && !vocab::is_local(claim)).then(|| (key.to_owned(), kind))
+    vocab::kept_for(key).is_none().then(|| (key.to_owned(), kind))
 }
 
 /// The field of a record that states a claim of each kind. A record states one

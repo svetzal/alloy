@@ -75,7 +75,6 @@ pub fn proposed_name(title: &str) -> String {
 /// Why no intent can have a key that was refused: the part of it that is at fault,
 /// and what to do.
 fn fault_of(key: &str) -> String {
-    const USE: &str = "Use letters, digits, '-' and '_'.";
     if parted(key).0.is_empty() {
         return "A new intent has to be in a collection, so say which collection it is in.".into();
     }
@@ -85,7 +84,15 @@ fn fault_of(key: &str) -> String {
             "An intent cannot be in '{first}', because that first folder is kept for {other}. Choose another collection."
         );
     }
-    // The first part with which the key is no name any more.
+    fault_of_part(key, "intent")
+}
+
+/// Why nothing in the catalogue can have a key that was refused: the first part of
+/// it that cannot be a name, and what to do. `thing` is what the key is for.
+pub(super) fn fault_of_part(key: &str, thing: &str) -> String {
+    const USE: &str = "Use letters, digits, '-' and '_'.";
+    // The first part with which the key is no name any more. The rules for a name
+    // are the same for each kind.
     let ends = key.match_indices('/').map(|(end, _)| end).chain([key.len()]);
     let up_to = ends
         .map(|end| &key[..end])
@@ -95,7 +102,7 @@ fn fault_of(key: &str) -> String {
     let is_file = up_to.len() == key.len();
     if part.is_empty() {
         return if is_file {
-            format!("The file of a new intent needs a name. {USE}")
+            format!("The file of a new {thing} needs a name. {USE}")
         } else {
             format!("A folder in '{key}' has no name. {USE}")
         };
@@ -109,7 +116,8 @@ fn fault_of(key: &str) -> String {
     format!("'{part}' cannot be the name of a {what} in the catalogue. {USE}")
 }
 
-fn parted(key: &str) -> (&str, &str) {
+/// The folder of a key, which is empty when it names none, and the name in it.
+pub(super) fn parted(key: &str) -> (&str, &str) {
     key.rsplit_once('/').unwrap_or(("", key))
 }
 
@@ -273,9 +281,10 @@ impl DomainModel {
     ///     "The catalogue has intents/team/say-why.toml already. Choose another name for the file."
     /// );
     ///
-    /// // An intent has to be in a collection, and some first folders are kept for others.
+    /// // An intent has to be in a collection, and some first folders are kept for other things.
     /// assert!(model.check_new_key("fail-loudly").is_err());
     /// assert!(model.check_new_key("claims/fail-loudly").is_err());
+    /// assert!(model.check_new_key("local/fail-loudly").is_err());
     /// # Ok::<(), alloy_graph::Error>(())
     /// ```
     pub fn check_new_key(&self, key: &str) -> Result<NamedNode, Error> {

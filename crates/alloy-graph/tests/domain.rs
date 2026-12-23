@@ -580,6 +580,7 @@ fn a_new_intent_with_something_missing_or_a_key_that_is_taken_is_refused() {
         ("claims/x", kept("claims", "the claims with a file of their own")),
         ("packs/x", kept("packs", "the checks of language packs")),
         ("packs/rust/x", kept("packs", "the checks of language packs")),
+        ("local/x", kept("local", "a codebase's own intents")),
         (
             "craftsperson/a.b",
             format!("'a.b' cannot be the name of a file in the catalogue. {use_only}"),

@@ -1097,3 +1097,21 @@ fn a_second_record_of_an_intent_is_reported_and_not_looked_at() {
         ]
     );
 }
+
+#[test]
+fn a_record_in_a_folder_whose_name_is_kept_for_something_else_is_refused() {
+    for (folder, what) in [
+        ("claims", "the claims with a file of their own"),
+        ("local", "a codebase's own intents"),
+        ("packs", "the checks of language packs"),
+    ] {
+        let catalogue = Catalogue::new();
+        catalogue.add(&format!("{folder}/x"), "");
+        assert_eq!(
+            catalogue.problems(),
+            [format!(
+                "intents/{folder}/x.toml -: '{folder}/x' cannot be the key of an intent: that first folder is kept for {what}."
+            )]
+        );
+    }
+}

@@ -178,7 +178,8 @@ required = true
 - A check is named by the pack, the intent and its place among the checks that the pack
   has of that intent: `evidence:packs.rust.team.say-why.1`. An entry for another intent
   gives it no new name. To keep these names apart from the evidence of a record, no
-  intent can have `packs` as its first folder.
+  intent can have `packs` as its first folder. `local` is kept in the same way, for what
+  belongs to one codebase. `vocab::kept_for` has all three.
 - **People write `pack.toml` by hand.** An edit, a removal or a renumbering of a check of a pack
   is refused, and the message names the file. Offer no control for one. The records in a
   pack are edited like any other.

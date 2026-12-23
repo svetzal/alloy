@@ -791,15 +791,38 @@ fn a_claim_is_removed_with_its_file_once_nothing_uses_it() {
 #[test]
 fn a_claim_needs_a_name_in_a_folder_that_is_free() {
     let desk = Desk::new();
-    for key in [
-        "purpose",
-        "comprehension/",
-        "comprehension/not this",
-        "../intents/x",
-        "/x/y",
+    let no_folder = "A new claim has to be in a folder, so say which folder it is in.";
+    for (key, message) in [
+        ("purpose", no_folder),
+        ("/purpose", no_folder),
+        ("", no_folder),
+        (
+            "comprehension/",
+            "The file of a new claim needs a name. Use letters, digits, '-' and '_'.",
+        ),
+        (
+            "comprehension/not this",
+            "'not this' cannot be the name of a file in the catalogue. Use letters, digits, '-' and '_'.",
+        ),
+        (
+            "../intents/x",
+            "'..' cannot be the name of a folder in the catalogue. Use letters, digits, '-' and '_'.",
+        ),
+        (
+            "not this/purpose",
+            "'not this' cannot be the name of a folder in the catalogue. Use letters, digits, '-' and '_'.",
+        ),
+        ("/x/y", "A folder in '/x/y' has no name. Use letters, digits, '-' and '_'."),
+        (
+            "-x/y",
+            "'-x' cannot be the name of the first folder. Start it with a letter, a digit or '_'.",
+        ),
     ] {
-        let refusal = desk.refuses(new_claim(key, "Something.", &[]));
-        assert!(refusal.contains("cannot be the name of a claim"), "{key}: {refusal}");
+        assert_eq!(desk.refuses(new_claim(key, "Something.", &[])), message, "{key}");
+    }
+    // The folders that no intent can be in are kept from intents alone.
+    for key in ["claims/x", "packs/x", "local/x"] {
+        desk.stage(&[new_claim(key, "Something.", &[])]).unwrap();
     }
     assert_eq!(
         desk.refuses(new_claim(PURPOSE, "Something.", &[])),
