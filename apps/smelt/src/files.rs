@@ -6,10 +6,13 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// The file with the details, in the folder of the records.
+pub const DETAILS: &str = "guidance.md";
+
 /// Where a path from the root of the codebase leads, links followed, so that a
 /// link stays a link when its file is written. The root is given in full.
 /// Fails when the path leads out of the codebase or is not a file's.
-pub fn place(files: &dyn FileGateway, root: &Path, path: &str) -> Result<PathBuf> {
+fn place(files: &dyn FileGateway, root: &Path, path: &str) -> Result<PathBuf> {
     let parts = Path::new(path).components();
     let inside = parts
         .clone()
@@ -52,6 +55,44 @@ pub fn place_for_section(files: &dyn FileGateway, root: &Path, path: &str) -> Re
         bail!("{path:?} has a name that cannot be written in a comment. Name another file");
     }
     Ok(resolved)
+}
+
+/// Where the details go, links followed. The root is given in full, and the
+/// folder of the records is there.
+///
+/// This file is written and removed whole, so a link may not lead to what can be
+/// somebody else's: a file outside the folder of the records, or a record.
+pub fn place_for_details(files: &dyn FileGateway, root: &Path) -> Result<PathBuf> {
+    let folder = files
+        .resolve(&root.join(FOLDER))
+        .with_context(|| format!("{FOLDER} cannot be read"))?;
+    if !folder.starts_with(root) {
+        bail!(
+            "{FOLDER} is a link to a folder outside the codebase, and smelt writes nothing there. Put the folder itself in the codebase, in place of the link"
+        );
+    }
+    let named = folder.join(DETAILS);
+    if !files.is_there(&named) {
+        return Ok(named);
+    }
+    let resolved = files.resolve(&named).ok();
+    let why = match resolved {
+        None => "is a link that leads nowhere".to_owned(),
+        Some(path) if !path.starts_with(&folder) => {
+            format!("is a link to a file outside {FOLDER}")
+        }
+        Some(path) if path == named && files.is_folder(&path) => {
+            bail!("{FOLDER}/{DETAILS} is a folder, and smelt writes a file there. Move it away")
+        }
+        Some(path) if files.is_folder(&path) => "is a link to a folder".into(),
+        Some(path) if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("ttl")) => {
+            "is a link to a file of records".into()
+        }
+        Some(path) => return Ok(path),
+    };
+    bail!(
+        "{FOLDER}/{DETAILS} {why}, and smelt writes and removes that file whole. Remove the link, or put a file in its place, and run smelt again"
+    )
 }
 
 /// The text of a file, or `None` when there is no file.

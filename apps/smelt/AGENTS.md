@@ -50,7 +50,9 @@ writes, exit codes and JSON. Keep it true when you change any of them.
   a file whose markers do not make one section. The markers are relied on by
   files in other repositories: do not change them.
 - **Write nothing until everything is known to be good**, and never outside the
-  codebase.
+  codebase. The details file is written and removed whole, so it never goes through a
+  link that leads out of `.intent` or to a record. `place_for_details` in
+  `src/files.rs` refuses such a link, for the dry run and `status` too.
 - **Plan by default.** `write` writes only with `--apply`.
 - **Standard output carries the answer, standard error carries notices.**
 - **An error says what to do next.**

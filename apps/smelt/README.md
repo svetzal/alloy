@@ -84,6 +84,12 @@ each intent the codebase decided against, with the reason.
 
 `smelt` writes the whole file. Do not edit it.
 
+The file can be a link to another file in `.intent/`, and `.intent/` can be a link to
+another folder of the codebase. When `guidance.md` is a link that leads out of
+`.intent/`, to a file of records (`.ttl`) or nowhere, `smelt` refuses every command that
+needs it and changes nothing, because it would write over a file that is not its own.
+Remove the link, or put a file in its place.
+
 ### What is guidance
 
 - Only decisions are guidance. An intent that was put off, or that nobody decided

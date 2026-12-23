@@ -773,6 +773,96 @@ fn a_link_stays_a_link_and_a_file_keeps_its_permissions() {
     assert!(files.is_executable(&world.at("CLAUDE.md")));
 }
 
+/// A codebase whose details file is a link to this, with something to write there or
+/// with something to remove.
+fn with_details_linked_to(target: &str, nothing_decided: bool) -> World {
+    let world = World::adopting();
+    if nothing_decided {
+        world.decide(FAKES, Decision::Deferred, Some("After the release."));
+    }
+    world.write("README.md", "# Ours\n");
+    world.computer.files.put("/work/outside.md", "Theirs\n");
+    world.write(".intent/notes.md", "Notes\n");
+    world.write(".intent/more.ttl", "# Records.\n");
+    world.computer.files.put_folder(world.at(".intent/folder"));
+    world.computer.files.put_link(world.at(DETAILS), target);
+    world
+}
+
+#[test]
+fn a_details_file_that_leads_out_of_its_folder_or_to_a_record_is_refused() {
+    for (target, why) in [
+        ("../README.md", "is a link to a file outside .intent"),
+        ("/work/outside.md", "is a link to a file outside .intent"),
+        ("../nowhere.md", "is a link that leads nowhere"),
+        ("nowhere.md", "is a link that leads nowhere"),
+        ("more.ttl", "is a link to a file of records"),
+        ("folder", "is a link to a folder"),
+    ] {
+        for nothing_decided in [false, true] {
+            let world = with_details_linked_to(target, nothing_decided);
+            for command in [&["write", "--apply"][..], &["write"], &["status"]] {
+                let error = world.refused(command);
+                let said = format!("error: {DETAILS} {why}, ");
+                assert!(error.starts_with(&said), "{target}, {command:?}: {error}");
+                assert!(
+                    error.contains("Remove the link, or put a file in its place"),
+                    "{target}, {command:?}: {error}"
+                );
+                assert!(!error.contains("--file"), "{target}, {command:?}: {error}");
+            }
+            assert!(!world.has("AGENTS.md"));
+        }
+    }
+}
+
+#[test]
+fn a_details_file_can_be_a_link_that_stays_in_its_folder() {
+    let world = with_details_linked_to("notes.md", false);
+    world.ok(&["write", "--apply"]);
+    assert_eq!(
+        world.computer.files.contents(CODEBASE)[Path::new(DETAILS)],
+        Content::Link("notes.md".into())
+    );
+    assert!(world.file(".intent/notes.md").starts_with("# Engineering guidance\n"));
+    assert_eq!(world.status(), up_to_date());
+}
+
+#[test]
+fn the_folder_of_the_records_can_be_a_link_that_stays_in_the_codebase() {
+    let linked = |target: &str| {
+        let world = World::adopting();
+        let files = &world.computer.files;
+        for (path, content) in files.contents(world.at(".intent")) {
+            if let Content::File { bytes, .. } = content {
+                files.put(Path::new(CODEBASE).join(target).join(path), bytes);
+            }
+        }
+        files.take_out(world.at(".intent"));
+        files.put_link(world.at(".intent"), target);
+        world
+    };
+    let world = linked("kept/records");
+    world.ok(&["write", "--apply"]);
+    assert!(world.file("kept/records/guidance.md").starts_with("# Engineering guidance\n"));
+    assert_eq!(world.status(), up_to_date());
+    // Out of the folder is out of it, wherever that is.
+    world.write("kept/README.md", "# Ours\n");
+    world.computer.files.take_out(world.at("kept/records/guidance.md"));
+    world
+        .computer
+        .files
+        .put_link(world.at("kept/records/guidance.md"), "../README.md");
+    let error = world.refused(&["write", "--apply"]);
+    assert!(error.contains("is a link to a file outside .intent"), "{error}");
+
+    let error = linked("../elsewhere").refused(&["write", "--apply"]);
+    assert!(
+        error.starts_with("error: .intent is a link to a folder outside the codebase"),
+        "{error}"
+    );
+}
+
 #[test]
 fn the_json_says_what_the_guidance_holds() {
     let world = World::adopting();

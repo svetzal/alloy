@@ -121,7 +121,7 @@ impl Plan {
             );
         }
 
-        let details = format!("{FOLDER}/guidance.md");
+        let details = format!("{FOLDER}/{}", files::DETAILS);
         let command = words::command(&target.file, DEFAULT_FILE);
         let (gateway, root) = (computer.files(), session.root()?);
         let files = [
@@ -247,7 +247,7 @@ fn details_file(
     text: Option<&str>,
 ) -> Result<File> {
     let path = if files.is_folder(&root.join(FOLDER)) {
-        files::place(files, root, &shown)?
+        files::place_for_details(files, root)?
     } else {
         // With no records there is nothing to say and no file.
         root.join(&shown)
