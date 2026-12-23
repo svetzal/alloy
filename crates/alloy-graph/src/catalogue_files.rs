@@ -11,7 +11,7 @@ use crate::{
     domain::{ClaimKind, T},
     edit::Draft,
     error::Error,
-    files::FileGateway,
+    files::{self, FileGateway},
     pack_files::{Known, written_by_hand},
     projection::{self, CatalogueFile, Reason},
     record_text::{self, Content, EDITED_RELATIONS, Entry},
@@ -21,7 +21,7 @@ use crate::{
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Quad, Term};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 /// What edits do to one file.
@@ -539,49 +539,13 @@ pub(crate) fn path_of(
             file.folder()
         ))
     };
-    let parts: Vec<&str> = file.key().split('/').collect();
-    let named = parts.iter().all(|part| {
-        let mut components = Path::new(part).components();
-        matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
-    });
-    if !named || file.iri().is_err() {
+    if file.iri().is_err() {
         return Err(outside());
     }
     let root = files.resolve(root).map_err(|e| Error::io(root, e))?;
-    let folder = root.join(file.folder());
-    // The first claim file makes its folder.
-    let within = if files.is_there(&folder) {
-        files.resolve(&folder).map_err(|e| Error::io(folder, e))?
-    } else {
-        folder
-    };
-    if !within.starts_with(&root) {
-        return Err(outside());
-    }
-    let mut path = within.clone();
-    let last = parts.len() - 1;
-    for (index, part) in parts.into_iter().enumerate() {
-        let next = if index == last {
-            path.join(format!("{part}.toml"))
-        } else {
-            path.join(part)
-        };
-        // A link with nothing at its end is there too, and leads nowhere.
-        path = if files.is_there(&next) {
-            files.resolve(&next).map_err(|_| outside())?
-        } else {
-            next
-        };
-        if !path.starts_with(&within) {
-            return Err(outside());
-        }
-    }
-    let is_record = path.extension().is_some_and(|extension| extension == "toml");
-    if is_record && !files.is_folder(&path) {
-        Ok(path)
-    } else {
-        Err(outside())
-    }
+    files::place_in(files, &root, &file.folder(), file.key(), "toml")
+        .map_err(|e| Error::io(root.join(file.folder()), e))?
+        .ok_or_else(outside)
 }
 
 /// The records that a draft makes: the key of each new intent.

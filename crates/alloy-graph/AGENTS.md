@@ -36,7 +36,8 @@ The code calls the shared catalogue "the atlas". They are the same thing.
 - `.intent/` is an internal folder that developers commit and do not edit by
   hand. Its name is one constant, `repository::FOLDER`. There is no fallback to
   another name. Only its `.ttl` files are records. `smelt` keeps `guidance.md`
-  there, and this library neither reads it nor writes it.
+  there, and this library neither reads it nor writes it. A save never goes through a
+  link that leads out of the folder.
 - The Turtle writer is deterministic and keeps a file's leading comment lines.
   Writing the same data twice must leave the file byte for byte the same.
 - The projection is deterministic: stable IRIs, no blank nodes, no clock.

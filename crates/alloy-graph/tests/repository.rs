@@ -1133,6 +1133,52 @@ fn a_file_that_is_not_a_record_is_not_read_and_not_touched() {
 }
 
 #[test]
+fn nothing_is_written_through_a_link_that_leads_out_of_the_records() {
+    let folder = sample().join(FOLDER);
+    let outside = |stem: &str| {
+        format!(
+            "'{stem}' is not a file in the repository's .intent folder, so nothing was written."
+        )
+    };
+    let unread = ".intent/intents.ttl could not be read, so it will not be overwritten. Restore it from git first.";
+    // The folder, and the file. One target is not there, one is a file that is no
+    // record, and one is in the codebase and not among its records.
+    for (link, target, refused) in [
+        (folder.clone(), "/world/outside", outside("codebase")),
+        (folder.clone(), "/world/nowhere", outside("codebase")),
+        (folder.join("intents.ttl"), "/world/outside/intents.ttl", outside("intents")),
+        (folder.join("intents.ttl"), "/world/outside/new.ttl", unread.to_owned()),
+        (folder.join("intents.ttl"), "../src/intents.ttl", outside("intents")),
+        (folder.join("intents.ttl"), "guidance.md", outside("intents")),
+    ] {
+        let files = codebase_with(&[("guidance.md", "# Written by smelt.\n")]);
+        files.put("/world/outside/intents.ttl", "# Theirs.\n");
+        files.put(sample().join("src/intents.ttl"), "# Not a record.\n");
+        files.put_link(&link, target);
+        let mut world = World::open(files, FixedRevision::at(Some("abc123")));
+        let before = world.files.contents("/");
+        let error = world.try_apply(&adopt(rust())).unwrap_err().to_string();
+        assert_eq!(error, refused, "{} -> {target}", link.display());
+        assert_eq!(world.files.contents("/"), before, "{} -> {target}", link.display());
+    }
+}
+
+#[test]
+fn a_link_that_stays_among_the_records_is_followed_and_stays_a_link() {
+    let folder = sample().join(FOLDER);
+    let files = codebase_with(&[]);
+    files.put(sample().join("records/kept/intents.ttl"), PREFIXES);
+    files.put_link(&folder, "records");
+    files.put_link(sample().join("records/intents.ttl"), "kept/intents.ttl");
+    let mut world = World::open(files, FixedRevision::at(Some("abc123")));
+    world.apply(adopt(rust()));
+    let kept = sample().join("records/kept/intents.ttl");
+    assert_eq!(world.files.resolve(&folder.join("intents.ttl")).unwrap(), kept);
+    let text = world.files.read(&kept).unwrap();
+    assert!(text.contains("i:stance i:adopted"), "{text}");
+}
+
+#[test]
 fn a_rewritten_file_keeps_its_header_and_changes_only_the_blocks_that_changed() {
     let mut world = World::fixture();
     let before = world.file("intents.ttl");

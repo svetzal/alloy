@@ -990,7 +990,9 @@ impl GraphStore {
             }
             let text = repository::render_checked(file, &quads)?;
             // A file that would come out the same is left alone.
-            let on_disk = repository::text_on_disk(&*self.env.files, &open.root, &file.stem)?;
+            let path = repository::path_of(&*self.env.files, &open.root, &file.stem)?;
+            let on_disk = files::text_if_there(&*self.env.files, &path)
+                .map_err(|error| Error::io(&path, error))?;
             let changes = on_disk.as_deref() != Some(text.as_str());
             if changes && on_disk != file.text {
                 return Err(Error::Command(changed_on_disk(&file.relative_path())));
@@ -999,7 +1001,7 @@ impl GraphStore {
                 stem: file.stem.clone(),
                 file: FileToWrite {
                     shown: file.relative_path(),
-                    path: repository::path_of(&open.root, &file.stem)?,
+                    path,
                     text: Some(text),
                 },
                 changes,

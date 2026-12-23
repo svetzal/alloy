@@ -17,7 +17,7 @@ use oxigraph::{
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 /// The folder of a repository that holds its records. Developers commit it and
@@ -199,29 +199,22 @@ pub fn read(files: &dyn FileGateway, root: &Path) -> Result<Records, Error> {
     Ok(records)
 }
 
-/// Where a record file lives on disk. Fails for any path that would leave the
-/// repository's `.intent` folder.
-pub(crate) fn path_of(root: &Path, stem: &str) -> Result<PathBuf, Error> {
-    let relative = PathBuf::from(format!("{stem}.ttl"));
-    let inside =
-        !stem.is_empty() && relative.components().all(|part| matches!(part, Component::Normal(_)));
-    if inside {
-        Ok(root.join(FOLDER).join(relative))
+/// Where a record file lives on disk, with links followed. Fails for any path that
+/// would leave the repository's `.intent` folder, by its name or through a link.
+pub(crate) fn path_of(files: &dyn FileGateway, root: &Path, stem: &str) -> Result<PathBuf, Error> {
+    // The first save makes the root too, when it is not there.
+    let root = if files.is_there(root) {
+        files.resolve(root).map_err(|e| Error::io(root, e))?
     } else {
-        Err(Error::Command(format!(
+        root.to_owned()
+    };
+    // A folder that is a link to nothing is no place for a record either.
+    let place = files::place_in(files, &root, FOLDER, stem, "ttl").ok().flatten();
+    place.ok_or_else(|| {
+        Error::Command(format!(
             "'{stem}' is not a file in the repository's {FOLDER} folder, so nothing was written."
-        )))
-    }
-}
-
-/// What a record file holds now. `None` when there is no such file.
-pub(crate) fn text_on_disk(
-    files: &dyn FileGateway,
-    root: &Path,
-    stem: &str,
-) -> Result<Option<String>, Error> {
-    let path = path_of(root, stem)?;
-    files::text_if_there(files, &path).map_err(|error| Error::io(path, error))
+        ))
+    })
 }
 
 /// Text split into runs of digits and other characters, so that `x.2` sorts
@@ -510,6 +503,7 @@ pub(crate) fn in_graph(quad: &Quad, graph: &NamedNode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::MemoryFiles;
 
     fn quads(turtle: &str) -> Vec<Quad> {
         parse(turtle, &vocab::repository_graph("t")).unwrap()
@@ -609,16 +603,26 @@ agent:cmv rdfs:label "cmv"@en .
 
     #[test]
     fn a_path_outside_the_intent_folder_is_refused() {
-        let root = Path::new("/repo");
-        assert_eq!(path_of(root, "codebase").unwrap(), Path::new("/repo/.intent/codebase.ttl"));
-        assert_eq!(path_of(root, "notes/a").unwrap(), Path::new("/repo/.intent/notes/a.ttl"));
-        for bad in ["../escape", "/etc/passwd", "a/../../b", "", "./a"] {
+        let files = MemoryFiles::default();
+        let path_of = |stem: &str| path_of(&files, Path::new("/repo"), stem);
+        // The first save makes the folders.
+        assert_eq!(path_of("codebase").unwrap(), Path::new("/repo/.intent/codebase.ttl"));
+        assert_eq!(path_of("notes/a").unwrap(), Path::new("/repo/.intent/notes/a.ttl"));
+        let refused = |stem: &str| {
             assert_eq!(
-                path_of(root, bad).unwrap_err().to_string(),
+                path_of(stem).unwrap_err().to_string(),
                 format!(
-                    "'{bad}' is not a file in the repository's .intent folder, so nothing was written."
+                    "'{stem}' is not a file in the repository's .intent folder, so nothing was written."
                 )
             );
+        };
+        for bad in ["../escape", "/etc/passwd", "a/../../b", "", "./a"] {
+            refused(bad);
+        }
+        for target in ["/outside", "/nowhere"] {
+            files.put_folder("/outside");
+            files.put_link("/repo/.intent", target);
+            refused("codebase");
         }
     }
 
