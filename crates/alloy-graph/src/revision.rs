@@ -35,17 +35,47 @@ impl Revision {
     }
 
     /// True when the tree was the commit itself.
+    ///
+    /// ```
+    /// use alloy_graph::Revision;
+    ///
+    /// assert!(Revision::At("fc16afe".into()).is_clean());
+    /// assert!(!Revision::NextAfter("fc16afe".into()).is_clean());
+    /// ```
     pub fn is_clean(&self) -> bool {
         matches!(self, Self::At(_))
     }
 
     /// The commit as people quote it: the first seven characters.
+    ///
+    /// ```
+    /// use alloy_graph::Revision;
+    ///
+    /// let revision = Revision::At("fc16afe2b7c04d1e9a8f3b5c6d7e8f9a0b1c2d3e".into());
+    /// assert_eq!(revision.short(), "fc16afe");
+    ///
+    /// // A name that is shorter than that is given whole.
+    /// assert_eq!(Revision::At("fc16".into()).short(), "fc16");
+    /// ```
     pub fn short(&self) -> &str {
         self.commit().get(..7).unwrap_or_else(|| self.commit())
     }
 
     /// The pointer in words, such as "at revision fc16afe" or "on the next
     /// commit after fc16afe, not yet committed".
+    ///
+    /// ```
+    /// use alloy_graph::Revision;
+    ///
+    /// let commit = "fc16afe2b7c04d1e9a8f3b5c6d7e8f9a0b1c2d3e";
+    /// let told = |revision: Revision| format!("Checked {}.", revision.words());
+    ///
+    /// assert_eq!(told(Revision::At(commit.into())), "Checked at revision fc16afe.");
+    /// assert_eq!(
+    ///     told(Revision::NextAfter(commit.into())),
+    ///     "Checked on the next commit after fc16afe, not yet committed."
+    /// );
+    /// ```
     pub fn words(&self) -> String {
         match self {
             Self::At(_) => format!("at revision {}", self.short()),
@@ -135,6 +165,15 @@ pub struct TreeEntry {
 
 impl TreeEntry {
     /// An entry.
+    ///
+    /// ```
+    /// use alloy_graph::TreeEntry;
+    ///
+    /// // The path comes first, and then the hash, the other way round from git ls-tree.
+    /// let entry = TreeEntry::new("src/main.rs", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    /// assert_eq!(entry.path, "src/main.rs");
+    /// assert_eq!(entry.blob, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    /// ```
     pub fn new(path: impl Into<String>, blob: impl Into<String>) -> Self {
         Self {
             path: path.into(),
@@ -147,6 +186,23 @@ impl TreeEntry {
 /// hash for every file in scope. Two trees with the same files and the same
 /// contents have the same fingerprint, wherever the list came from: a
 /// working tree, or a commit.
+///
+/// ```
+/// use alloy_graph::{Scope, TreeEntry, revision::fingerprint};
+///
+/// let code = TreeEntry::new("src/main.rs", "1111");
+/// let record = TreeEntry::new(".intent/codebase.ttl", "2222");
+/// let before = fingerprint(&[code.clone(), record], Scope::Without(".intent"));
+/// assert!(before.starts_with("sha256:"));
+///
+/// // A file out of scope can change, and so can the order.
+/// let changed = TreeEntry::new(".intent/codebase.ttl", "3333");
+/// assert_eq!(fingerprint(&[changed, code], Scope::Without(".intent")), before);
+///
+/// // A change to the code gives another fingerprint.
+/// let edited = TreeEntry::new("src/main.rs", "4444");
+/// assert_ne!(fingerprint(&[edited], Scope::Without(".intent")), before);
+/// ```
 pub fn fingerprint(entries: &[TreeEntry], scope: Scope<'_>) -> String {
     let mut files: Vec<&TreeEntry> =
         entries.iter().filter(|entry| scope.holds(&entry.path)).collect();

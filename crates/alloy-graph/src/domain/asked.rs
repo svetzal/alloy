@@ -174,6 +174,36 @@ impl DomainModel {
     /// codebase's own intent. Nothing else does, so a new title, status or
     /// parent, and the codebase's decision, do not change what it asks.
     /// `covered` names each property.
+    ///
+    /// ```
+    /// use alloy_graph::{
+    ///     DomainModel, Draft, Error, Statement,
+    ///     model::{Literal, Term},
+    ///     vocab::{self, Kind},
+    /// };
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["team/small-modules"]);
+    /// let fingerprint = |title: &str, strategy: &str| -> Result<Option<String>, Error> {
+    ///     let mut draft = Draft::default();
+    ///     for (property, value) in [
+    ///         (vocab::rdf("type"), Term::from(vocab::i("Intent"))),
+    ///         (vocab::dcterms("title"), Literal::from(title).into()),
+    ///         (vocab::i("strategy"), Literal::from(strategy).into()),
+    ///     ] {
+    ///         draft.stage_add(Statement::new(intent.clone(), property, value)?);
+    ///     }
+    ///     Ok(DomainModel::default().with_draft(&draft).intent_fingerprint(&intent))
+    /// };
+    ///
+    /// let checked = fingerprint("Keep modules small", "Split a module with two reasons to change.")?;
+    /// // With another title it asks the same, so a check of it still counts.
+    /// let renamed = fingerprint("Small modules", "Split a module with two reasons to change.")?;
+    /// assert_eq!(renamed, checked);
+    /// // With another strategy it asks something else.
+    /// let reworded = fingerprint("Keep modules small", "Split a module of 500 lines.")?;
+    /// assert_ne!(reworded, checked);
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn intent_fingerprint(&self, intent: &NamedNode) -> Option<String> {
         self.asked(intent).map(|asked| asked.now())
     }

@@ -266,6 +266,28 @@ fn text(value: &str) -> Literal {
 impl GraphStore {
     /// Build the store: ontology, then the atlas projection, then the open
     /// repository's records.
+    ///
+    /// ```no_run
+    /// use alloy_graph::{Environment, GraphStore, Inputs, env::SystemClock, git::GitRevision};
+    ///
+    /// let store = GraphStore::build(
+    ///     &Inputs {
+    ///         atlas: "catalogue".into(),
+    ///         // These are the files that people edit, so a save may write to them.
+    ///         editable: true,
+    ///         repository: Some("rates".into()),
+    ///     },
+    ///     Environment {
+    ///         clock: Box::new(SystemClock),
+    ///         revisions: Box::new(GitRevision),
+    ///     },
+    /// )?;
+    /// // A file that cannot be read does not stop the build. The report names it.
+    /// for failure in &store.report().parse_failures {
+    ///     eprintln!("{}: {}", failure.path, failure.message);
+    /// }
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn build(inputs: &Inputs, env: Environment) -> Result<Self, Error> {
         Self::read(inputs, Arc::new(env))
     }
@@ -398,6 +420,25 @@ impl GraphStore {
     /// Everything is worked out and checked first, so an edit that is refused
     /// writes nothing. When a file cannot be written, the error says which
     /// were.
+    ///
+    /// ```no_run
+    /// use alloy_graph::{Draft, domain::commands::{Command, stage}, env::RandomIds};
+    /// # fn describe(store: &mut alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// let command = Command::DescribeCodebase {
+    ///     title: "Rate card".into(),
+    ///     description: "Works out what a shipment costs.".into(),
+    /// };
+    /// let mut draft = Draft::default();
+    /// stage(&command, &store.domain()?, &RandomIds, &mut draft)?;
+    ///
+    /// for file in store.commit(&draft)?.codebase {
+    ///     println!("Wrote {file}");
+    /// }
+    /// // A model from before the save does not have the change, so take a new one.
+    /// let model = store.domain()?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn commit(&mut self, draft: &Draft) -> Result<Written, Error> {
         if draft.is_empty() {
             return Err(Error::NothingToSave);
@@ -418,6 +459,23 @@ impl GraphStore {
 
     /// The files that committing a draft would change. Nothing is written. It
     /// fails where the commit would, such as on a file that could not be read.
+    ///
+    /// A draft with no edits, which a commit refuses, gives no files here.
+    ///
+    /// ```no_run
+    /// use alloy_graph::Written;
+    /// # use alloy_graph::{Draft, Error, GraphStore};
+    /// # fn plan(store: &GraphStore, draft: &Draft) -> Result<(), Error> {
+    /// let plan = store.would_write(draft)?;
+    /// if plan == Written::default() {
+    ///     println!("The files say this already.");
+    /// }
+    /// for file in &plan.catalogue {
+    ///     println!("Would write {file} in the catalogue");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn would_write(&self, draft: &Draft) -> Result<Written, Error> {
         Ok(self.plan(draft)?.files())
     }
@@ -1005,17 +1063,54 @@ impl GraphStore {
 
     /// What became of each "next after" pointer, as of the last build or
     /// save.
+    ///
+    /// ```no_run
+    /// use alloy_graph::domain::resolve::Verdict;
+    /// # fn show(store: &alloy_graph::GraphStore) {
+    /// for resolution in store.resolutions() {
+    ///     println!("{}", resolution.line());
+    /// }
+    /// let settled = |verdict: &Verdict| matches!(verdict, Verdict::Resolved(_));
+    /// let count = store.resolutions().iter().filter(|one| settled(&one.verdict)).count();
+    /// println!("{count} can be settled.");
+    /// # }
+    /// ```
     pub fn resolutions(&self) -> &[Resolution] {
         &self.resolutions
     }
 
     /// The edits that turn every resolved pointer into an "at" pointer.
     /// Nothing is written until the draft is committed.
+    ///
+    /// The draft is empty when no pointer is resolved, and a commit refuses an empty
+    /// draft.
+    ///
+    /// ```no_run
+    /// # fn settle(store: &mut alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// let draft = store.resolve_draft()?;
+    /// if !draft.is_empty() {
+    ///     store.commit(&draft)?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn resolve_draft(&self) -> Result<Draft, Error> {
         Ok(resolve::draft(&self.domain()?, &self.resolutions))
     }
 
-    /// What happened during the build, plus stale removes seen since.
+    /// What happened when the files were last read: in the build, or in the
+    /// latest save that changed the catalogue.
+    ///
+    /// ```no_run
+    /// # fn show(store: &alloy_graph::GraphStore) {
+    /// let report = store.report();
+    /// println!("{} intents, {} language packs", report.records, report.packs);
+    /// // The records of the codebase are apart from the files of the catalogue.
+    /// for failure in report.parse_failures.iter().chain(&report.repository_failures) {
+    ///     eprintln!("{} cannot be read: {}", failure.path, failure.message);
+    /// }
+    /// # }
+    /// ```
     pub fn report(&self) -> &BuildReport {
         &self.report
     }
@@ -1023,6 +1118,22 @@ impl GraphStore {
     /// Run a SELECT, ASK, CONSTRUCT or DESCRIBE. Unless the query names its
     /// own dataset with FROM, its default graph is the union of all named
     /// graphs. The common prefixes are declared for the query.
+    ///
+    /// ```no_run
+    /// use alloy_graph::store::QueryOutcome;
+    /// # fn titles(store: &alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// let titles = "SELECT ?title WHERE { ?intent a i:Intent ; dcterms:title ?title }";
+    /// if let QueryOutcome::Solutions { rows, .. } = store.query(titles)? {
+    ///     println!("{} titles", rows.len());
+    /// }
+    /// // An ASK gives one answer, and no rows.
+    /// let replaced = store.query("ASK { ?new i:supersedes ?old }")?;
+    /// if replaced == QueryOutcome::Boolean(true) {
+    ///     println!("An intent was replaced.");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn query(&self, sparql: &str) -> Result<QueryOutcome, Error> {
         let query_error = |e: &dyn std::fmt::Display| Error::Query(e.to_string());
         let mut evaluator = SparqlEvaluator::new();
@@ -1054,6 +1165,23 @@ impl GraphStore {
     }
 
     /// Write every quad in the given format.
+    ///
+    /// That includes the ontology and the provenance records, which
+    /// [`GraphStore::domain`] leaves out.
+    ///
+    /// ```no_run
+    /// use alloy_graph::store::ExportFormat;
+    /// # fn lines(store: &alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// // N-Quads has one statement to a line, in no fixed order. Sort the lines to
+    /// // compare two stores.
+    /// let mut out = vec![];
+    /// store.export(ExportFormat::NQuads, &mut out)?;
+    /// let text = String::from_utf8_lossy(&out);
+    /// let mut lines: Vec<&str> = text.lines().collect();
+    /// lines.sort_unstable();
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn export(&self, format: ExportFormat, writer: impl Write) -> Result<(), Error> {
         let serializer = match format {
             ExportFormat::NQuads => RdfSerializer::from_format(RdfFormat::NQuads),
@@ -1071,6 +1199,21 @@ impl GraphStore {
 
     /// The domain read model: every statement outside the ontology and the
     /// provenance records, in one pass, with where each came from.
+    ///
+    /// Each call reads the whole store, so keep the model. It does not change when
+    /// the store does.
+    ///
+    /// ```no_run
+    /// # fn show(store: &alloy_graph::GraphStore) -> Result<(), alloy_graph::Error> {
+    /// let model = store.domain()?;
+    /// println!("{} intents", model.intent_rows().len());
+    /// // With no repository open, there is no codebase.
+    /// if let Some(codebase) = model.codebase() {
+    ///     println!("{}: {} need attention", codebase.title, codebase.needs_attention().count());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn domain(&self) -> Result<DomainModel, Error> {
         let provenance = vocab::provenance_graph();
         let ontology = vocab::ontology_graph();

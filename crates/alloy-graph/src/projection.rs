@@ -452,8 +452,40 @@ impl Emitter {
 }
 
 /// Project one record under the `intents/` at the root. `key` is its path there
-/// without `.toml`. Fails with the parser message when the text is not a
-/// readable record.
+/// without `.toml`. Fails with the reason when the text is not a readable record,
+/// and when its key, category, a tag or an example language cannot be part of an
+/// identifier.
+///
+/// ```
+/// use alloy_graph::{projection::project_record, vocab::{self, Kind}};
+///
+/// let text = r#"
+///     title = "Keep tests fast"
+///     relations = [
+///         { type = "specializes", target = "testing/test-behavior" },
+///         { type = "contradicts", target = "testing/test-everything" },
+///     ]
+/// "#;
+/// let record = project_record("testing/keep-tests-fast", text)?;
+///
+/// // A relation names another record by its key. That record need not be there.
+/// let general = vocab::instance(Kind::Intent, &["testing/test-behavior"]);
+/// let specializes = vocab::i("specializes");
+/// assert!(
+///     record.quads.iter().any(|quad| {
+///         quad.predicate == specializes && quad.object == general.clone().into()
+///     })
+/// );
+/// // A part that means nothing is left out with a warning, and the rest is used.
+/// assert_eq!(
+///     record.warnings,
+///     ["testing/keep-tests-fast: 'contradicts' is not a type of relation."]
+/// );
+///
+/// // A key that cannot be part of an identifier is refused, never changed.
+/// assert!(project_record("testing/keep tests fast", text).is_err());
+/// # Ok::<(), String>(())
+/// ```
 pub fn project_record(key: &str, text: &str) -> Result<ProjectedRecord, String> {
     project_text(key, &CatalogueFile::at_root(key).path(), text)
 }
@@ -835,6 +867,19 @@ pub(crate) fn is_pack(folder: &Path) -> bool {
 /// Project every record, every claim file and every `pack.toml` under the atlas
 /// root. A file that fails to parse is reported and skipped, and so is a record
 /// of an intent that has one already. A missing `intents` directory is an error.
+///
+/// ```no_run
+/// use alloy_graph::projection::project_atlas;
+/// use std::path::Path;
+///
+/// let projection = project_atlas(Path::new("catalogue"))?;
+/// println!("{} intents, {} claims", projection.records, projection.claims);
+/// // These files are left out, and are not in the counts.
+/// for failure in &projection.failures {
+///     eprintln!("{}: {}", failure.path, failure.message);
+/// }
+/// # Ok::<(), alloy_graph::Error>(())
+/// ```
 pub fn project_atlas(atlas_root: &Path) -> Result<AtlasProjection, Error> {
     let mut projection = AtlasProjection::default();
     let files = catalogue_files(atlas_root)?;

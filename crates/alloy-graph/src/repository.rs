@@ -144,6 +144,21 @@ pub(crate) fn parse(text: &str, graph: &NamedNode) -> Result<Vec<Quad>, String> 
 /// Read every `*.ttl` under the repository's `.intent` folder, in sorted
 /// order. A missing folder is an empty repository. A file that cannot be
 /// parsed is reported and its statements are left out.
+///
+/// ```no_run
+/// use alloy_graph::repository;
+/// use std::path::Path;
+///
+/// let records = repository::read(Path::new("rates"))?;
+/// // Ask for files and not for statements: a file that cannot be read has none.
+/// if records.files.is_empty() {
+///     println!("This codebase has no records yet.");
+/// }
+/// for failure in &records.failures {
+///     eprintln!("{}: {}", failure.path, failure.message);
+/// }
+/// # Ok::<(), alloy_graph::Error>(())
+/// ```
 pub fn read(root: &Path) -> Result<Records, Error> {
     let folder = root.join(FOLDER);
     let mut records = Records::default();

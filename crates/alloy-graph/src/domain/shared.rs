@@ -76,6 +76,27 @@ fn folder(key: &str) -> &str {
 impl DomainModel {
     /// The claims of a kind that an intent can use in place of words of its
     /// own, sorted by text.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    /// use alloy_graph::domain::ClaimKind;
+    ///
+    /// let shared = vocab::shared_claim("comprehension/purpose")?;
+    /// let own = vocab::instance(Kind::Claim, &["team/say-why", "threat"]);
+    /// let mut draft = Draft::default();
+    /// for (claim, text) in [(&shared, "Nobody can tell what it is for."), (&own, "Nobody knows why.")] {
+    ///     draft.stage_add(Statement::new(claim.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    ///     draft.stage_add(Statement::new(claim.clone(), vocab::k("statement"), Literal::from(text))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // The words of one intent are not offered to another.
+    /// let threats: Vec<&str> =
+    ///     model.claims_to_use(ClaimKind::Threat).map(|row| row.text.as_str()).collect();
+    /// assert_eq!(threats, ["Nobody can tell what it is for."]);
+    /// assert_eq!(model.claims_to_use(ClaimKind::Cost).count(), 0);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn claims_to_use(&self, kind: ClaimKind) -> impl Iterator<Item = &ClaimRow> {
         self.claim_rows().iter().filter(move |row| row.kind == kind && row.stands_alone)
     }
@@ -92,6 +113,34 @@ impl DomainModel {
 
     /// The words an intent had before it used a claim that stands on its own.
     /// `None` when it has words of its own, or never had any.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    /// use alloy_graph::{domain::commands::{Command, stage}, env::RandomIds};
+    ///
+    /// # let mut draft = Draft::default();
+    /// # let intent = vocab::instance(Kind::Intent, &["team/say-why"]);
+    /// # let own = vocab::instance(Kind::Claim, &["team/say-why", "threat"]);
+    /// # let text = Literal::from("Nobody knows why.");
+    /// # draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// # draft.stage_add(Statement::new(intent.clone(), vocab::i("restsOn"), own.clone())?);
+    /// # draft.stage_add(Statement::new(own.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    /// # draft.stage_add(Statement::new(own.clone(), vocab::k("statement"), text)?);
+    /// # let model = DomainModel::default().with_draft(&draft);
+    /// // In this model, `intent` has the threat `own` in its own words: "Nobody knows why."
+    /// let share = Command::ShareClaim {
+    ///     claim: own,
+    ///     key: "comprehension/reasons".into(),
+    ///     with: vec![],
+    /// };
+    /// stage(&share, &model, &RandomIds, &mut draft)?;
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // The intent uses the shared claim now, and what it said itself is kept.
+    /// let shared = vocab::shared_claim("comprehension/reasons")?;
+    /// assert_eq!(model.earlier_words(&intent, &shared).as_deref(), Some("Nobody knows why."));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn earlier_words(&self, intent: &NamedNode, claim: &NamedNode) -> Option<String> {
         let kind = self.claim_kind(claim).filter(|_| stands_alone(claim))?;
         let own = projection::own_claim(&vocab::key(intent, Kind::Intent)?, kind);
@@ -101,7 +150,36 @@ impl DomainModel {
 
     /// The claims of other intents that say the same thing as the claim of one
     /// intent, word for word or almost, with the intent that each belongs to.
-    /// They can use the same words from then on.
+    /// [`Command::ShareClaim`](super::commands::Command::ShareClaim) can have
+    /// them all use one claim.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// for (key, text) in [
+    ///     ("team/say-why", "Nobody knows why."),
+    ///     ("team/rust/say-why", "nobody knows why"),
+    ///     ("team/fail-loudly", "A failure is not seen."),
+    /// ] {
+    ///     let intent = vocab::instance(Kind::Intent, &[key]);
+    ///     let threat = vocab::instance(Kind::Claim, &[key, "threat"]);
+    ///     draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    ///     draft.stage_add(Statement::new(intent, vocab::i("restsOn"), threat.clone())?);
+    ///     draft.stage_add(Statement::new(threat.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    ///     draft.stage_add(Statement::new(threat, vocab::k("statement"), Literal::from(text))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // Capitals and punctuation make no difference.
+    /// let claim = vocab::instance(Kind::Claim, &["team/say-why", "threat"]);
+    /// let others = model.others_that_say(&claim);
+    /// assert_eq!(others.len(), 1);
+    /// let (other, intent) = &others[0];
+    /// assert_eq!(other.text, "nobody knows why");
+    /// assert_eq!(intent.iri, vocab::instance(Kind::Intent, &["team/rust/say-why"]));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn others_that_say(&self, claim: &NamedNode) -> Vec<(ClaimRef, IntentRef)> {
         let kind = self.claim_kind(claim);
         let mut others: Vec<(ClaimRef, IntentRef)> = self
@@ -118,6 +196,27 @@ impl DomainModel {
     }
 
     /// The shared intent that states a claim in its own words.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// let intent = vocab::instance(Kind::Intent, &["team/say-why"]);
+    /// let own = vocab::instance(Kind::Claim, &["team/say-why", "threat"]);
+    /// let text = Literal::from("Nobody knows why.");
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::i("restsOn"), own.clone())?);
+    /// draft.stage_add(Statement::new(own.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    /// draft.stage_add(Statement::new(own.clone(), vocab::k("statement"), text)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// assert_eq!(model.intent_stating(&own), Some(intent));
+    ///
+    /// // A claim that stands on its own is in the words of no intent.
+    /// let shared = vocab::shared_claim("comprehension/purpose")?;
+    /// assert_eq!(model.intent_stating(&shared), None);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn intent_stating(&self, claim: &NamedNode) -> Option<NamedNode> {
         let (key, _) = projection::owner_of(claim)?;
         let intent = vocab::instance(Kind::Intent, &[&key]);
@@ -134,6 +233,25 @@ impl DomainModel {
 
     /// The folder for a new claim: that of the broader threats it is a case
     /// of, or else the one that holds the most claims.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// for key in ["change/cost", "change/fear", "comprehension/purpose"] {
+    ///     let claim = vocab::shared_claim(key)?;
+    ///     draft.stage_add(Statement::new(claim, vocab::rdf("type"), vocab::k("Threat"))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// assert_eq!(model.proposed_claim_folder(&[]), "change");
+    /// let broader = vocab::shared_claim("comprehension/purpose")?;
+    /// assert_eq!(model.proposed_claim_folder(&[broader]), "comprehension");
+    ///
+    /// // A catalogue with no claims yet has to start somewhere.
+    /// assert_eq!(DomainModel::default().proposed_claim_folder(&[]), "general");
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn proposed_claim_folder(&self, broader: &[NamedNode]) -> String {
         broader
             .iter()
@@ -168,6 +286,19 @@ impl DomainModel {
 
 /// A name for a claim from its text: its first words that say something.
 /// Empty when the text has no letter or digit that a name can have.
+///
+/// ```
+/// use alloy_graph::domain::shared::proposed_claim_name;
+///
+/// // Small words are left out, and five of the others are enough.
+/// assert_eq!(
+///     proposed_claim_name("A reader cannot tell what the code is for or what it means."),
+///     "reader-cannot-tell-code-means"
+/// );
+///
+/// // Text with nothing but small words keeps them.
+/// assert_eq!(proposed_claim_name("What is it for?"), "what-is-it-for");
+/// ```
 pub fn proposed_claim_name(text: &str) -> String {
     let all = proposed_name(text);
     let words: Vec<&str> = all

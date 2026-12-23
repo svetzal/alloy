@@ -28,6 +28,19 @@ pub struct StandingCounts {
 impl StandingCounts {
     /// The counts as a list in words: "3 need attention, 40 adopted and held,
     /// 12 with nothing recorded". Empty when there are no intents.
+    ///
+    /// ```
+    /// use alloy_graph::domain::{StandingCounts, StandingGroup};
+    ///
+    /// let counts = StandingCounts {
+    ///     groups: vec![(StandingGroup::NeedsAttention, 1), (StandingGroup::Held, 40)],
+    ///     no_record: 12,
+    /// };
+    /// assert_eq!(
+    ///     counts.words(),
+    ///     "1 needs attention, 40 adopted and held, 12 with nothing recorded"
+    /// );
+    /// ```
     pub fn words(&self) -> String {
         let mut parts: Vec<String> = self
             .groups
@@ -148,6 +161,34 @@ impl DomainModel {
     /// The threats that a threat can be marked as a case of: every threat that
     /// stands on its own but itself, the ones it is marked with already, and
     /// its own cases. The ones with the most cases come first.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab};
+    ///
+    /// let broad = vocab::shared_claim("change/breakage")?;
+    /// let narrow = vocab::shared_claim("change/untested")?;
+    /// let mut draft = Draft::default();
+    /// for (threat, text) in [
+    ///     (&broad, "A change breaks something."),
+    ///     (&narrow, "Nothing tests a change."),
+    /// ] {
+    ///     draft.stage_add(Statement::new(threat.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    ///     let text = Literal::from(text);
+    ///     draft.stage_add(Statement::new(threat.clone(), vocab::k("statement"), text)?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// let offered = model.possible_broader(&narrow);
+    /// assert_eq!(offered.len(), 1);
+    /// assert_eq!(offered[0].iri, broad);
+    ///
+    /// // Once that is said, it is not offered again, and nor is the link back, which
+    /// // would make a circle.
+    /// draft.stage_add(Statement::new(narrow.clone(), vocab::k("caseOf"), broad.clone())?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert!(model.possible_broader(&narrow).is_empty());
+    /// assert!(model.possible_broader(&broad).is_empty());
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn possible_broader(&self, threat: &NamedNode) -> Vec<&ClaimRow> {
         let mut left_out = self.all_cases(threat);
         left_out.extend(self.broader_than(threat));
@@ -159,6 +200,29 @@ impl DomainModel {
 
     /// The threats that can be marked as a case of a threat. There are none
     /// for a threat in the words of one intent.
+    ///
+    /// ```
+    /// use alloy_graph::{
+    ///     DomainModel, Draft, Statement,
+    ///     vocab::{self, Kind},
+    /// };
+    ///
+    /// let shared = vocab::shared_claim("change/breakage")?;
+    /// // This one is in the words of the intent team/test-changes.
+    /// let own = vocab::instance(Kind::Claim, &["team/test-changes/threat"]);
+    /// let mut draft = Draft::default();
+    /// for threat in [&shared, &own] {
+    ///     draft.stage_add(Statement::new(threat.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// let offered = model.possible_cases(&shared);
+    /// assert_eq!(offered.len(), 1);
+    /// assert_eq!(offered[0].iri, own);
+    /// // Only a threat that stands on its own can have cases.
+    /// assert!(model.possible_cases(&own).is_empty());
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn possible_cases(&self, threat: &NamedNode) -> Vec<&ClaimRow> {
         if !stands_alone(threat) {
             return vec![];

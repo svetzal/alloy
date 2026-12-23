@@ -89,6 +89,14 @@ impl Outcome {
     }
 
     /// The outcome in the words used for an intent.
+    ///
+    /// ```
+    /// use alloy_graph::domain::Outcome;
+    ///
+    /// assert_eq!(Outcome::NotBorneOut.words(), "Not held");
+    /// // Someone looked, which is more than an intent that nobody has checked.
+    /// assert_eq!(Outcome::Undetermined.words(), "Could not tell");
+    /// ```
     pub fn words(self) -> &'static str {
         match self {
             Self::BorneOut => "Held",
@@ -157,6 +165,18 @@ pub struct Measure {
 
 impl Measure {
     /// The value in words: a number, or "yes" or "no".
+    ///
+    /// ```
+    /// use alloy_graph::domain::{Measure, MeasureValue};
+    ///
+    /// let measure = |value| Measure {
+    ///     name: "tracing declared".into(),
+    ///     value,
+    /// };
+    /// assert_eq!(measure(MeasureValue::Flag(false)).value_words(), "no");
+    /// // A rate stays as the check wrote it.
+    /// assert_eq!(measure(MeasureValue::Number("0.50".into())).value_words(), "0.50");
+    /// ```
     pub fn value_words(&self) -> String {
         match &self.value {
             MeasureValue::Count(count) => count.to_string(),
@@ -167,6 +187,16 @@ impl Measure {
     }
 
     /// The measure in words, such as "public items: 717".
+    ///
+    /// ```
+    /// use alloy_graph::domain::{Measure, MeasureValue};
+    ///
+    /// let measure = Measure {
+    ///     name: "public items".into(),
+    ///     value: MeasureValue::Count(717),
+    /// };
+    /// assert_eq!(measure.words(), "public items: 717");
+    /// ```
     pub fn words(&self) -> String {
         format!("{}: {}", self.name, self.value_words())
     }
@@ -190,6 +220,22 @@ pub struct FindingView {
 impl FindingView {
     /// The finding in a line of words: what kind of thing, what was seen,
     /// where, and anything else that was said.
+    ///
+    /// ```
+    /// use alloy_graph::domain::FindingView;
+    ///
+    /// let finding = FindingView {
+    ///     kind: "print macro".into(),
+    ///     value: Some("eprintln".into()),
+    ///     path: Some("src/main.rs".into()),
+    ///     line: Some(63),
+    ///     detail: Some("in test scope: false".into()),
+    /// };
+    /// assert_eq!(
+    ///     finding.words(),
+    ///     "print macro: eprintln, in src/main.rs:63 (in test scope: false)"
+    /// );
+    /// ```
     pub fn words(&self) -> String {
         let mut text = self.kind.clone();
         if let Some(value) = &self.value {
@@ -205,6 +251,25 @@ impl FindingView {
     }
 
     /// The file and line, as `path:line`.
+    ///
+    /// ```
+    /// use alloy_graph::domain::FindingView;
+    ///
+    /// let mut finding = FindingView {
+    ///     kind: "location".into(),
+    ///     value: None,
+    ///     path: Some("Cargo.toml".into()),
+    ///     line: Some(14),
+    ///     detail: None,
+    /// };
+    /// assert_eq!(finding.place().as_deref(), Some("Cargo.toml:14"));
+    ///
+    /// // A finding can be about a whole file, or about no file at all.
+    /// finding.line = None;
+    /// assert_eq!(finding.place().as_deref(), Some("Cargo.toml"));
+    /// finding.path = None;
+    /// assert_eq!(finding.place(), None);
+    /// ```
     pub fn place(&self) -> Option<String> {
         self.path.as_ref().map(|path| match self.line {
             Some(line) => format!("{path}:{line}"),
@@ -226,6 +291,16 @@ pub enum Doubt {
 
 impl Doubt {
     /// The doubt as a sentence.
+    ///
+    /// ```
+    /// use alloy_graph::domain::Doubt;
+    ///
+    /// assert_eq!(
+    ///     Doubt::IntentChanged.sentence(),
+    ///     "This is what was found of the intent as it was then. \
+    ///      Nobody has checked the intent as it is now."
+    /// );
+    /// ```
     pub fn sentence(self) -> &'static str {
         match self {
             Self::IntentChanged => {
@@ -307,6 +382,17 @@ fn day(time: &DateTime<Utc>) -> String {
 impl ObservationView {
     /// The observation in words, such as "Held. Checked by cmv on 4 Dec 2026
     /// at revision fc16afe."
+    ///
+    /// ```
+    /// # use alloy_graph::domain::Standing;
+    /// # fn example(standing: &Standing) {
+    /// match &standing.observation {
+    ///     // Whatever was not recorded, such as who looked, is left out.
+    ///     Some(latest) => println!("{}", latest.sentence()),
+    ///     None => println!("Nobody has looked."),
+    /// }
+    /// # }
+    /// ```
     pub fn sentence(&self) -> String {
         let mut text =
             format!("{}.", self.outcome.map_or("Nothing recorded as found", Outcome::words));
@@ -328,6 +414,17 @@ impl ObservationView {
 
     /// Every reason not to rely on what was found. Empty when the check still
     /// counts.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::ObservationView;
+    /// # fn example(latest: &ObservationView) {
+    /// println!("{}", latest.sentence());
+    /// // More than one can apply to the same check.
+    /// for doubt in latest.doubts() {
+    ///     println!("{}", doubt.sentence());
+    /// }
+    /// # }
+    /// ```
     pub fn doubts(&self) -> Vec<Doubt> {
         [
             (self.intent_changed, Doubt::IntentChanged),
@@ -342,6 +439,16 @@ impl ObservationView {
     /// True when the note is what a reader of a list needs first: the check
     /// could not tell, and the note says why, or the intent is not held, and
     /// the note says what is wrong.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::ObservationView;
+    /// # fn example(latest: &ObservationView) {
+    /// // The note of an intent that is held can wait for the intent's own page.
+    /// if let Some(note) = latest.note.as_ref().filter(|_| latest.explains()) {
+    ///     println!("{note}");
+    /// }
+    /// # }
+    /// ```
     pub fn explains(&self) -> bool {
         matches!(self.outcome, Some(Outcome::Undetermined | Outcome::NotBorneOut))
     }
@@ -363,6 +470,15 @@ impl ObservationView {
     /// not held, the measures that count what the findings point at come
     /// first, since they are what counts against it. `None` when nothing was
     /// counted.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::ObservationView;
+    /// # fn example(latest: &ObservationView) {
+    /// if let Some(measures) = latest.measures_brief() {
+    ///     println!("Counted {measures}.");
+    /// }
+    /// # }
+    /// ```
     pub fn measures_brief(&self) -> Option<String> {
         if self.measures.is_empty() {
             return None;
@@ -485,6 +601,18 @@ pub enum StandingGroup {
 
 impl StandingGroup {
     /// The heading of the group.
+    ///
+    /// ```
+    /// use alloy_graph::domain::StandingGroup;
+    ///
+    /// // The groups sort in the order in which they are shown.
+    /// let mut groups = [StandingGroup::Planned, StandingGroup::NeedsAttention, StandingGroup::Held];
+    /// groups.sort();
+    /// assert_eq!(
+    ///     groups.map(StandingGroup::heading),
+    ///     ["Needs attention", "Adopted and held", "Adopted, not yet checked"]
+    /// );
+    /// ```
     pub fn heading(self) -> &'static str {
         match self {
             Self::NeedsAttention => "Needs attention",
@@ -550,6 +678,18 @@ pub struct Standing {
 
 impl Standing {
     /// The standing in a sentence.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::Standing;
+    /// # fn example(standing: &Standing) {
+    /// let mut text = format!("{}\n{}", standing.title, standing.sentence());
+    /// // The sentence does not say that the check code has changed since.
+    /// if standing.needs_recheck() {
+    ///     text.push_str(" Checked with older check code.");
+    /// }
+    /// println!("{text}");
+    /// # }
+    /// ```
     pub fn sentence(&self) -> String {
         let recorded = self.local.is_some();
         const CHANGED: &str = "The intent has changed since this was checked.";
@@ -595,6 +735,20 @@ impl Standing {
     }
 
     /// The group the codebase page puts it in.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::{CodebaseView, StandingGroup};
+    /// # fn example(codebase: &CodebaseView) {
+    /// // An intent that was held when older code checked it is not among these. It
+    /// // needs attention.
+    /// let held = codebase
+    ///     .standings
+    ///     .iter()
+    ///     .filter(|standing| standing.group() == StandingGroup::Held)
+    ///     .count();
+    /// println!("{held} adopted and held");
+    /// # }
+    /// ```
     pub fn group(&self) -> StandingGroup {
         match self.kind {
             StandingKind::IntentChanged { .. }
@@ -612,6 +766,18 @@ impl Standing {
     /// Why a run of every check leaves the intent out, when it does. What a
     /// tool found is never a reason: the code a check had nothing to say about
     /// can change, so the check runs again.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::{LeftOut, Standing};
+    /// # fn example(standing: &Standing) {
+    /// match standing.left_out() {
+    ///     Some(LeftOut::Declined) => println!("Skipped: decided against."),
+    ///     Some(LeftOut::Deferred) => println!("Skipped: put off for later."),
+    ///     Some(LeftOut::DoesNotApply) => println!("Skipped: a person said it does not apply."),
+    ///     None => println!("Checking {}", standing.title),
+    /// }
+    /// # }
+    /// ```
     pub fn left_out(&self) -> Option<LeftOut> {
         match self.kind {
             StandingKind::Declined => Some(LeftOut::Declined),
@@ -627,6 +793,15 @@ impl Standing {
 
     /// True when the standing rests on a check made with older check code and
     /// that matters: the intent is in use here.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::CodebaseView;
+    /// # fn example(codebase: &CodebaseView) {
+    /// for standing in codebase.standings.iter().filter(|standing| standing.needs_recheck()) {
+    ///     println!("Check this again: {}", standing.title);
+    /// }
+    /// # }
+    /// ```
     pub fn needs_recheck(&self) -> bool {
         self.stale && !matches!(self.kind, StandingKind::Deferred | StandingKind::Declined)
     }
@@ -652,6 +827,16 @@ pub struct CodebaseView {
 
 impl CodebaseView {
     /// The standings that need attention.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::CodebaseView;
+    /// # fn example(codebase: &CodebaseView) {
+    /// println!("{} need attention", codebase.needs_attention().count());
+    /// for standing in codebase.needs_attention().take(5) {
+    ///     println!("{}: {}", standing.title, standing.sentence());
+    /// }
+    /// # }
+    /// ```
     pub fn needs_attention(&self) -> impl Iterator<Item = &Standing> {
         self.standings
             .iter()
@@ -697,11 +882,45 @@ impl DomainModel {
 
     /// The open codebase and how each intent stands in it. `None` when no
     /// repository is open.
+    ///
+    /// ```
+    /// use alloy_graph::DomainModel;
+    ///
+    /// fn heading(model: &DomainModel) -> String {
+    ///     match model.codebase() {
+    ///         Some(codebase) => format!("{}: {} intents", codebase.title, codebase.standings.len()),
+    ///         None => "The catalogue alone".into(),
+    ///     }
+    /// }
+    ///
+    /// // This model was not built with a repository.
+    /// assert_eq!(heading(&DomainModel::default()), "The catalogue alone");
+    /// ```
     pub fn codebase(&self) -> Option<&CodebaseView> {
         self.codebase.as_ref()
     }
 
     /// The open codebase's own intent for a shared intent, when it has one.
+    ///
+    /// ```
+    /// use alloy_graph::{
+    ///     DomainModel,
+    ///     model::NamedNode,
+    ///     vocab::{self, Kind},
+    /// };
+    ///
+    /// fn choice(model: &DomainModel, shared: &NamedNode) -> &'static str {
+    ///     // An intent that was only checked has no intent of the codebase's own.
+    ///     if model.local_intent(shared).is_some() {
+    ///         "Change what was decided"
+    ///     } else {
+    ///         "Decide about it"
+    ///     }
+    /// }
+    ///
+    /// let shared = vocab::instance(Kind::Intent, &["team/small-modules"]);
+    /// assert_eq!(choice(&DomainModel::default(), &shared), "Decide about it");
+    /// ```
     pub fn local_intent(&self, shared: &NamedNode) -> Option<NamedNode> {
         let codebase = self.codebase_iri()?;
         if self.nodes(shared, &T.applies_in).any(|owner| owner == codebase) {
@@ -1062,6 +1281,28 @@ impl DomainModel {
     /// How an intent stands in the open codebase. `None` when no repository
     /// is open or the resource is not an intent. An intent nothing is
     /// recorded about stands as [`StandingKind::NoRecord`].
+    ///
+    /// ```
+    /// use alloy_graph::{
+    ///     DomainModel,
+    ///     model::NamedNode,
+    ///     vocab::{self, Kind},
+    /// };
+    ///
+    /// fn told(model: &DomainModel, intent: &NamedNode) -> String {
+    ///     match model.standing(intent) {
+    ///         // This is so for an intent that nothing is recorded about too.
+    ///         Some(standing) => standing.sentence(),
+    ///         None => "No codebase is open, or that is not an intent.".into(),
+    ///     }
+    /// }
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["team/small-modules"]);
+    /// assert_eq!(
+    ///     told(&DomainModel::default(), &intent),
+    ///     "No codebase is open, or that is not an intent."
+    /// );
+    /// ```
     pub fn standing(&self, intent: &NamedNode) -> Option<Standing> {
         let view = self.codebase.as_ref()?;
         if !self.is_intent(intent) {

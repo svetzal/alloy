@@ -129,6 +129,32 @@ pub(crate) fn way_back(start: &str, next: impl Fn(&str) -> Vec<String>) -> Optio
 
 /// The program that a record names as a check, which must be a file of the
 /// catalogue. `catalogue` is its root, in full.
+///
+/// ```no_run
+/// use alloy_graph::catalogue::check_program;
+/// use std::{path::Path, process::Command};
+///
+/// # fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// // In full, because the program is compared with it after links are followed.
+/// let catalogue = Path::new("catalogue").canonicalize()?;
+/// let program = check_program(&catalogue, "packs/rust/checks/lints.sh")?;
+/// Command::new(program).current_dir(&catalogue).status()?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// A path that could lead out of the catalogue is refused before anything is
+/// looked for:
+///
+/// ```
+/// # use alloy_graph::catalogue::check_program;
+/// # use std::path::Path;
+/// let refused = check_program(Path::new("/catalogue"), "../elsewhere/lints.sh");
+/// assert_eq!(
+///     refused.unwrap_err(),
+///     "The check ../elsewhere/lints.sh is not a path inside the catalogue"
+/// );
+/// ```
 pub fn check_program(catalogue: &Path, run: &str) -> Result<PathBuf, String> {
     let relative = Path::new(run);
     let named =
@@ -176,12 +202,42 @@ fn is_executable(_: &Path) -> bool {
 
 /// True when the folder is the root of a catalogue. That of a language pack has
 /// records too, and is a part of one.
+///
+/// Give the folder in full. A pack is known by the folders above it.
+///
+/// ```no_run
+/// use alloy_graph::catalogue::is_root;
+///
+/// // Find the catalogue that the current folder is in.
+/// let here = std::env::current_dir()?;
+/// if let Some(root) = here.ancestors().find(|folder| is_root(folder)) {
+///     println!("Catalogue: {}", root.display());
+/// }
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn is_root(folder: &Path) -> bool {
     projection::has_records(folder) && !projection::is_pack(folder)
 }
 
 /// Look at a whole catalogue. Fails when there is none, when a folder of it
 /// cannot be read and when it has no record.
+///
+/// What is wrong in the files is not an error. It is in the answer.
+///
+/// ```no_run
+/// use alloy_graph::catalogue::examine;
+/// use std::path::Path;
+///
+/// let examined = examine(Path::new("catalogue"))?;
+/// for problem in &examined.problems {
+///     let field = problem.field.as_deref().unwrap_or("the whole file");
+///     println!("{}, {field}: {} {}", problem.file, problem.problem, problem.fix);
+/// }
+/// if examined.problems.is_empty() {
+///     println!("{} intents, and nothing is wrong.", examined.records);
+/// }
+/// # Ok::<(), alloy_graph::Error>(())
+/// ```
 pub fn examine(root: &Path) -> Result<Examined, Error> {
     let root = root.canonicalize().map_err(|error| Error::io(root, error))?;
     if !root.join("intents").is_dir() {

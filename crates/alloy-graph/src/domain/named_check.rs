@@ -37,6 +37,38 @@ impl<'a> NamedCheck<'a> {
 
 impl EvidenceView {
     /// The check that this names. `None` when only a person can look.
+    ///
+    /// ```
+    /// use alloy_graph::{
+    ///     DomainModel, Draft, Statement,
+    ///     domain::NamedCheck,
+    ///     model::{Literal, Term},
+    ///     vocab::{self, Kind},
+    /// };
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["team/no-panics"]);
+    /// let evidence = vocab::instance(Kind::Evidence, &["team/no-panics/1"]);
+    /// let mut draft = Draft::default();
+    /// for (subject, property, value) in [
+    ///     (&intent, vocab::rdf("type"), Term::from(vocab::i("Intent"))),
+    ///     (&intent, vocab::i("requiresEvidence"), evidence.clone().into()),
+    ///     (&evidence, vocab::i("evidenceTool"), Literal::from("clippy").into()),
+    ///     (&evidence, vocab::i("evidenceRule"), Literal::from("panic").into()),
+    /// ] {
+    ///     draft.stage_add(Statement::new(subject.clone(), property, value)?);
+    /// }
+    /// let view = DomainModel::default().with_draft(&draft).intent(&intent);
+    /// let mut asked = view.map(|view| view.evidence).unwrap_or_default().remove(0);
+    /// assert_eq!(
+    ///     asked.check(),
+    ///     Some(NamedCheck::Lint { tool: "clippy", rules: &["panic".to_owned()] })
+    /// );
+    ///
+    /// // A linter with no rules named says nothing that a program can look for.
+    /// asked.rules.clear();
+    /// assert_eq!(asked.check(), None);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn check(&self) -> Option<NamedCheck<'_>> {
         NamedCheck::of(self.run.as_deref(), self.tool.as_deref(), &self.rules)
     }

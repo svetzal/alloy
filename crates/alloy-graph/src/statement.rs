@@ -17,6 +17,23 @@ pub struct Statement {
 
 impl Statement {
     /// Build a statement. Fails when the object is not an IRI or a literal.
+    ///
+    /// ```
+    /// use alloy_graph::{Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["team/say-why"]);
+    ///
+    /// // The object can be a node or a literal, with no conversion.
+    /// let class = Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?;
+    /// let title = Statement::new(intent, vocab::dcterms("title"), Literal::from("Say why"))?;
+    ///
+    /// assert!(class.object.is_named_node());
+    /// assert_eq!(
+    ///     title.to_string(),
+    ///     "<https://vetzal.com/id/intent/team.say-why> <http://purl.org/dc/terms/title> \"Say why\" ."
+    /// );
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn new(
         subject: NamedNode,
         predicate: NamedNode,
@@ -36,6 +53,19 @@ impl Statement {
     }
 
     /// Parse the three N-Triples terms of a statement.
+    ///
+    /// ```
+    /// use alloy_graph::Statement;
+    ///
+    /// let (subject, predicate) = ("<https://example.com/a>", "<https://example.com/says>");
+    /// let statement = Statement::parse(subject, predicate, "\"Say why\"@en")?;
+    /// assert_eq!(statement.predicate.as_str(), "https://example.com/says");
+    ///
+    /// // An IRI needs its angle brackets, and a blank node is refused.
+    /// assert!(Statement::parse("https://example.com/a", predicate, "\"Say why\"").is_err());
+    /// assert!(Statement::parse(subject, predicate, "_:someone").is_err());
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn parse(subject: &str, predicate: &str, object: &str) -> Result<Self, Error> {
         let node = |text: &str| {
             NamedNode::from_str(text)

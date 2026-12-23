@@ -167,26 +167,56 @@ fn term(namespace: &str, local: &str) -> NamedNode {
 }
 
 /// A term in the knowledge ontology.
+///
+/// ```
+/// use alloy_graph::vocab;
+///
+/// assert_eq!(vocab::k("Threat").as_str(), "https://vetzal.com/ns/knowledge#Threat");
+/// ```
 pub fn k(local: &str) -> NamedNode {
     term(KNOWLEDGE_NS, local)
 }
 
 /// A term in the intent ontology.
+///
+/// ```
+/// use alloy_graph::vocab;
+///
+/// assert_eq!(vocab::i("restsOn").as_str(), "https://vetzal.com/ns/intent#restsOn");
+/// ```
 pub fn i(local: &str) -> NamedNode {
     term(INTENT_NS, local)
 }
 
 /// A term in the observation ontology.
+///
+/// ```
+/// use alloy_graph::vocab;
+///
+/// assert_eq!(vocab::o("observedAt").as_str(), "https://vetzal.com/ns/observation#observedAt");
+/// ```
 pub fn o(local: &str) -> NamedNode {
     term(OBSERVATION_NS, local)
 }
 
 /// A term in RDF.
+///
+/// ```
+/// use alloy_graph::vocab;
+///
+/// assert_eq!(vocab::rdf("type").as_str(), "http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
+/// ```
 pub fn rdf(local: &str) -> NamedNode {
     term(RDF_NS, local)
 }
 
 /// A term in RDF Schema.
+///
+/// ```
+/// use alloy_graph::vocab;
+///
+/// assert_eq!(vocab::rdfs("label").as_str(), "http://www.w3.org/2000/01/rdf-schema#label");
+/// ```
 pub fn rdfs(local: &str) -> NamedNode {
     term(RDFS_NS, local)
 }
@@ -197,6 +227,12 @@ pub(crate) fn xsd(local: &str) -> NamedNode {
 }
 
 /// A term in Dublin Core terms.
+///
+/// ```
+/// use alloy_graph::vocab;
+///
+/// assert_eq!(vocab::dcterms("title").as_str(), "http://purl.org/dc/terms/title");
+/// ```
 pub fn dcterms(local: &str) -> NamedNode {
     term(DCTERMS_NS, local)
 }
@@ -236,6 +272,19 @@ const SHARED_PART: &str = "claims";
 
 /// The identifier of the claim in a file of its own. `key` is the path of the
 /// file under `claims/` without `.toml`, which is in a folder there.
+///
+/// ```
+/// use alloy_graph::vocab;
+///
+/// // The claim in claims/comprehension/purpose.toml.
+/// let claim = vocab::shared_claim("comprehension/purpose")?;
+/// assert_eq!(claim.as_str(), "https://vetzal.com/id/claim/claims.comprehension.purpose");
+///
+/// // It has to be in a folder, and nothing is renamed to make a key fit.
+/// assert!(vocab::shared_claim("purpose").is_err());
+/// assert!(vocab::shared_claim("comprehension/the purpose").is_err());
+/// # Ok::<(), alloy_graph::Error>(())
+/// ```
 pub fn shared_claim(key: &str) -> Result<NamedNode, Error> {
     if !key.contains('/') {
         return Err(Error::InvalidTerm(format!(
@@ -247,6 +296,18 @@ pub fn shared_claim(key: &str) -> Result<NamedNode, Error> {
 }
 
 /// The key of a claim that has a file of its own.
+///
+/// ```
+/// use alloy_graph::vocab::{self, Kind};
+///
+/// let shared = vocab::shared_claim("comprehension/purpose")?;
+/// assert_eq!(vocab::shared_claim_key(&shared).as_deref(), Some("comprehension/purpose"));
+///
+/// // A claim in the words of one intent has no file of its own.
+/// let own = vocab::instance(Kind::Claim, &["team/say-why", "threat"]);
+/// assert_eq!(vocab::shared_claim_key(&own), None);
+/// # Ok::<(), alloy_graph::Error>(())
+/// ```
 pub fn shared_claim_key(claim: &NamedNode) -> Option<String> {
     let name = key(claim, Kind::Claim)?;
     Some(name.strip_prefix(SHARED_PART)?.strip_prefix('/')?.to_owned())
@@ -325,6 +386,19 @@ pub(crate) fn slug(text: &str) -> String {
 
 /// The identifier of a thing whose name is free text or is known to be safe.
 /// This never fails: a character that an identifier cannot have becomes `-`.
+///
+/// ```
+/// use alloy_graph::vocab::{self, Kind};
+///
+/// // A part can be a whole key: its folders are joined with dots.
+/// let threat = vocab::instance(Kind::Claim, &["team/rust/say-why", "threat"]);
+/// assert_eq!(threat.as_str(), "https://vetzal.com/id/claim/team.rust.say-why.threat");
+///
+/// // Different text can give the same identifier.
+/// let agent = vocab::instance(Kind::Agent, &["Build robot"]);
+/// assert_eq!(agent.as_str(), "https://vetzal.com/id/agent/Build-robot");
+/// assert_eq!(agent, vocab::instance(Kind::Agent, &["Build-robot"]));
+/// ```
 pub fn instance(kind: Kind, parts: &[&str]) -> NamedNode {
     let mut local = parts_of(parts).map(slug).collect::<Vec<_>>().join(".");
     if local.starts_with('-') || local.is_empty() {
@@ -342,6 +416,16 @@ pub(crate) fn split(iri: &NamedNode) -> Option<(Kind, &str)> {
 
 /// The local name of an identifier of the given kind, with its parts joined
 /// by `/` again. For an imported intent this is its record key.
+///
+/// ```
+/// use alloy_graph::vocab::{self, Kind};
+///
+/// let intent = vocab::instance(Kind::Intent, &["team/rust/say-why"]);
+/// assert_eq!(vocab::key(&intent, Kind::Intent).as_deref(), Some("team/rust/say-why"));
+///
+/// // There is no key when the identifier is of another kind.
+/// assert_eq!(vocab::key(&intent, Kind::Claim), None);
+/// ```
 pub fn key(iri: &NamedNode, kind: Kind) -> Option<String> {
     iri.as_str().strip_prefix(kind.namespace()).map(|local| local.replace('.', "/"))
 }

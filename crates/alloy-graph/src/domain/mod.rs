@@ -273,6 +273,15 @@ pub struct CodebaseContext {
 impl Origin {
     /// True unless the value is as imported or is one of the repository's own
     /// records.
+    ///
+    /// ```
+    /// use alloy_graph::domain::Origin;
+    ///
+    /// assert!(Origin::Pending.is_changed());
+    /// // A record of the open repository is its own work, not an edit to save.
+    /// assert!(!Origin::Local.is_changed());
+    /// assert!(!Origin::Imported.is_changed());
+    /// ```
     pub fn is_changed(&self) -> bool {
         !matches!(self, Self::Imported | Self::Local)
     }
@@ -309,6 +318,16 @@ impl ClaimKind {
     }
 
     /// The heading a claim of this kind sits under on an intent page.
+    ///
+    /// ```
+    /// use alloy_graph::domain::ClaimKind;
+    ///
+    /// let headings = ClaimKind::ALL.map(ClaimKind::heading);
+    /// assert_eq!(
+    ///     headings,
+    ///     ["What goes wrong otherwise", "What we expect to be true", "What it costs"]
+    /// );
+    /// ```
     pub fn heading(self) -> &'static str {
         match self {
             Self::Threat => "What goes wrong otherwise",
@@ -318,6 +337,13 @@ impl ClaimKind {
     }
 
     /// One word for filters and chips.
+    ///
+    /// ```
+    /// use alloy_graph::domain::ClaimKind;
+    ///
+    /// // The vocabulary calls this kind a tradeoff. People see "Cost".
+    /// assert_eq!(ClaimKind::Cost.name(), "Cost");
+    /// ```
     pub fn name(self) -> &'static str {
         match self {
             Self::Threat => "Threat",
@@ -341,7 +367,7 @@ impl ClaimKind {
 pub struct Text {
     /// The text.
     pub value: String,
-    /// Imported, edited or pending.
+    /// Where it came from.
     pub origin: Origin,
 }
 
@@ -376,6 +402,20 @@ pub enum Backing {
 
 impl Backing {
     /// The text to show.
+    ///
+    /// ```
+    /// use alloy_graph::{domain::{Backing, ClaimRef}, vocab::{self, Kind}};
+    ///
+    /// let contested_by = [
+    ///     Backing::Claim(ClaimRef {
+    ///         iri: vocab::instance(Kind::Claim, &["fast-fakes"]),
+    ///         text: "Fakes in memory are fast.".into(),
+    ///     }),
+    ///     Backing::Note("A survey of build times.".into()),
+    /// ];
+    /// let texts: Vec<&str> = contested_by.iter().map(Backing::text).collect();
+    /// assert_eq!(texts, ["Fakes in memory are fast.", "A survey of build times."]);
+    /// ```
     pub fn text(&self) -> &str {
         match self {
             Self::Claim(claim) => &claim.text,
@@ -434,6 +474,28 @@ pub struct EvidenceView {
 impl EvidenceView {
     /// Where it is from, when that is not the intent itself: "from the rust
     /// pack".
+    ///
+    /// ```
+    /// use alloy_graph::{domain::EvidenceView, vocab::{self, Kind}};
+    ///
+    /// let mut evidence = EvidenceView {
+    ///     iri: vocab::instance(Kind::Evidence, &["small-modules"]),
+    ///     description: None,
+    ///     kind: None,
+    ///     recorded_kind: None,
+    ///     required: None,
+    ///     language: None,
+    ///     run: None,
+    ///     tool: None,
+    ///     rules: vec![],
+    ///     pack: Some("rust".into()),
+    /// };
+    /// assert_eq!(evidence.from_pack().as_deref(), Some("from the rust pack"));
+    ///
+    /// // The intent itself asks for it, so there is nothing to say.
+    /// evidence.pack = None;
+    /// assert_eq!(evidence.from_pack(), None);
+    /// ```
     pub fn from_pack(&self) -> Option<String> {
         self.pack.as_ref().map(|pack| format!("from the {pack} pack"))
     }
@@ -497,6 +559,14 @@ impl Status {
     ];
 
     /// The word a record carries.
+    ///
+    /// ```
+    /// use alloy_graph::domain::Status;
+    ///
+    /// let words = Status::ALL.map(Status::word);
+    /// assert_eq!(words[0], "hypothesized");
+    /// assert_eq!(words[6], "superseded");
+    /// ```
     pub fn word(self) -> &'static str {
         match self {
             Self::Hypothesized => "hypothesized",
@@ -510,6 +580,15 @@ impl Status {
     }
 
     /// The status a recorded word names, when it is one of the seven.
+    ///
+    /// ```
+    /// use alloy_graph::domain::Status;
+    ///
+    /// assert_eq!(Status::from_word("active"), Some(Status::Active));
+    /// // Only the word as a record carries it, not the name that people see.
+    /// assert_eq!(Status::from_word("Active"), None);
+    /// assert_eq!(Status::from_word("under_review"), None);
+    /// ```
     pub fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|status| status.word() == word)
     }
@@ -520,6 +599,13 @@ impl Status {
     }
 
     /// One word for a list of choices.
+    ///
+    /// ```
+    /// use alloy_graph::domain::Status;
+    ///
+    /// let choices = Status::ALL.map(Status::name);
+    /// assert_eq!(choices[..3], ["Hypothesized", "Proposed", "Accepted"]);
+    /// ```
     pub fn name(self) -> &'static str {
         match self {
             Self::Hypothesized => "Hypothesized",
@@ -533,6 +619,17 @@ impl Status {
     }
 
     /// What the status means, in one sentence.
+    ///
+    /// ```
+    /// use alloy_graph::domain::Status;
+    ///
+    /// // "Accepted" and "Active" are easy to confuse, so a list of choices says both.
+    /// assert_eq!(
+    ///     Status::Accepted.meaning(),
+    ///     "A qualified person has confirmed that it should guide work."
+    /// );
+    /// assert_eq!(Status::Active.meaning(), "Accepted, and in use now to guide work.");
+    /// ```
     pub fn meaning(self) -> &'static str {
         match self {
             Self::Hypothesized => {
@@ -554,6 +651,13 @@ impl Status {
 
 /// A recorded status word as its name and what it means. A word that is not
 /// one of the seven is shown as it is.
+///
+/// ```
+/// use alloy_graph::domain::status_words;
+///
+/// assert_eq!(status_words("superseded"), "Superseded. Replaced by a newer intent.");
+/// assert_eq!(status_words("under_review"), "Under review");
+/// ```
 pub fn status_words(status: &str) -> String {
     Status::from_word(status).map_or_else(
         || humanise(status),
@@ -562,6 +666,14 @@ pub fn status_words(status: &str) -> String {
 }
 
 /// A machine word such as `code_review` as words: "Code review".
+///
+/// ```
+/// use alloy_graph::domain::humanise;
+///
+/// assert_eq!(humanise("static-check"), "Static check");
+/// // Only the first letter changes.
+/// assert_eq!(humanise("API_review"), "API review");
+/// ```
 pub fn humanise(word: &str) -> String {
     let spaced = word.replace(['_', '-'], " ");
     let mut chars = spaced.trim().chars();
@@ -596,8 +708,17 @@ pub enum IntentIssue {
     },
 }
 
-/// End a sentence with a full stop, unless it already ends with one inside
-/// a closing quote.
+/// End a sentence with a full stop, unless it already ends with one. One just
+/// inside a closing single quote counts.
+///
+/// ```
+/// use alloy_graph::domain::close;
+///
+/// assert_eq!(close("Split large modules"), "Split large modules.");
+/// assert_eq!(close("Split large modules."), "Split large modules.");
+/// assert_eq!(close("Reworded to 'Split it.'"), "Reworded to 'Split it.'");
+/// assert_eq!(close("Now called 'Small modules'"), "Now called 'Small modules'.");
+/// ```
 pub fn close(sentence: &str) -> String {
     if sentence.ends_with(".'") || sentence.ends_with('.') {
         sentence.to_owned()
@@ -612,6 +733,19 @@ fn quoted_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
 
 impl IntentIssue {
     /// The issue as a sentence.
+    ///
+    /// ```
+    /// use alloy_graph::{domain::{IntentIssue, IntentRef}, vocab::{self, Kind}};
+    ///
+    /// let issue = IntentIssue::Replaced {
+    ///     by: vec![IntentRef {
+    ///         iri: vocab::instance(Kind::Intent, &["handbook/small-modules"]),
+    ///         title: "Keep modules small".into(),
+    ///         replaced: false,
+    ///     }],
+    /// };
+    /// assert_eq!(issue.sentence(), "Replaced by 'Keep modules small'.");
+    /// ```
     pub fn sentence(&self) -> String {
         match self {
             Self::NoReasons => "No recorded reasons. Nothing says why this intent exists.".into(),
@@ -662,6 +796,16 @@ pub enum ClaimIssue {
 
 impl ClaimIssue {
     /// The issue as a sentence.
+    ///
+    /// ```
+    /// use alloy_graph::domain::ClaimIssue;
+    ///
+    /// let twins = ClaimIssue::Twins { identical: 2, near: 1 };
+    /// assert_eq!(
+    ///     twins.sentence(),
+    ///     "3 other claims say the same thing: 2 word for word, 1 almost."
+    /// );
+    /// ```
     pub fn sentence(&self) -> String {
         let plural = |n: usize, one: &str, many: &str| {
             if n == 1 {
@@ -812,6 +956,14 @@ pub struct IntentFlags {
 
 impl IntentFlags {
     /// True when any marker is set.
+    ///
+    /// ```
+    /// use alloy_graph::domain::IntentFlags;
+    ///
+    /// assert!(!IntentFlags::default().any());
+    /// let flags = IntentFlags { contested: true, ..IntentFlags::default() };
+    /// assert!(flags.any());
+    /// ```
     pub fn any(self) -> bool {
         self.no_reasons || self.contested || self.replaced || self.specializes_replaced
     }
@@ -867,16 +1019,80 @@ pub struct ClaimRow {
 impl ClaimRow {
     /// No intent uses it, it backs no other claim and no threat is a case of
     /// it.
+    ///
+    /// ```
+    /// use alloy_graph::{domain::{ClaimKind, ClaimRow}, vocab::{self, Kind}};
+    ///
+    /// let mut row = ClaimRow {
+    ///     iri: vocab::instance(Kind::Claim, &["slow-tests"]),
+    ///     text: "Slow tests are not run.".into(),
+    ///     kind: ClaimKind::Threat,
+    ///     used_by: 0,
+    ///     backs_a_claim: false,
+    ///     cases: 0,
+    ///     contested: false,
+    ///     twins: 0,
+    ///     stands_alone: true,
+    ///     edited: false,
+    /// };
+    /// assert!(row.unused());
+    ///
+    /// // No intent uses it, but another threat is a case of it.
+    /// row.cases = 1;
+    /// assert!(!row.unused());
+    /// ```
     pub fn unused(&self) -> bool {
         self.used_by == 0 && !self.backs_a_claim && !self.broad()
     }
 
     /// It is a threat with cases.
+    ///
+    /// ```
+    /// use alloy_graph::{domain::{ClaimKind, ClaimRow}, vocab::{self, Kind}};
+    ///
+    /// let mut row = ClaimRow {
+    ///     iri: vocab::instance(Kind::Claim, &["slow-tests"]),
+    ///     text: "Slow tests are not run.".into(),
+    ///     kind: ClaimKind::Threat,
+    ///     used_by: 3,
+    ///     backs_a_claim: false,
+    ///     cases: 0,
+    ///     contested: false,
+    ///     twins: 0,
+    ///     stands_alone: true,
+    ///     edited: false,
+    /// };
+    /// // Many intents use it, but that does not make it broad. A case does.
+    /// assert!(!row.broad());
+    /// row.cases = 1;
+    /// assert!(row.broad());
+    /// ```
     pub fn broad(&self) -> bool {
         self.cases > 0
     }
 
     /// Several intents use it.
+    ///
+    /// ```
+    /// use alloy_graph::{domain::{ClaimKind, ClaimRow}, vocab::{self, Kind}};
+    ///
+    /// let mut row = ClaimRow {
+    ///     iri: vocab::instance(Kind::Claim, &["slow-tests"]),
+    ///     text: "Slow tests are not run.".into(),
+    ///     kind: ClaimKind::Threat,
+    ///     used_by: 1,
+    ///     backs_a_claim: true,
+    ///     cases: 2,
+    ///     contested: false,
+    ///     twins: 0,
+    ///     stands_alone: true,
+    ///     edited: false,
+    /// };
+    /// // Only intents count. Its cases and the claims it backs do not.
+    /// assert!(!row.shared());
+    /// row.used_by = 2;
+    /// assert!(row.shared());
+    /// ```
     pub fn shared(&self) -> bool {
         self.used_by > 1
     }
@@ -1007,6 +1223,26 @@ impl DomainModel {
 
     /// The model as it will be once the draft is saved. Values the draft adds
     /// are marked [`Origin::Pending`].
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, domain::Origin, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let title = Literal::from("Keep modules small");
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::dcterms("title"), title)?);
+    ///
+    /// let saved = DomainModel::default();
+    /// let model = saved.with_draft(&draft);
+    /// let view = model.intent(&intent).expect("the draft states this intent");
+    /// assert_eq!(view.title.value, "Keep modules small");
+    /// assert_eq!(view.title.origin, Origin::Pending);
+    ///
+    /// // The model it is laid over does not change.
+    /// assert!(saved.intent(&intent).is_none());
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     #[must_use]
     pub fn with_draft(&self, draft: &Draft) -> Self {
         if draft.is_empty() {
@@ -1217,6 +1453,21 @@ impl DomainModel {
     }
 
     /// True when the resource is an intent.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// assert!(model.is_intent(&intent));
+    /// // What the model says decides it, not how the identifier is written.
+    /// let unknown = vocab::instance(Kind::Intent, &["handbook/unknown"]);
+    /// assert!(!model.is_intent(&unknown));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn is_intent(&self, iri: &NamedNode) -> bool {
         self.has_type(iri, &T.intent)
     }
@@ -1227,6 +1478,22 @@ impl DomainModel {
 
     /// The kind of a claim, or `None` when the resource is not a claim. A
     /// claim stated with several kinds takes the first in display order.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, domain::ClaimKind, vocab::{self, Kind}};
+    ///
+    /// let claim = vocab::instance(Kind::Claim, &["slow-tests"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(claim.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.claim_kind(&claim), Some(ClaimKind::Threat));
+    ///
+    /// // Stated as a cost as well, it is still a threat, which comes first.
+    /// draft.stage_add(Statement::new(claim.clone(), vocab::rdf("type"), vocab::k("Tradeoff"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.claim_kind(&claim), Some(ClaimKind::Threat));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn claim_kind(&self, iri: &NamedNode) -> Option<ClaimKind> {
         self.nodes(iri, &T.rdf_type).filter_map(ClaimKind::from_class).min()
     }
@@ -1251,6 +1518,26 @@ impl DomainModel {
 
     /// The title of an intent, or the placeholder. A codebase's own intent
     /// with no title of its own takes the title of the intent it specializes.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let shared = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let own = vocab::instance(Kind::Intent, &["local.small-modules"]);
+    /// let codebase = vocab::instance(Kind::Codebase, &["sample"]);
+    /// let title = Literal::from("Keep modules small");
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(shared.clone(), vocab::dcterms("title"), title)?);
+    /// draft.stage_add(Statement::new(own.clone(), vocab::i("specializes"), shared)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.title(&own), "Untitled intent");
+    ///
+    /// // Once it belongs to a codebase, it takes the title of the shared intent.
+    /// draft.stage_add(Statement::new(own.clone(), vocab::i("appliesIn"), codebase)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.title(&own), "Keep modules small");
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn title(&self, intent: &NamedNode) -> String {
         self.string(intent, &T.title)
             .or_else(|| {
@@ -1285,16 +1572,65 @@ impl DomainModel {
     }
 
     /// True when the intent belongs to one codebase.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// let shared = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let own = vocab::instance(Kind::Intent, &["local.small-modules"]);
+    /// let codebase = vocab::instance(Kind::Codebase, &["sample"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(own.clone(), vocab::i("specializes"), shared.clone())?);
+    /// draft.stage_add(Statement::new(own.clone(), vocab::i("appliesIn"), codebase)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// assert!(model.is_local(&own));
+    /// assert!(!model.is_local(&shared));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn is_local(&self, intent: &NamedNode) -> bool {
         self.objects(intent, &T.applies_in).next().is_some()
     }
 
     /// The loaded atlas revision and the open codebase.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// // This model was not read from a catalogue, and no repository is open.
+    /// let before = DomainModel::default();
+    /// assert!(before.context().atlas_revision.is_none());
+    /// assert!(before.context().codebase.is_none());
+    ///
+    /// // An edit does not change where the model was built.
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let after = before.with_draft(&draft);
+    /// assert_eq!(after.context(), before.context());
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn context(&self) -> &Context {
         &self.context
     }
 
     /// The text of a claim, or the placeholder.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let claim = vocab::instance(Kind::Claim, &["slow-tests"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(claim.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.claim_text(&claim), "Claim with no text yet");
+    ///
+    /// let text = Literal::from("Slow tests are not run.");
+    /// draft.stage_add(Statement::new(claim.clone(), vocab::k("statement"), text)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.claim_text(&claim), "Slow tests are not run.");
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn claim_text(&self, claim: &NamedNode) -> String {
         self.string(claim, &T.statement).unwrap_or_else(|| NO_TEXT.into())
     }
@@ -1418,22 +1754,91 @@ impl DomainModel {
     }
 
     /// Rows for the intent list, sorted by title.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// for (key, title) in [("handbook/b", "alpha tests"), ("handbook/a", "Zoned modules")] {
+    ///     let intent = vocab::instance(Kind::Intent, &[key]);
+    ///     draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    ///     draft.stage_add(Statement::new(intent, vocab::dcterms("title"), Literal::from(title))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // The case of the letters does not matter to the order.
+    /// let titles: Vec<&str> = model.intent_rows().iter().map(|row| row.title.as_str()).collect();
+    /// assert_eq!(titles, ["alpha tests", "Zoned modules"]);
+    /// assert!(model.intent_rows()[0].flags.no_reasons);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn intent_rows(&self) -> &[IntentRow] {
         &self.intent_rows
     }
 
     /// Rows for the claim list, sorted by text.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// for (key, text) in [("a", "Slow tests are not run."), ("b", "slow tests are not run")] {
+    ///     let claim = vocab::instance(Kind::Claim, &[key]);
+    ///     draft.stage_add(Statement::new(claim.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    ///     draft.stage_add(Statement::new(claim, vocab::k("statement"), Literal::from(text))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // Each row counts the other claims that say the same thing.
+    /// let twins: Vec<usize> = model.claim_rows().iter().map(|row| row.twins).collect();
+    /// assert_eq!(twins, [1, 1]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn claim_rows(&self) -> &[ClaimRow] {
         &self.claim_rows
     }
 
     /// What needs attention.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let title = Literal::from("Keep modules small");
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::dcterms("title"), title)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// let overview = model.overview();
+    /// assert_eq!(overview.intents, 1);
+    /// assert_eq!(overview.without_reasons[0].title, "Keep modules small");
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn overview(&self) -> &Overview {
         &self.overview
     }
 
     /// The sentences that describe a draft laid over this model. Call it on
     /// the model that already includes the draft.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let saved = DomainModel::default().with_draft(&draft);
+    ///
+    /// let mut draft = Draft::default();
+    /// let title = Literal::from("Keep modules small");
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::dcterms("title"), title)?);
+    /// let model = saved.with_draft(&draft);
+    /// let told = model.describe_draft(&draft);
+    /// // The sentence has no full stop. `domain::close` adds one.
+    /// assert_eq!(told[0].text, "Gave an intent the title 'Keep modules small'");
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn describe_draft(&self, draft: &Draft) -> Vec<Sentence> {
         describe::describe(draft.adds(), draft.removes(), self)
     }
@@ -1512,6 +1917,25 @@ impl DomainModel {
 
     /// Everything the page of one intent shows, or `None` when the resource
     /// is not an intent.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, domain::IntentIssue, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let title = Literal::from("Keep modules small");
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::dcterms("title"), title)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// let view = model.intent(&intent).expect("the draft states this intent");
+    /// assert_eq!(view.title.value, "Keep modules small");
+    /// assert_eq!(view.ecosystem, "general");
+    /// assert_eq!(view.issues, [IntentIssue::NoReasons]);
+    /// // No repository is open, so it does not stand anywhere.
+    /// assert!(view.here.is_none());
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn intent(&self, iri: &NamedNode) -> Option<IntentView> {
         if !self.is_intent(iri) {
             return None;
@@ -1600,6 +2024,24 @@ impl DomainModel {
 
     /// Everything the page of one claim shows, or `None` when the resource is
     /// not a claim.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, domain::ClaimIssue, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let claim = vocab::instance(Kind::Claim, &["slow-tests"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(claim.clone(), vocab::rdf("type"), vocab::k("Threat"))?);
+    /// let text = Literal::from("Slow tests are not run.");
+    /// draft.stage_add(Statement::new(claim.clone(), vocab::k("statement"), text)?);
+    /// let doubt = Literal::from("Fakes in memory are fast.");
+    /// draft.stage_add(Statement::new(claim.clone(), vocab::k("contestedBy"), doubt)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// let view = model.claim(&claim).expect("the draft states this claim");
+    /// assert_eq!(view.contested_by[0].text(), "Fakes in memory are fast.");
+    /// assert_eq!(view.issues, [ClaimIssue::Contested, ClaimIssue::Unused]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn claim(&self, iri: &NamedNode) -> Option<ClaimView> {
         let kind = self.claim_kind(iri)?;
         let text = self.text(iri, &T.statement);
@@ -1658,6 +2100,21 @@ impl DomainModel {
     }
 
     /// Ecosystems that have intents, sorted, with [`GENERAL`] first.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// for key in ["handbook/elixir/streams", "handbook/small-modules", "handbook/rust/errors"] {
+    ///     let intent = vocab::instance(Kind::Intent, &[key]);
+    ///     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // An intent right under its collection is general.
+    /// assert_eq!(model.ecosystems(), ["general", "elixir", "rust"]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn ecosystems(&self) -> Vec<String> {
         let mut found: Vec<String> = self
             .intent_rows
@@ -1671,6 +2128,25 @@ impl DomainModel {
     }
 
     /// Categories that intents use, sorted.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::{Literal, NamedNode}, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let concept = vocab::instance(Kind::Concept, &["architecture"]);
+    /// draft.stage_add(Statement::new(intent, vocab::i("category"), concept.clone())?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// // A category with no recorded name is left out.
+    /// assert!(model.categories().is_empty());
+    ///
+    /// let label = NamedNode::new_unchecked(format!("{}prefLabel", vocab::SKOS_NS));
+    /// draft.stage_add(Statement::new(concept, label, Literal::from("architecture"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.categories(), ["architecture"]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn categories(&self) -> Vec<String> {
         let mut found: Vec<String> = self
             .intent_rows
@@ -1684,6 +2160,25 @@ impl DomainModel {
     }
 
     /// Tags that intents use, sorted.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::{Literal, NamedNode}, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/small-modules"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let concept = vocab::instance(Kind::Concept, &["testing"]);
+    /// draft.stage_add(Statement::new(intent, vocab::i("tag"), concept.clone())?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// // A tag with no recorded name is left out.
+    /// assert!(model.tags().is_empty());
+    ///
+    /// let label = NamedNode::new_unchecked(format!("{}prefLabel", vocab::SKOS_NS));
+    /// draft.stage_add(Statement::new(concept, label, Literal::from("testing"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    /// assert_eq!(model.tags(), ["testing"]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn tags(&self) -> Vec<String> {
         let mut found: Vec<String> = self
             .intent_rows

@@ -54,6 +54,15 @@ pub struct NewIntent {
 
 /// A name for a file from a title: its words in lower case, joined by `-`.
 /// Empty when the title has no letter or digit that a name can have.
+///
+/// ```
+/// use alloy_graph::domain::new_intent::proposed_name;
+///
+/// assert_eq!(proposed_name("Don't panic in a library"), "dont-panic-in-a-library");
+///
+/// // Only plain letters and digits go in a name, so a person may have to give one.
+/// assert_eq!(proposed_name("\u{e9}\u{e9}"), "");
+/// ```
 pub fn proposed_name(title: &str) -> String {
     let lower = title.replace(['\'', '\u{2019}'], "").to_lowercase();
     lower
@@ -78,12 +87,38 @@ impl DomainModel {
     /// The path in the catalogue of the record with this key: where it is, or
     /// where a new one goes. That is in a language pack when the ecosystem of
     /// the key has one with a folder of records.
+    ///
+    /// ```
+    /// use alloy_graph::DomainModel;
+    ///
+    /// // No pack of this catalogue has records, so a new one goes under the root.
+    /// let model = DomainModel::default();
+    /// assert_eq!(model.record_path("team/rust/say-why"), "intents/team/rust/say-why.toml");
+    /// ```
+    ///
+    /// With a pack for Rust that holds records, the same key gives
+    /// `packs/rust/intents/team/rust/say-why.toml`.
     pub fn record_path(&self, key: &str) -> String {
         self.context.record_homes.file(key).path()
     }
 
     /// The collections of the catalogue: the folders right under an `intents/`
     /// that hold an intent.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// for key in ["team/say-why", "team/rust/say-why", "safety/fail-loudly"] {
+    ///     let intent = vocab::instance(Kind::Intent, &[key]);
+    ///     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // Each is there once, in order of name.
+    /// assert_eq!(model.collections(), ["safety", "team"]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn collections(&self) -> Vec<String> {
         let found: BTreeSet<String> = self
             .shared_keys()
@@ -94,6 +129,16 @@ impl DomainModel {
 
     /// The key of an intent of this name, in the folder where the collection
     /// keeps the intents of the ecosystem.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, domain::GENERAL};
+    ///
+    /// let model = DomainModel::default();
+    /// assert_eq!(model.key_for("team", "rust", "say-why"), "team/rust/say-why");
+    ///
+    /// // A general intent is right in the folder of its collection.
+    /// assert_eq!(model.key_for("team", GENERAL, "say-why"), "team/say-why");
+    /// ```
     pub fn key_for(&self, collection: &str, ecosystem: &str, name: &str) -> String {
         let folder = self
             .shared_keys()
@@ -112,6 +157,24 @@ impl DomainModel {
 
     /// An id for a new intent, made as most of its neighbours make theirs:
     /// those in its folder, or in its collection, or anywhere.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, model::Literal, vocab::{self, Kind}};
+    ///
+    /// let neighbour = vocab::instance(Kind::Intent, &["team/rust/say-why"]);
+    /// let id = Literal::from("team.intent.say-why");
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(neighbour.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// draft.stage_add(Statement::new(neighbour, vocab::dcterms("identifier"), id)?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // What the neighbour has before its name goes before the new name.
+    /// assert_eq!(model.proposed_id("team/rust/fail-loudly"), "team.intent.fail-loudly");
+    ///
+    /// // With no neighbours, the id is the name.
+    /// assert_eq!(DomainModel::default().proposed_id("team/rust/fail-loudly"), "fail-loudly");
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn proposed_id(&self, key: &str) -> String {
         let (folder, name) = parted(key);
         let starts: Vec<(String, String)> = self
@@ -140,6 +203,28 @@ impl DomainModel {
 
     /// The name of a new intent with this key. It fails when no new intent can
     /// have the key.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// let mut draft = Draft::default();
+    /// let there = vocab::instance(Kind::Intent, &["team/say-why"]);
+    /// draft.stage_add(Statement::new(there, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// let intent = model.check_new_key("team/fail-loudly")?;
+    /// assert_eq!(intent, vocab::instance(Kind::Intent, &["team/fail-loudly"]));
+    ///
+    /// let taken = model.check_new_key("team/say-why").unwrap_err();
+    /// assert_eq!(
+    ///     taken.to_string(),
+    ///     "The catalogue has intents/team/say-why.toml already. Choose another name for the file."
+    /// );
+    ///
+    /// // An intent has to be in a collection.
+    /// assert!(model.check_new_key("fail-loudly").is_err());
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn check_new_key(&self, key: &str) -> Result<NamedNode, Error> {
         let (folder, name) = parted(key);
         let intent = projection::intent_iri(key).ok().filter(|_| !folder.is_empty());

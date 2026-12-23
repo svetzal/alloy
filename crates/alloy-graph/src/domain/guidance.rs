@@ -173,6 +173,32 @@ impl DomainModel {
     /// in the projects it is for, so an intent is left out only when one stands
     /// for it in each project that it is for. An intent that the codebase gave a
     /// strategy of its own is never left out.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, ecosystems::Project};
+    ///
+    /// fn section(model: &DomainModel, projects: &[Project]) -> String {
+    ///     let guidance = model.guidance(projects);
+    ///     let mut text = String::new();
+    ///     for guide in &guidance.adopted {
+    ///         let strategy = guide.strategy.as_deref().unwrap_or("No strategy recorded.");
+    ///         text.push_str(&format!("- {}. {strategy}\n", guide.title));
+    ///         // The general intents that this one says more exactly have no line.
+    ///         for general in &guide.stands_for {
+    ///             text.push_str(&format!("  It covers: {general}\n"));
+    ///         }
+    ///     }
+    ///     for guide in &guidance.declined {
+    ///         text.push_str(&format!("- Decided against: {}\n", guide.title));
+    ///     }
+    ///     text
+    /// }
+    ///
+    /// // The examples and evidence of other languages than these are left out.
+    /// let projects = [Project::at_root(["rust".to_owned()].into())];
+    /// // With no codebase open there are no decisions, so there is nothing to say.
+    /// assert_eq!(section(&DomainModel::default(), &projects), "");
+    /// ```
     pub fn guidance(&self, projects: &[Project]) -> Guidance {
         let ecosystems = ecosystems::of_all(projects);
         let mut guidance = Guidance::default();

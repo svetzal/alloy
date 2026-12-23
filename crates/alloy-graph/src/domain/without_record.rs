@@ -68,6 +68,30 @@ pub(crate) fn folders_of_key(key: &str) -> Vec<&str> {
 
 impl EvidenceView {
     /// True when this is a check for one of these ecosystems.
+    ///
+    /// ```
+    /// use alloy_graph::{domain::EvidenceView, vocab::{self, Kind}};
+    /// use std::collections::BTreeSet;
+    ///
+    /// let mut evidence = EvidenceView {
+    ///     iri: vocab::instance(Kind::Evidence, &["team/say-why", "1"]),
+    ///     description: None,
+    ///     kind: None,
+    ///     recorded_kind: None,
+    ///     required: Some(true),
+    ///     language: Some("rust".into()),
+    ///     run: Some("checks/say-why.sh".into()),
+    ///     tool: None,
+    ///     rules: vec![],
+    ///     pack: None,
+    /// };
+    /// assert!(evidence.runs_in(&BTreeSet::from(["rust".into(), "python".into()])));
+    /// assert!(!evidence.runs_in(&BTreeSet::from(["python".into()])));
+    ///
+    /// // With no program and no linter, only a person can look, so nothing runs.
+    /// evidence.run = None;
+    /// assert!(!evidence.runs_in(&BTreeSet::from(["rust".into()])));
+    /// ```
     pub fn runs_in(&self, ecosystems: &BTreeSet<String>) -> bool {
         self.check().is_some()
             && self.language.as_ref().is_some_and(|language| ecosystems.contains(language))
@@ -76,6 +100,36 @@ impl EvidenceView {
 
 impl DomainModel {
     /// The languages that the catalogue has a check for.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// use alloy_graph::model::{Literal, Term};
+    ///
+    /// let mut draft = Draft::default();
+    /// for key in ["team/say-why", "team/python/isolate"] {
+    ///     let intent = vocab::instance(Kind::Intent, &[key]);
+    ///     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// }
+    /// // A program of the catalogue checks team/say-why in Rust.
+    /// let evidence = vocab::instance(Kind::Evidence, &["team/say-why", "1"]);
+    /// for (subject, property, object) in [
+    ///     (
+    ///         vocab::instance(Kind::Intent, &["team/say-why"]),
+    ///         "requiresEvidence",
+    ///         evidence.clone().into(),
+    ///     ),
+    ///     (evidence.clone(), "evidenceLanguage", Literal::from("rust").into()),
+    ///     (evidence, "evidenceRun", Literal::from("checks/say-why.sh").into()),
+    /// ] {
+    ///     let object: Term = object;
+    ///     draft.stage_add(Statement::new(subject, vocab::i(property), object)?);
+    /// }
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// // An intent for Python is not a check for Python.
+    /// assert_eq!(model.checked_languages().into_iter().collect::<Vec<_>>(), ["rust"]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn checked_languages(&self) -> BTreeSet<String> {
         self.intent_rows
             .iter()
@@ -114,6 +168,30 @@ impl DomainModel {
     ///
     /// An intent whose status says that it should no longer guide work is for
     /// no codebase, and stands for nothing.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// use alloy_graph::ecosystems::Project;
+    /// use std::collections::BTreeSet;
+    ///
+    /// let [general, rust, elixir] = ["team/isolate", "team/rust/isolate", "team/elixir/supervise"]
+    ///     .map(|key| vocab::instance(Kind::Intent, &[key]));
+    /// let mut draft = Draft::default();
+    /// for intent in [&general, &rust, &elixir] {
+    ///     draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+    /// }
+    /// draft.stage_add(Statement::new(rust.clone(), vocab::i("specializes"), general.clone())?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// let found = |ecosystem: &str| -> BTreeSet<_> {
+    ///     let project = Project::at_root(BTreeSet::from([ecosystem.to_owned()]));
+    ///     model.intents_for(&[project]).into_iter().map(|row| row.iri.clone()).collect()
+    /// };
+    /// // The Rust intent stands for the general one in Rust code, and nowhere else.
+    /// assert_eq!(found("rust"), BTreeSet::from([rust]));
+    /// assert_eq!(found("elixir"), BTreeSet::from([general, elixir]));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn intents_for(&self, projects: &[Project]) -> Vec<&IntentRow> {
         let mut found: HashSet<&NamedNode> = HashSet::new();
         for project in projects {
@@ -137,6 +215,50 @@ impl DomainModel {
     /// nothing found here, by reason, then category, then title. An intent
     /// with a check for one of the ecosystems is listed wherever its record
     /// sits, because a run of every check runs that check too.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// use alloy_graph::model::{Literal, Term};
+    /// use alloy_graph::{domain::NoRecordReason, ecosystems::Project};
+    /// use std::collections::BTreeSet;
+    ///
+    /// # let mut draft = Draft::default();
+    /// # for key in ["team/say-why", "team/isolate", "team/go/handle-errors"] {
+    /// #     let intent = vocab::instance(Kind::Intent, &[key]);
+    /// #     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// # }
+    /// # // A program of the catalogue checks team/say-why in Rust.
+    /// # let evidence = vocab::instance(Kind::Evidence, &["team/say-why", "1"]);
+    /// # for (subject, property, object) in [
+    /// #     (
+    /// #         vocab::instance(Kind::Intent, &["team/say-why"]),
+    /// #         "requiresEvidence",
+    /// #         evidence.clone().into(),
+    /// #     ),
+    /// #     (evidence.clone(), "evidenceLanguage", Literal::from("rust").into()),
+    /// #     (evidence, "evidenceRun", Literal::from("checks/say-why.sh").into()),
+    /// # ] {
+    /// #     let object: Term = object;
+    /// #     draft.stage_add(Statement::new(subject, vocab::i(property), object)?);
+    /// # }
+    /// # let model = DomainModel::default().with_draft(&draft);
+    /// // The catalogue has team/say-why with a check for Rust, and team/isolate and
+    /// // team/go/handle-errors with none. Nothing is recorded in this codebase.
+    /// let project = Project::at_root(BTreeSet::from(["rust".into()]));
+    /// let found: Vec<_> = model
+    ///     .without_record(&[project])
+    ///     .into_iter()
+    ///     .map(|one| (vocab::key(&one.intent, Kind::Intent).unwrap_or_default(), one.why))
+    ///     .collect();
+    /// assert_eq!(
+    ///     found,
+    ///     [
+    ///         ("team/isolate".into(), NoRecordReason::NoCheck),
+    ///         ("team/say-why".into(), NoRecordReason::NoResult),
+    ///     ]
+    /// );
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn without_record(&self, projects: &[Project]) -> Vec<WithoutRecord> {
         let ecosystems = ecosystems::of_all(projects);
         let recorded: HashSet<&NamedNode> = self
@@ -181,6 +303,44 @@ impl DomainModel {
     /// A general intent with a check for one of the ecosystems is here even when
     /// another stands for it, as in [`Self::without_record`]: that check runs, and
     /// what it finds waits for a decision.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    /// use alloy_graph::model::{Literal, Term};
+    /// use alloy_graph::ecosystems::Project;
+    /// use std::collections::BTreeSet;
+    ///
+    /// # let mut draft = Draft::default();
+    /// # for key in ["team/say-why", "team/isolate", "team/go/handle-errors"] {
+    /// #     let intent = vocab::instance(Kind::Intent, &[key]);
+    /// #     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// # }
+    /// # // A program of the catalogue checks team/say-why in Rust.
+    /// # let evidence = vocab::instance(Kind::Evidence, &["team/say-why", "1"]);
+    /// # for (subject, property, object) in [
+    /// #     (
+    /// #         vocab::instance(Kind::Intent, &["team/say-why"]),
+    /// #         "requiresEvidence",
+    /// #         evidence.clone().into(),
+    /// #     ),
+    /// #     (evidence.clone(), "evidenceLanguage", Literal::from("rust").into()),
+    /// #     (evidence, "evidenceRun", Literal::from("checks/say-why.sh").into()),
+    /// # ] {
+    /// #     let object: Term = object;
+    /// #     draft.stage_add(Statement::new(subject, vocab::i(property), object)?);
+    /// # }
+    /// # let model = DomainModel::default().with_draft(&draft);
+    /// // The catalogue has team/say-why with a check for Rust, and team/isolate and
+    /// // team/go/handle-errors with none. Nobody decided about any of them.
+    /// let project = Project::at_root(BTreeSet::from(["rust".into()]));
+    /// let found: Vec<_> = model
+    ///     .undecided(&[project])
+    ///     .into_iter()
+    ///     .map(|one| (vocab::key(&one.intent, Kind::Intent).unwrap_or_default(), one.has_check))
+    ///     .collect();
+    /// assert_eq!(found, [("team/isolate".into(), false), ("team/say-why".into(), true)]);
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
     pub fn undecided(&self, projects: &[Project]) -> Vec<Undecided> {
         let ecosystems = ecosystems::of_all(projects);
         let settled: HashSet<&NamedNode> = self

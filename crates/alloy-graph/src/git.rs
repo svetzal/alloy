@@ -26,6 +26,22 @@ const SET_FOR_HOOKS: [&str; 6] = [
 /// it succeeds. Give it only commands that read: `--no-optional-locks` keeps
 /// git from refreshing the index, and nothing may be added to the object
 /// store.
+///
+/// `None` is the answer for every failure: git is not installed, the folder is not
+/// a checkout, or the command did not succeed.
+///
+/// ```no_run
+/// use alloy_graph::git;
+/// use std::path::Path;
+///
+/// // What git prints ends with a line end, and need not be text.
+/// let top = git::read(Path::new("rates"), &["rev-parse", "--show-toplevel"], b"")
+///     .and_then(|printed| String::from_utf8(printed).ok());
+/// match top {
+///     Some(folder) => println!("The checkout is {}", folder.trim_end()),
+///     None => println!("This is not a git checkout."),
+/// }
+/// ```
 pub fn read(tree: &Path, arguments: &[&str], input: &[u8]) -> Option<Vec<u8>> {
     let mut command = Command::new("git");
     for variable in SET_FOR_HOOKS {

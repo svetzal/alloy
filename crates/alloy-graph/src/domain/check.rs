@@ -41,6 +41,15 @@ pub enum Verdict {
 
 impl Verdict {
     /// The verdict as it is recorded.
+    ///
+    /// ```
+    /// use alloy_graph::domain::{Outcome, check::Verdict};
+    ///
+    /// // A check that saw no fault has not shown that the intent is held.
+    /// assert_eq!(Verdict::FoundNoFault.outcome(), Outcome::Undetermined);
+    /// let failed = Verdict::NoVerdict("The check needs a parser.".into());
+    /// assert_eq!(failed.outcome(), Outcome::Undetermined);
+    /// ```
     pub fn outcome(&self) -> Outcome {
         match self {
             Self::Held => Outcome::BorneOut,
@@ -85,6 +94,30 @@ impl Report {
     /// only when every check that applies shows it: one that is not held
     /// decides, then one with no verdict, then one that found no fault, then
     /// one that is held. Counts of one name are added up.
+    ///
+    /// ```
+    /// use alloy_graph::{
+    ///     domain::check::{Report, Verdict},
+    ///     vocab::{self, Kind},
+    /// };
+    ///
+    /// let report = |verdict, saw: &str| Report {
+    ///     intent: vocab::instance(Kind::Intent, &["team/small-modules"]),
+    ///     answers: None,
+    ///     required: Some(true),
+    ///     verdict,
+    ///     evidence: vec![saw.into()],
+    ///     signals: Default::default(),
+    ///     locations: vec![],
+    /// };
+    ///
+    /// let api = report(Verdict::Held, "The api has 12 small modules.");
+    /// let worker = report(Verdict::NotHeld, "The worker has a module of 4000 lines.");
+    /// let both = api.and(worker);
+    /// assert_eq!(both.verdict, Verdict::NotHeld);
+    /// // What the other check saw is no reason for this verdict, so it is left out.
+    /// assert_eq!(both.evidence, ["The worker has a module of 4000 lines."]);
+    /// ```
     #[must_use]
     pub fn and(self, other: Self) -> Self {
         let weight = |report: &Self| match report.verdict {
@@ -379,6 +412,32 @@ fn sentence(text: &str) -> Option<String> {
 ///
 /// The model must be of the codebase and the catalogue as they were when the
 /// checks ran. Where both stood, and what each intent asked, is taken from it.
+///
+/// ```
+/// use alloy_graph::{
+///     DomainModel, Error,
+///     domain::check::{self, Report, Run},
+/// };
+/// use chrono::DateTime;
+///
+/// fn plan(reports: &[Report], model: &DomainModel, run: &Run) -> Result<String, Error> {
+///     // Nothing is written yet. `GraphStore::commit` saves the edits.
+///     let (edits, summary) = check::draft(reports, model, run)?;
+///     Ok(format!(
+///         "{} observations, {} of them new, in {} statements",
+///         summary.observations,
+///         summary.observations - summary.replaced,
+///         edits.adds().len()
+///     ))
+/// }
+///
+/// let run = Run {
+///     by: "assay 1.2.0".into(),
+///     at: DateTime::UNIX_EPOCH,
+/// };
+/// // A model with no repository has no codebase to record anything about.
+/// assert!(matches!(plan(&[], &DomainModel::default(), &run), Err(Error::Command(_))));
+/// ```
 pub fn draft(
     reports: &[Report],
     model: &DomainModel,

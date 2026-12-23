@@ -57,6 +57,15 @@ pub enum Verdict {
 
 impl Verdict {
     /// The verdict in a few words, for a report.
+    ///
+    /// ```
+    /// use alloy_graph::domain::resolve::Verdict;
+    ///
+    /// let commit = "1234567890abcdef1234567890abcdef12345678";
+    /// assert_eq!(Verdict::Resolved(commit.into()).words(), "resolved: at revision 1234567");
+    /// // This one can still be resolved, by the next commit.
+    /// assert_eq!(Verdict::Pending.words(), "still pending");
+    /// ```
     pub fn words(&self) -> String {
         match self {
             Self::Resolved(commit) => {
@@ -127,8 +136,28 @@ pub struct Resolution {
 }
 
 impl Resolution {
-    /// One line for a report, such as "Prefer fakes, the atlas, next after
+    /// One line for a report, such as "Prefer fakes, the catalogue, next after
     /// f7f3ad0: still pending".
+    ///
+    /// ```
+    /// use alloy_graph::{
+    ///     domain::resolve::{Resolution, Tree, Verdict},
+    ///     vocab::{self, Kind},
+    /// };
+    ///
+    /// let resolution = Resolution {
+    ///     observation: vocab::instance(Kind::Observation, &["shop/team/prefer-fakes"]),
+    ///     of: "Prefer fakes".into(),
+    ///     tree: Tree::Codebase,
+    ///     next_after: "f7f3ad01234567890abcdef1234567890abcdef1".into(),
+    ///     verdict: Verdict::NoFingerprint,
+    /// };
+    /// assert_eq!(
+    ///     resolution.line(),
+    ///     "Prefer fakes, the codebase, next after f7f3ad0: \
+    ///      cannot be resolved: no fingerprint recorded"
+    /// );
+    /// ```
     pub fn line(&self) -> String {
         format!(
             "{}, {}, next after {}: {}",

@@ -1316,6 +1316,51 @@ impl Stager<'_> {
 /// Stage a command in the draft. `model` must already include the draft: use
 /// [`DomainModel::with_draft`]. Returns the resource the command created, when
 /// it created one. On failure the draft is left as it was.
+///
+/// ```
+/// use alloy_graph::{
+///     DomainModel, Draft, Statement,
+///     domain::{
+///         ClaimKind,
+///         commands::{Command, stage},
+///     },
+///     env::IdSource,
+///     vocab::{self, Kind},
+/// };
+/// use uuid::Uuid;
+///
+/// /// A program uses `RandomIds`.
+/// struct OneId;
+/// impl IdSource for OneId {
+///     fn next_id(&self) -> Uuid {
+///         Uuid::nil()
+///     }
+/// }
+///
+/// let intent = vocab::instance(Kind::Intent, &["team/small-modules"]);
+/// let mut draft = Draft::default();
+/// draft.stage_add(Statement::new(intent.clone(), vocab::rdf("type"), vocab::i("Intent"))?);
+/// let catalogue = DomainModel::default();
+///
+/// let command = Command::AddReason {
+///     intent,
+///     text: "A large module hides its mistakes.".into(),
+///     kind: ClaimKind::Threat,
+/// };
+/// let threat = stage(&command, &catalogue.with_draft(&draft), &OneId, &mut draft)?;
+///
+/// // The next command is checked against a model that has the first one. An
+/// // intent has one threat, so this is refused, and nothing more is staged.
+/// let model = catalogue.with_draft(&draft);
+/// let before = draft.clone();
+/// assert!(stage(&command, &model, &OneId, &mut draft).is_err());
+/// assert_eq!(draft, before);
+/// assert_eq!(
+///     threat.map(|threat| model.claim_text(&threat)).as_deref(),
+///     Some("A large module hides its mistakes.")
+/// );
+/// # Ok::<(), alloy_graph::Error>(())
+/// ```
 pub fn stage(
     command: &Command,
     model: &DomainModel,

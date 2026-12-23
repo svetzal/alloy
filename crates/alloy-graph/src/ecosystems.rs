@@ -56,6 +56,15 @@ pub struct Project {
 
 impl Project {
     /// A codebase that is one project, at its root.
+    ///
+    /// ```
+    /// use alloy_graph::ecosystems::Project;
+    /// use std::collections::BTreeSet;
+    ///
+    /// let project = Project::at_root(BTreeSet::from(["rust".to_owned()]));
+    /// // No project is around it, so checks for all its ecosystems run on it.
+    /// assert_eq!(project.checked, project.ecosystems);
+    /// ```
     pub fn at_root(ecosystems: BTreeSet<String>) -> Self {
         Self {
             folder: PathBuf::new(),
@@ -65,11 +74,33 @@ impl Project {
     }
 
     /// True when its folder is the root of the codebase.
+    ///
+    /// ```
+    /// use alloy_graph::ecosystems::Project;
+    /// use std::collections::BTreeSet;
+    ///
+    /// let whole = Project::at_root(BTreeSet::from(["rust".to_owned()]));
+    /// let page = Project { folder: "apps/page".into(), ..whole.clone() };
+    /// assert!(whole.is_root());
+    /// assert!(!page.is_root());
+    /// ```
     pub fn is_root(&self) -> bool {
         self.folder.as_os_str().is_empty()
     }
 
     /// The path of its folder from the root, with "." for the root.
+    ///
+    /// ```
+    /// use alloy_graph::ecosystems::Project;
+    /// use std::{collections::BTreeSet, path::Path};
+    ///
+    /// let whole = Project::at_root(BTreeSet::from(["rust".to_owned()]));
+    /// assert_eq!(whole.place(), ".");
+    ///
+    /// // It has "/" between folders on every system, so a report is the same on each.
+    /// let page = Project { folder: Path::new("apps").join("page"), ..whole };
+    /// assert_eq!(page.place(), "apps/page");
+    /// ```
     pub fn place(&self) -> String {
         if self.is_root() {
             return ".".into();
@@ -80,6 +111,25 @@ impl Project {
 }
 
 /// The ecosystems of a whole codebase: those of all its projects.
+///
+/// ```
+/// use alloy_graph::ecosystems::{Project, of_all};
+/// use std::collections::BTreeSet;
+///
+/// let named = |names: &[&str]| -> BTreeSet<String> {
+///     names.iter().map(|name| (*name).to_owned()).collect()
+/// };
+/// let projects = [
+///     Project::at_root(named(&["rust"])),
+///     Project {
+///         folder: "apps/page".into(),
+///         ecosystems: named(&["rust", "typescript"]),
+///         checked: named(&["typescript"]),
+///     },
+/// ];
+/// // One that several projects have is there once.
+/// assert_eq!(of_all(&projects), named(&["rust", "typescript"]));
+/// ```
 pub fn of_all(projects: &[Project]) -> BTreeSet<String> {
     projects.iter().flat_map(|project| &project.ecosystems).cloned().collect()
 }
@@ -90,6 +140,19 @@ pub fn of_all(projects: &[Project]) -> BTreeSet<String> {
 /// It is for a check that reads files of a codebase, so that it sees the folders
 /// that everything else does. What `leave_out` names is entered: that keeps
 /// projects from being looked for there, and hides nothing from a check.
+///
+/// ```no_run
+/// use alloy_graph::ecosystems::files_named;
+/// use std::{fs, path::Path};
+///
+/// let codebase = Path::new("rates");
+/// for path in files_named(codebase, "Cargo.toml")? {
+///     // The path is from the root of the codebase, so join it to read the file.
+///     let text = fs::read_to_string(codebase.join(&path));
+///     println!("{}: {}", path.display(), text.is_ok());
+/// }
+/// # Ok::<(), alloy_graph::Error>(())
+/// ```
 pub fn files_named(codebase: &Path, name: &str) -> Result<Vec<PathBuf>, Error> {
     let root = codebase.canonicalize().map_err(|error| Error::io(codebase, error))?;
     Ok(Files::of(&root, BTreeSet::new()).named(name))
@@ -425,6 +488,26 @@ fn left_out(root: &Path, named: &[String]) -> Result<BTreeSet<PathBuf>, Error> {
 /// ([`Error::NotRecognized`]), when a person
 /// named an ecosystem that the catalogue does not have or a folder that cannot
 /// be left out, and when either file cannot be used.
+///
+/// ```no_run
+/// use alloy_graph::{DomainModel, Error, ecosystems::of_codebase};
+/// use std::path::Path;
+///
+/// # fn show(model: &DomainModel) -> Result<(), Error> {
+/// let projects = match of_codebase(Path::new("catalogue"), Path::new("rates"), model) {
+///     // A caller that can go on without projects does so only for this error.
+///     Err(Error::NotRecognized(why)) => {
+///         eprintln!("{why}");
+///         vec![]
+///     }
+///     found => found?,
+/// };
+/// for project in &projects {
+///     println!("{}: {:?}", project.place(), project.ecosystems);
+/// }
+/// # Ok(())
+/// # }
+/// ```
 pub fn of_codebase(
     catalogue: &Path,
     codebase: &Path,
