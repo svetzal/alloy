@@ -22,7 +22,9 @@ mod without_record;
 use crate::{
     Revision,
     edit::Draft,
+    projection,
     record_homes::RecordHomes,
+    statement::Statement,
     vocab::{self, Kind},
 };
 pub use cases::{CaseView, StandingCounts, ThreatView};
@@ -992,7 +994,9 @@ pub struct IntentRow {
     pub reasons: usize,
     /// What needs attention.
     pub flags: IntentFlags,
-    /// True when something about it was changed in Alloy.
+    /// True when something about it was changed in Alloy: added, reworded or
+    /// taken out. Its evidence, its capability and its claims in its own words
+    /// are a part of it. A claim that stands on its own is not.
     pub edited: bool,
 }
 
@@ -1018,7 +1022,8 @@ pub struct ClaimRow {
     /// True when it has a file of its own in the catalogue. Intents can use
     /// it, and threats can be cases of it when it is a threat.
     pub stands_alone: bool,
-    /// True when something about it was changed in Alloy.
+    /// True when something about it was changed in Alloy: added, reworded or
+    /// taken out.
     pub edited: bool,
 }
 
@@ -1146,13 +1151,29 @@ pub(crate) struct Fact {
     pub origin: Origin,
 }
 
+impl Fact {
+    /// True when a statement about the same subject says this.
+    fn states(&self, statement: &Statement) -> bool {
+        self.predicate == statement.predicate && self.object == statement.object
+    }
+}
+
 pub(crate) type Facts = HashMap<NamedNode, Vec<Fact>>;
+
+/// Take what a statement says out of the facts, when it is there.
+fn take(facts: &mut Facts, statement: &Statement) -> Option<Fact> {
+    let list = facts.get_mut(&statement.subject)?;
+    let index = list.iter().position(|fact| fact.states(statement))?;
+    Some(list.remove(index))
+}
 
 /// The read model. It is a snapshot: build a new one after the store changes,
 /// or lay a draft over it with [`DomainModel::with_draft`].
 #[derive(Debug, Clone, Default)]
 pub struct DomainModel {
     facts: Facts,
+    /// What was read and a draft takes out, by subject.
+    removed: Facts,
     context: Arc<Context>,
     codebase: Option<CodebaseView>,
     /// For each resource, the subjects and predicates that point at it.
@@ -1193,9 +1214,11 @@ const UNTITLED: &str = "Untitled intent";
 const NO_TEXT: &str = "Claim with no text yet";
 
 impl DomainModel {
-    /// Build the model from facts keyed by subject.
-    pub(crate) fn from_facts(mut facts: Facts, context: Arc<Context>) -> Self {
+    /// Build the model from facts keyed by subject, and from those that a
+    /// draft took out.
+    pub(crate) fn from_facts(mut facts: Facts, mut removed: Facts, context: Arc<Context>) -> Self {
         facts.retain(|_, list| !list.is_empty());
+        removed.retain(|_, list| !list.is_empty());
         for list in facts.values_mut() {
             list.sort_by_cached_key(|fact| {
                 (fact.predicate.as_str().to_owned(), sort_key(&fact.object))
@@ -1219,6 +1242,7 @@ impl DomainModel {
         }
         let mut model = Self {
             facts,
+            removed,
             context,
             incoming,
             ..Self::default()
@@ -1228,7 +1252,9 @@ impl DomainModel {
     }
 
     /// The model as it will be once the draft is saved. Values the draft adds
-    /// are marked [`Origin::Pending`].
+    /// are marked [`Origin::Pending`]. An intent or a claim that it changes or
+    /// takes something out of is marked as edited in its row, until another
+    /// draft takes that back.
     ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, domain::Origin, model::Literal, vocab::{self, Kind}};
@@ -1255,26 +1281,28 @@ impl DomainModel {
             return self.clone();
         }
         let mut facts = self.facts.clone();
+        let mut removed = self.removed.clone();
         for statement in draft.removes() {
-            if let Some(list) = facts.get_mut(&statement.subject) {
-                list.retain(|fact| {
-                    !(fact.predicate == statement.predicate && fact.object == statement.object)
-                });
+            // What an earlier draft added was never read, so it leaves no trace.
+            if let Some(fact) = take(&mut facts, statement)
+                && !fact.origin.is_changed()
+            {
+                removed.entry(statement.subject.clone()).or_default().push(fact);
             }
         }
         for statement in draft.adds() {
+            // What was read and comes back is as it was read.
+            let fact = take(&mut removed, statement).unwrap_or_else(|| Fact {
+                predicate: statement.predicate.clone(),
+                object: statement.object.clone(),
+                origin: Origin::Pending,
+            });
             let list = facts.entry(statement.subject.clone()).or_default();
-            if !list.iter().any(|fact| {
-                fact.predicate == statement.predicate && fact.object == statement.object
-            }) {
-                list.push(Fact {
-                    predicate: statement.predicate.clone(),
-                    object: statement.object.clone(),
-                    origin: Origin::Pending,
-                });
+            if !list.iter().any(|fact| fact.states(statement)) {
+                list.push(fact);
             }
         }
-        Self::from_facts(facts, self.context.clone())
+        Self::from_facts(facts, removed, self.context.clone())
     }
 
     fn derive(&mut self) {
@@ -1557,24 +1585,25 @@ impl DomainModel {
     /// The model with other names for some of its resources.
     pub(crate) fn renamed(&self, names: &HashMap<NamedNode, NamedNode>) -> Self {
         let name = |node: &NamedNode| names.get(node).unwrap_or(node).clone();
-        let facts = self
-            .facts
-            .iter()
-            .map(|(subject, facts)| {
-                let facts = facts
-                    .iter()
-                    .map(|fact| Fact {
-                        object: match &fact.object {
-                            Term::NamedNode(node) => name(node).into(),
-                            other => other.clone(),
-                        },
-                        ..fact.clone()
-                    })
-                    .collect();
-                (name(subject), facts)
-            })
-            .collect();
-        Self::from_facts(facts, self.context.clone())
+        let renamed = |facts: &Facts| -> Facts {
+            facts
+                .iter()
+                .map(|(subject, facts)| {
+                    let facts = facts
+                        .iter()
+                        .map(|fact| Fact {
+                            object: match &fact.object {
+                                Term::NamedNode(node) => name(node).into(),
+                                other => other.clone(),
+                            },
+                            ..fact.clone()
+                        })
+                        .collect();
+                    (name(subject), facts)
+                })
+                .collect()
+        };
+        Self::from_facts(renamed(&self.facts), renamed(&self.removed), self.context.clone())
     }
 
     /// True when the intent belongs to one codebase.
@@ -1692,8 +1721,29 @@ impl DomainModel {
             .collect()
     }
 
+    /// True when a draft states something about a resource, or takes out
+    /// something that was read about it.
     fn edited(&self, subject: &NamedNode) -> bool {
-        self.facts(subject).iter().any(|fact| fact.origin.is_changed())
+        self.removed.contains_key(subject)
+            || self.facts(subject).iter().any(|fact| fact.origin.is_changed())
+    }
+
+    /// True when a draft changes an intent or a part of it. A claim that stands
+    /// on its own is no part of the intents that use it.
+    fn intent_edited(&self, intent: &NamedNode) -> bool {
+        let key = intent_key(intent);
+        let own_claims = self
+            .nodes(intent, &T.rests_on)
+            .chain(self.nodes(intent, &T.accepts))
+            .filter(|claim| {
+                projection::owner_of(claim).is_some_and(|(owner, _)| Some(owner) == key)
+            });
+        self.edited(intent)
+            || self
+                .nodes(intent, &T.pursues)
+                .chain(self.nodes(intent, &T.requires_evidence))
+                .chain(own_claims)
+                .any(|part| self.edited(part))
     }
 
     fn ecosystem(&self, intent: &NamedNode) -> String {
@@ -1727,8 +1777,6 @@ impl DomainModel {
     }
 
     fn intent_row(&self, intent: &NamedNode) -> IntentRow {
-        let capability_edited =
-            self.nodes(intent, &T.pursues).any(|capability| self.edited(capability));
         IntentRow {
             iri: intent.clone(),
             title: self.title(intent),
@@ -1737,7 +1785,7 @@ impl DomainModel {
             tags: self.concept_names(intent, &T.tag),
             reasons: self.reasons_of(intent).count(),
             flags: self.intent_flags(intent),
-            edited: self.edited(intent) || capability_edited,
+            edited: self.intent_edited(intent),
         }
     }
 

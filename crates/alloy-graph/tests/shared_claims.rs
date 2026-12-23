@@ -281,6 +281,25 @@ fn a_claim_file_is_a_claim_that_intents_and_other_threats_name() {
 }
 
 #[test]
+fn a_change_of_a_claim_file_is_an_edit_of_that_claim_and_of_no_intent_that_uses_it() {
+    let mut desk = Desk::new();
+    desk.save(&[uses(GENERAL, PURPOSE)]);
+    let saved = desk.store.domain().unwrap();
+    for command in [
+        reword(PURPOSE, "Nobody can tell what the code is for."),
+        Command::UnmarkCaseOf {
+            threat: shared(PURPOSE),
+            broader: shared(UNDERSTANDING),
+        },
+    ] {
+        let model = saved.with_draft(&desk.stage(&[command]).unwrap());
+        let edited = model.claim_rows().iter().filter(|row| row.edited);
+        assert_eq!(edited.map(|row| &row.iri).collect::<Vec<_>>(), [&shared(PURPOSE)]);
+        assert!(model.intent_rows().iter().all(|row| !row.edited));
+    }
+}
+
+#[test]
 fn no_intent_can_have_the_name_of_a_claim_file() {
     let mut desk = Desk::new();
     let text = desk.text(&record(SPARSE));

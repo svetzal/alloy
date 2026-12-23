@@ -1351,7 +1351,7 @@ impl GraphStore {
                 },
             ),
         };
-        Ok(DomainModel::from_facts(facts, Arc::new(context)))
+        Ok(DomainModel::from_facts(facts, domain::Facts::new(), Arc::new(context)))
     }
 }
 

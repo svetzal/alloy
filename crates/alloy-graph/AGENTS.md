@@ -283,6 +283,10 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 - The search for an earlier form of an intent leaves out the old words of other
   intents. A claim that a hundred intents use has a hundred of them, and they say
   nothing about this one.
+- `edited` on a row says that a draft adds, rewords or takes out something of the
+  intent, its capability, its evidence or a claim in its own words. An edit of a claim
+  that stands on its own marks that claim and no intent. An edit that is taken back
+  leaves no mark.
 - An edit to one intent changes how that intent stands and no other. An
   observation is stale only when the check code changed (`checks/`, or `packs/` without
   its records), never because an intent record did. Do not put intent records back into a

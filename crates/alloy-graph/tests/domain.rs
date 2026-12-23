@@ -8,7 +8,7 @@
 mod common;
 
 use alloy_graph::{
-    Draft, Statement,
+    DomainModel, Draft, Statement,
     domain::{
         Backing, ClaimIssue, ClaimKind, IntentIssue, Origin, Sameness, Status,
         commands::{Command, IntentField},
@@ -209,6 +209,116 @@ fn a_staged_value_is_pending_and_the_rest_is_as_it_was_read() {
     assert_eq!(view.title.origin, Origin::Pending);
     assert_eq!(view.strategy.unwrap().origin, Origin::Imported);
     assert!(model.intent_rows().iter().find(|row| row.iri == general()).unwrap().edited);
+}
+
+/// True when the list of intents marks this one as edited.
+fn marked(model: &DomainModel, intent: &NamedNode) -> bool {
+    model.intent_rows().iter().find(|row| row.iri == *intent).unwrap().edited
+}
+
+/// The edit that takes another one back.
+fn reversed(draft: &Draft) -> Draft {
+    let mut back = Draft::default();
+    for statement in draft.adds() {
+        back.stage_remove(statement.clone());
+    }
+    for statement in draft.removes() {
+        back.stage_add(statement.clone());
+    }
+    back
+}
+
+#[test]
+fn an_intent_is_edited_by_any_change_of_what_belongs_to_it_until_that_is_taken_back() {
+    let world = World::new();
+    let saved = world.model();
+    let evidence = saved.intent(&general()).unwrap().evidence[0].iri.clone();
+    let text = |field, text: &str| Command::SetIntentText {
+        intent: general(),
+        field,
+        text: text.into(),
+    };
+    for (what, command) in [
+        ("a new title", text(IntentField::Title, "Keep the core pure")),
+        ("no strategy", text(IntentField::Strategy, "")),
+        ("no capability", text(IntentField::Capability, "")),
+        ("another capability", text(IntentField::Capability, "Rules are quick to test.")),
+        (
+            "no status and no confidence",
+            Command::SetStatus {
+                intent: general(),
+                status: None,
+                confidence: None,
+            },
+        ),
+        (
+            "other evidence",
+            Command::EditEvidence {
+                evidence: evidence.clone(),
+                input: asks("code_review", "The core imports no I/O.", true),
+            },
+        ),
+        (
+            "no evidence",
+            Command::RemoveEvidence {
+                intent: general(),
+                evidence,
+            },
+        ),
+        (
+            "its threat in other words",
+            Command::SetClaimText {
+                claim: claim("threat"),
+                text: "Tangled logic is slow to test.".into(),
+            },
+        ),
+    ] {
+        let mut draft = Draft::default();
+        world.stage(&mut draft, &command);
+        let changed = saved.with_draft(&draft);
+        assert!(marked(&changed, &general()), "{what}");
+        assert!(!marked(&changed, &rust()), "{what}");
+        // Taken back in a later draft, everything is as it was read.
+        let back = changed.with_draft(&reversed(&draft));
+        assert!(!marked(&back, &general()), "{what}, taken back");
+        assert_eq!(back.intent(&general()), saved.intent(&general()), "{what}, taken back");
+    }
+}
+
+#[test]
+fn evidence_that_only_lost_something_is_an_edit_of_its_intent() {
+    let world = World::new();
+    let saved = world.model();
+    let evidence = saved.intent(&general()).unwrap().evidence[0].iri.clone();
+    let required =
+        Statement::new(evidence.clone(), vocab::i("evidenceRequired"), Literal::from(true));
+    let mut draft = Draft::default();
+    draft.stage_remove(required.unwrap());
+    assert!(marked(&saved.with_draft(&draft), &general()));
+
+    // Taking out what was never there changes nothing.
+    let never = Statement::new(evidence, vocab::i("evidenceRun"), note("checks/none"));
+    let mut draft = Draft::default();
+    draft.stage_remove(never.unwrap());
+    assert!(!marked(&saved.with_draft(&draft), &general()));
+}
+
+#[test]
+fn a_claim_that_only_lost_something_is_edited() {
+    let mut world = World::new();
+    let row = |model: &DomainModel| {
+        let rows = model.claim_rows().iter();
+        rows.filter(|row| row.edited).map(|row| row.iri.clone()).collect::<Vec<_>>()
+    };
+    assert!(row(&world.model()).is_empty());
+    let words = Statement::new(claim("threat"), vocab::k("statement"), note(THREAT)).unwrap();
+    let mut draft = Draft::default();
+    draft.stage_remove(words);
+    world.keep(draft);
+    assert_eq!(row(&world.model()), [claim("threat")]);
+    let back = world.undone();
+    world.keep(back);
+    assert!(row(&world.model()).is_empty());
 }
 
 // The implications.
