@@ -31,6 +31,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
+    mem::discriminant,
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -237,10 +238,12 @@ impl Found {
         Self { report, to_judge }
     }
 
-    /// What two checks of one intent found, as [`Report::and`] puts it together.
-    fn and(mut self, other: Self) -> Self {
-        self.to_judge.extend(other.to_judge);
-        Self::new(self.report.and(other.report), self.to_judge)
+    /// What all checks of one intent found, as [`Report::joined`] puts it
+    /// together. `None` when there were none.
+    fn joined(all: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let (reports, to_judge): (Vec<_>, Vec<_>) =
+            all.into_iter().map(|found| (found.report, found.to_judge)).unzip();
+        Some(Self::new(Report::joined(reports)?, to_judge.concat()))
     }
 }
 
@@ -284,56 +287,62 @@ impl Answer {
     }
 }
 
-/// Put together what was found with the same key, where the first of them is.
-fn merged<K: PartialEq>(all: impl IntoIterator<Item = (K, Found)>) -> Vec<(K, Found)> {
-    let mut merged: Vec<(K, Found)> = vec![];
-    for (key, found) in all {
-        match merged.iter().position(|(earlier, _)| *earlier == key) {
-            Some(at) => {
-                let (key, earlier) = merged.remove(at);
-                merged.insert(at, (key, earlier.and(found)));
+/// The first text of a report that says something. A blank reason counts only
+/// when `blank` is true.
+fn opening(report: &mut Report, blank: bool) -> Option<&mut String> {
+    let says = |text: &str| !text.trim().is_empty();
+    match &mut report.verdict {
+        Verdict::NoVerdict(reason) => (blank || says(reason)).then_some(reason),
+        _ => report.evidence.iter_mut().find(|text| says(text)),
+    }
+}
+
+/// Say which project the reports of one intent are about, once for each project
+/// and verdict: where what they say starts. Only the reports with one verdict
+/// are kept when they are joined, so each verdict needs the name.
+fn name_projects(all: &mut [(&Project, Found)]) {
+    let mut named = vec![];
+    // A blank reason is named only when the project gave no other.
+    for blank in [false, true] {
+        for (project, found) in &mut *all {
+            let about = (*project, discriminant(&found.report.verdict));
+            if named.contains(&about) {
+                continue;
             }
-            None => merged.push((key, found)),
+            if let Some(text) = opening(&mut found.report, blank) {
+                *text = if project.is_root() {
+                    format!("At the root: {text}")
+                } else {
+                    format!("In {}: {text}", project.place())
+                };
+                named.push(about);
+            }
         }
     }
-    merged
 }
 
-/// Say at the start of what a report says which project it is about.
-fn naming(mut report: Report, project: &Project) -> Report {
-    let first = match &mut report.verdict {
-        Verdict::NoVerdict(reason) => Some(reason),
-        _ => report.evidence.iter_mut().find(|text| !text.trim().is_empty()),
-    };
-    if let Some(text) = first {
-        *text = if project.is_root() {
-            format!("At the root: {text}")
-        } else {
-            format!("In {}: {text}", project.place())
-        };
-    }
-    report
-}
-
-/// What was found about each intent, from what each check found. What is said
-/// about a project below the root names its folder, and so does what is said
-/// about the root when the intent was checked elsewhere too.
+/// What was found about each intent, from what each check found, in the order
+/// of the first check of each. What is said about a project below the root names
+/// its folder, and so does what is said about the root when the intent was
+/// checked elsewhere too.
 fn by_intent(checks: &[Check], found: Vec<Found>) -> Vec<Found> {
-    let of_projects = merged(
-        checks
-            .iter()
-            .zip(found)
-            .map(|(check, found)| ((&check.intent, &check.project), found)),
-    );
-    let checked: Vec<&NamedNode> = of_projects.iter().map(|((intent, _), _)| *intent).collect();
-    let named = of_projects.into_iter().map(|((intent, project), mut found)| {
-        let once = checked.iter().filter(|other| **other == intent).count() == 1;
-        if !(project.is_root() && once) {
-            found.report = naming(found.report, project);
+    let mut intents: Vec<(&NamedNode, Vec<(&Project, Found)>)> = vec![];
+    for (check, found) in checks.iter().zip(found) {
+        let one = (&check.project, found);
+        match intents.iter_mut().find(|(intent, _)| **intent == check.intent) {
+            Some((_, all)) => all.push(one),
+            None => intents.push((&check.intent, vec![one])),
         }
-        (intent, found)
-    });
-    merged(named).into_iter().map(|(_, found)| found).collect()
+    }
+    intents
+        .into_iter()
+        .filter_map(|(_, mut all)| {
+            if !all.iter().all(|(project, _)| project.is_root()) {
+                name_projects(&mut all);
+            }
+            Found::joined(all.into_iter().map(|(_, found)| found))
+        })
+        .collect()
 }
 
 /// Make the places in an answer relative to the root of the codebase. They are
@@ -641,37 +650,143 @@ mod tests {
         assert_eq!(answer.to_judge, []);
     }
 
+    fn project(folder: &str) -> Project {
+        Project {
+            folder: folder.into(),
+            ..Project::at_root(BTreeSet::new())
+        }
+    }
+
+    /// What `by_intent` makes of checks, each by its intent, the folder of its
+    /// project and what it found.
+    fn put_together(ran: Vec<(&str, &str, Found)>) -> Vec<Found> {
+        let (checks, found): (Vec<_>, Vec<_>) = ran
+            .into_iter()
+            .map(|(intent, folder, mut found)| {
+                let intent = NamedNode::new(format!("urn:test:{intent}")).unwrap();
+                found.report.intent = intent.clone();
+                let check = Check {
+                    answers: intent.clone(),
+                    intent,
+                    required: None,
+                    how: How::Program("checks/x.sh".into()),
+                    project: project(folder),
+                };
+                (check, found)
+            })
+            .unzip();
+        by_intent(&checks, found)
+    }
+
+    fn found(verdict: Verdict, evidence: &[&str], signals: Value) -> Found {
+        let report = Report {
+            intent: NamedNode::new("urn:test:intent").unwrap(),
+            answers: None,
+            required: None,
+            verdict,
+            evidence: evidence.iter().map(|text| (*text).to_owned()).collect(),
+            signals: signals.as_object().cloned().unwrap(),
+            locations: vec![],
+        };
+        Found::new(report, vec![])
+    }
+
     #[test]
     fn what_is_to_judge_is_kept_only_while_no_fault_is_found() {
-        let found = |verdict, text: &str| {
-            let report = Report {
-                intent: NamedNode::new("urn:test:intent").unwrap(),
-                answers: None,
-                required: None,
-                verdict,
-                evidence: vec![],
-                signals: Map::new(),
-                locations: vec![],
-            };
+        let leaves = |verdict, text: &str| {
             let to_judge = ToJudge {
                 text: text.into(),
                 locations: vec![],
             };
-            Found::new(report, vec![to_judge])
+            Found::new(found(verdict, &[], serde_json::json!({})).report, vec![to_judge])
         };
-        let texts = |found: Found| -> Vec<String> {
+        let no_fault = |text| leaves(Verdict::FoundNoFault, text);
+        let texts = |all: Vec<Found>| -> Vec<String> {
+            let ran = all.into_iter().map(|found| ("a", "", found)).collect();
+            let [found] = <[Found; 1]>::try_from(put_together(ran)).unwrap();
             found.to_judge.into_iter().map(|item| item.text).collect()
         };
-        let no_fault = |text| found(Verdict::FoundNoFault, text);
-        assert_eq!(texts(no_fault("a").and(no_fault("b"))), ["a", "b"]);
+        assert_eq!(texts(vec![no_fault("a"), no_fault("b"), no_fault("c")]), ["a", "b", "c"]);
         for other in [Verdict::Held, Verdict::DoesNotApply] {
-            assert!(texts(found(other.clone(), "b")).is_empty(), "{other:?}");
-            assert_eq!(texts(found(other.clone(), "b").and(no_fault("a"))), ["a"], "{other:?}");
+            let other = || leaves(other.clone(), "b");
+            assert!(texts(vec![other()]).is_empty());
+            assert_eq!(texts(vec![other(), no_fault("a"), other()]), ["a"]);
         }
-        // Like the evidence, it goes when the other check decides.
+        // Like the evidence, it goes when another check decides.
         for other in [Verdict::NotHeld, Verdict::NoVerdict("It failed".into())] {
-            assert!(texts(no_fault("a").and(found(other.clone(), "b"))).is_empty(), "{other:?}");
+            let all = vec![no_fault("a"), leaves(other, "b"), no_fault("c")];
+            assert!(texts(all).is_empty());
         }
+    }
+
+    #[test]
+    fn signals_are_joined_over_all_checks_of_an_intent_in_all_its_projects() {
+        let held = |signals| found(Verdict::Held, &[], signals);
+        let all = put_together(vec![
+            // Two checks of one project, and then one of another.
+            ("a", "api", held(serde_json::json!({"traced": true, "lints": {"all": 1}}))),
+            ("a", "api", held(serde_json::json!({"traced": false, "lints": {"all": 1}}))),
+            ("b", "api", held(serde_json::json!({"lints": {"all": 1}}))),
+            ("a", "web", held(serde_json::json!({"traced": true, "lints": {"style": 1}}))),
+        ]);
+        let signals: Vec<Value> =
+            all.into_iter().map(|found| found.report.signals.into()).collect();
+        assert_eq!(
+            signals,
+            [
+                serde_json::json!({"lints": 3}),
+                serde_json::json!({"lints": {"all": 1}})
+            ]
+        );
+    }
+
+    #[test]
+    fn each_project_is_named_once_where_what_is_kept_of_it_starts() {
+        let none = || serde_json::json!({});
+        let held = |text| found(Verdict::Held, &[text], none());
+        let not_held = |text| found(Verdict::NotHeld, &[text], none());
+        let evidence = |ran| -> Vec<String> {
+            put_together(ran).into_iter().flat_map(|found| found.report.evidence).collect()
+        };
+        assert_eq!(
+            evidence(vec![
+                ("a", "", held("one")),
+                ("a", "", held("two")),
+                ("a", "api", held(" ")),
+                ("a", "api", held("three")),
+                ("a", "api", held("four")),
+            ]),
+            ["At the root: one", "two", " ", "In api: three", "four"]
+        );
+        // The first check of the project is not the one that decides.
+        assert_eq!(
+            evidence(vec![
+                ("a", "api", held("fine")),
+                ("a", "api", not_held("broken")),
+                ("a", "web", not_held("bad")),
+            ]),
+            ["In api: broken", "In web: bad"]
+        );
+        // The root needs no name when nothing else was looked at.
+        assert_eq!(evidence(vec![("a", "", held("one")), ("a", "", held("two"))]), ["one", "two"]);
+    }
+
+    #[test]
+    fn a_project_is_named_in_its_first_reason_that_says_something() {
+        let failed =
+            |reason: &str| found(Verdict::NoVerdict(reason.into()), &[], serde_json::json!({}));
+        let verdict = |ran| put_together(ran).remove(0).report.verdict;
+        assert_eq!(
+            verdict(vec![
+                ("a", "api", failed("")),
+                ("a", "api", failed("No parser")),
+                ("a", "api", failed("It stopped")),
+                ("a", "web", failed("No parser")),
+            ]),
+            Verdict::NoVerdict("In api: No parser. It stopped. In web: No parser.".into())
+        );
+        // With no other reason, the project is still told.
+        assert_eq!(verdict(vec![("a", "api", failed(""))]), Verdict::NoVerdict("In api: ".into()));
     }
 
     #[test]

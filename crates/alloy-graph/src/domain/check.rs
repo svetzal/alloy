@@ -21,7 +21,7 @@ use crate::{edit::Draft, error::Error, model::NamedNode, statement::Statement};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// What a check decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +58,18 @@ impl Verdict {
             Self::FoundNoFault | Self::NoVerdict(_) => Outcome::Undetermined,
         }
     }
+
+    /// Which verdict decides when the checks of one intent differ: the one
+    /// with the highest number.
+    fn weight(&self) -> u8 {
+        match self {
+            Self::NotHeld => 4,
+            Self::NoVerdict(_) => 3,
+            Self::FoundNoFault => 2,
+            Self::Held => 1,
+            Self::DoesNotApply => 0,
+        }
+    }
 }
 
 /// A place in the codebase a check points at.
@@ -90,71 +102,97 @@ pub struct Report {
 }
 
 impl Report {
-    /// What two checks of one intent found, as one report. The intent is held
-    /// only when every check that applies shows it: one that is not held
-    /// decides, then one with no verdict, then one that found no fault, then
-    /// one that is held. Counts of one name are added up.
+    /// What all checks of one intent found, as one report. `None` when there
+    /// are no reports. One report alone is left as it is.
+    ///
+    /// The intent is held only when every check that applies shows it: one that
+    /// is not held decides, then one with no verdict, then one that found no
+    /// fault, then one that is held. Only the reports with the deciding verdict
+    /// are kept. What they saw and where follows the order of the reports.
+    ///
+    /// Signals of one name are joined over all the reports that are kept and
+    /// give one. Lists become one list, and maps become how many things they
+    /// hold between them. Counts are added up. Anything else, such as a yes or
+    /// a rate, stays only when all of them say the same.
+    ///
+    /// Give it all the reports of the intent at once. A report that was joined
+    /// no longer tells what was left out of it, so joining it with another can
+    /// give a different answer.
     ///
     /// ```
     /// use alloy_graph::{
     ///     domain::check::{Report, Verdict},
     ///     vocab::{self, Kind},
     /// };
+    /// use serde_json::json;
     ///
-    /// let report = |verdict, saw: &str| Report {
+    /// let report = |verdict, saw: &str, modules: u64, documented: bool| Report {
     ///     intent: vocab::instance(Kind::Intent, &["team/small-modules"]),
     ///     answers: None,
     ///     required: Some(true),
     ///     verdict,
     ///     evidence: vec![saw.into()],
-    ///     signals: Default::default(),
+    ///     signals: [
+    ///         ("modules".to_owned(), json!(modules)),
+    ///         ("documented".to_owned(), json!(documented)),
+    ///     ]
+    ///     .into_iter()
+    ///     .collect(),
     ///     locations: vec![],
     /// };
+    /// let api = report(Verdict::Held, "The api is small.", 12, true);
+    /// let page = report(Verdict::Held, "The page is small.", 3, false);
+    /// let tool = report(Verdict::Held, "The tool is small.", 5, true);
+    /// let worker = report(Verdict::NotHeld, "The worker has 4000 lines.", 1, true);
     ///
-    /// let api = report(Verdict::Held, "The api has 12 small modules.");
-    /// let worker = report(Verdict::NotHeld, "The worker has a module of 4000 lines.");
-    /// let both = api.and(worker);
-    /// assert_eq!(both.verdict, Verdict::NotHeld);
+    /// let held = Report::joined([api.clone(), page, tool]).expect("three reports are given");
+    /// assert_eq!(held.signals["modules"], 20);
+    /// // They do not agree on this one.
+    /// assert!(!held.signals.contains_key("documented"));
+    ///
+    /// let all = Report::joined([api, worker]).expect("two reports are given");
+    /// assert_eq!(all.verdict, Verdict::NotHeld);
     /// // What the other check saw is no reason for this verdict, so it is left out.
-    /// assert_eq!(both.evidence, ["The worker has a module of 4000 lines."]);
+    /// assert_eq!(all.evidence, ["The worker has 4000 lines."]);
+    ///
+    /// assert_eq!(Report::joined([]), None);
     /// ```
     #[must_use]
-    pub fn and(self, other: Self) -> Self {
-        let weight = |report: &Self| match report.verdict {
-            Verdict::NotHeld => 4,
-            Verdict::NoVerdict(_) => 3,
-            Verdict::FoundNoFault => 2,
-            Verdict::Held => 1,
-            Verdict::DoesNotApply => 0,
-        };
-        let (mut deciding, also) = if weight(&other) > weight(&self) {
-            (other, self)
-        } else {
-            (self, other)
-        };
-        // What the other check saw belongs with the verdict only when it
-        // reached the same one.
-        if weight(&deciding) == weight(&also) {
-            if let (Verdict::NoVerdict(reason), Verdict::NoVerdict(more)) =
-                (&mut deciding.verdict, &also.verdict)
-            {
-                *reason = [reason.as_str(), more]
-                    .iter()
-                    .filter_map(|text| sentence(text))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-            }
-            deciding.evidence.extend(also.evidence);
-            for (name, value) in also.signals {
-                let value = match deciding.signals.remove(&name) {
-                    Some(earlier) => together(earlier, value),
-                    None => Some(value),
-                };
-                deciding.signals.extend(value.map(|value| (name, value)));
-            }
-            deciding.locations.extend(also.locations);
+    pub fn joined(reports: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut reports: Vec<Self> = reports.into_iter().collect();
+        let deciding = reports.iter().map(|report| report.verdict.weight()).max()?;
+        reports.retain(|report| report.verdict.weight() == deciding);
+        if reports.len() == 1 {
+            return reports.pop();
         }
-        deciding
+        let reasons: Vec<String> = reports
+            .iter()
+            .filter_map(|report| match &report.verdict {
+                Verdict::NoVerdict(reason) => sentence(reason),
+                _ => None,
+            })
+            .collect();
+        let mut reports = reports.into_iter();
+        let mut joined = reports.next()?;
+        if let Verdict::NoVerdict(reason) = &mut joined.verdict {
+            *reason = reasons.join(" ");
+        }
+        let mut given: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for (name, value) in std::mem::take(&mut joined.signals) {
+            given.entry(name).or_default().push(value);
+        }
+        for report in reports {
+            joined.evidence.extend(report.evidence);
+            joined.locations.extend(report.locations);
+            for (name, value) in report.signals {
+                given.entry(name).or_default().push(value);
+            }
+        }
+        joined.signals = given
+            .into_iter()
+            .filter_map(|(name, values)| Some((name, together(values)?)))
+            .collect();
+        Some(joined)
     }
 
     /// What is worth reading about the verdict, as sentences.
@@ -167,21 +205,31 @@ impl Report {
     }
 }
 
-/// What two checks that gave a signal of one name counted between them. `None`
-/// when there is no such thing: of a yes and a no, or of two rates.
-fn together(one: Value, other: Value) -> Option<Value> {
-    match (one, other) {
-        (Value::Array(mut items), Value::Array(more)) => {
-            items.extend(more);
-            Some(items.into())
-        }
-        // Only how many a map holds is used, and two can hold the same name.
-        (Value::Object(entries), Value::Object(more)) => Some((entries.len() + more.len()).into()),
-        (Value::Number(one), Value::Number(other)) if one.is_u64() && other.is_u64() => {
-            Some((one.as_u64()? + other.as_u64()?).into())
-        }
-        (one, other) => (one == other).then_some(one),
+/// What all checks that gave a signal of one name counted between them. `None`
+/// when there is no such thing: of a yes and a no, of two rates, or of a number
+/// and a map. It looks at all the values at once, because what two of them come
+/// to does not say what they were.
+fn together(mut values: Vec<Value>) -> Option<Value> {
+    if values.len() == 1 {
+        return values.pop();
     }
+    if values.iter().all(Value::is_array) {
+        let lists = values.into_iter().filter_map(|value| match value {
+            Value::Array(items) => Some(items),
+            _ => None,
+        });
+        return Some(lists.flatten().collect());
+    }
+    // Only how many a map holds is used, and two can hold the same name.
+    if let Some(maps) = values.iter().map(Value::as_object).collect::<Option<Vec<_>>>() {
+        return Some(maps.iter().map(|entries| entries.len()).sum::<usize>().into());
+    }
+    if let Some(counts) = values.iter().map(Value::as_u64).collect::<Option<Vec<_>>>() {
+        let sum = counts.into_iter().try_fold(0, u64::checked_add)?;
+        return Some(sum.into());
+    }
+    let last = values.pop()?;
+    values.iter().all(|value| *value == last).then_some(last)
 }
 
 /// One run of checks.
@@ -670,6 +718,35 @@ mod tests {
         }
     }
 
+    /// The reports of one intent as one, for reports that are there.
+    fn joined(reports: Vec<Report>) -> Report {
+        Report::joined(reports).unwrap()
+    }
+
+    /// Three things in every order.
+    fn orders<T: Clone>([a, b, c]: [T; 3]) -> [[T; 3]; 6] {
+        [
+            [&a, &b, &c],
+            [&a, &c, &b],
+            [&b, &a, &c],
+            [&b, &c, &a],
+            [&c, &a, &b],
+            [&c, &b, &a],
+        ]
+        .map(|order| order.map(T::clone))
+    }
+
+    fn counted(signals: Value) -> Report {
+        Report {
+            signals: object(signals),
+            ..report(Verdict::Held)
+        }
+    }
+
+    fn told(report: &Report) -> Vec<String> {
+        measures(&report.signals).iter().map(Measure::words).collect()
+    }
+
     #[test]
     fn an_intent_with_two_checks_is_held_only_when_no_check_says_otherwise() {
         let unknown = || Verdict::NoVerdict("No parser".into());
@@ -684,40 +761,65 @@ mod tests {
             (Verdict::DoesNotApply, Verdict::Held, Verdict::Held),
             (Verdict::DoesNotApply, Verdict::DoesNotApply, Verdict::DoesNotApply),
         ] {
-            assert_eq!(report(one.clone()).and(report(other.clone())).verdict, together);
-            assert_eq!(report(other).and(report(one)).verdict, together);
+            let both = joined(vec![report(one.clone()), report(other.clone())]);
+            assert_eq!(both.verdict, together);
+            assert_eq!(joined(vec![report(other), report(one)]).verdict, together);
         }
     }
 
     #[test]
-    fn two_checks_that_agree_keep_what_both_saw_and_otherwise_the_deciding_one_is_kept() {
+    fn checks_that_agree_keep_what_each_saw_and_otherwise_only_the_deciding_ones_do() {
         let saw = |verdict, evidence: &str| Report {
             evidence: vec![evidence.into()],
+            signals: object(json!({"files": 1, "seen": [evidence]})),
+            locations: vec![at(evidence, None)],
             ..report(verdict)
         };
-        let both = saw(Verdict::NotHeld, "one").and(saw(Verdict::NotHeld, "two"));
+        let both = joined(vec![saw(Verdict::NotHeld, "one"), saw(Verdict::NotHeld, "two")]);
         assert_eq!(both.note().as_deref(), Some("one. two."));
-        let apart = saw(Verdict::Held, "fine").and(saw(Verdict::NotHeld, "broken"));
-        assert_eq!(apart.note().as_deref(), Some("broken."));
+        // Those that decide come after others, and with others between them.
+        let apart = joined(vec![
+            saw(Verdict::Held, "fine"),
+            saw(Verdict::FoundNoFault, "no fault"),
+            saw(Verdict::NotHeld, "broken"),
+            saw(Verdict::Held, "good"),
+            saw(Verdict::NotHeld, "bad"),
+        ]);
+        let expected = Report {
+            evidence: vec!["broken".into(), "bad".into()],
+            signals: object(json!({"files": 2, "seen": ["broken", "bad"]})),
+            locations: vec![at("broken", None), at("bad", None)],
+            ..report(Verdict::NotHeld)
+        };
+        assert_eq!(apart, expected);
+    }
+
+    #[test]
+    fn the_reasons_of_checks_with_no_verdict_are_all_kept_and_blank_ones_left_out() {
+        let failed = |reason: &str| report(Verdict::NoVerdict(reason.into()));
+        let all = joined(vec![
+            failed("No parser"),
+            failed(" "),
+            report(Verdict::Held),
+            failed("It stopped."),
+        ]);
+        assert_eq!(all.verdict, Verdict::NoVerdict("No parser. It stopped.".into()));
     }
 
     #[test]
     fn what_two_checks_counted_is_added_up_and_what_cannot_be_is_left_out() {
-        let counted = |signals: Value| Report {
-            signals: object(signals),
-            ..report(Verdict::Held)
-        };
-        let both = counted(json!({
-            "fakes": ["a"], "lints": {"all": 1}, "files": 12,
-            "traced": true, "typed": true, "rate": 0.5, "only_one": 3
-        }))
-        .and(counted(json!({
-            "fakes": ["a", "b"], "lints": {"all": 1, "style": 2}, "files": 30,
-            "traced": false, "typed": true, "rate": 0.25
-        })));
-        let told: Vec<String> = measures(&both.signals).iter().map(Measure::words).collect();
+        let both = joined(vec![
+            counted(json!({
+                "fakes": ["a"], "lints": {"all": 1}, "files": 12,
+                "traced": true, "typed": true, "rate": 0.5, "only_one": 3
+            })),
+            counted(json!({
+                "fakes": ["a", "b"], "lints": {"all": 1, "style": 2}, "files": 30,
+                "traced": false, "typed": true, "rate": 0.25
+            })),
+        ]);
         assert_eq!(
-            told,
+            told(&both),
             [
                 "fakes: 3",
                 "files: 42",
@@ -726,6 +828,81 @@ mod tests {
                 "typed: yes"
             ]
         );
+    }
+
+    #[test]
+    fn what_three_checks_counted_is_the_same_in_every_order() {
+        for (values, expected) in [
+            // One that differs is enough, wherever it is.
+            ([json!(true), json!(false), json!(true)], None),
+            ([json!(0.5), json!(0.25), json!(0.5)], None),
+            ([json!(true), json!(true), json!(true)], Some("it: yes")),
+            ([json!(0.5), json!(0.5), json!(0.5)], Some("it: 0.5")),
+            ([json!(1), json!(2), json!(3)], Some("it: 6")),
+            ([json!(["a"]), json!([]), json!(["a", "b"])], Some("it: 3")),
+            ([json!({"a": 1}), json!({"a": 1, "b": 2}), json!({"c": 3})], Some("it: 4")),
+            // Different kinds do not add up, whatever two of them come to.
+            ([json!({"a": 1}), json!({"b": 2}), json!(2)], None),
+            ([json!({"a": 1}), json!(1), json!(1)], None),
+            ([json!(["a"]), json!(["b"]), json!(2)], None),
+            // More than a count can hold.
+            ([json!(u64::MAX), json!(1), json!(0)], None),
+        ] {
+            for order in orders(values) {
+                let reports = order.clone().map(|value| counted(json!({"it": value})));
+                assert_eq!(told(&joined(reports.into())), Vec::from_iter(expected), "{order:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_signal_that_only_some_checks_give_is_joined_from_those() {
+        let none = json!({});
+        for (signals, expected) in [
+            ([json!({"it": true}), none.clone(), json!({"it": false})], none.clone()),
+            (
+                [
+                    json!({"it": {"a": 1}}),
+                    none.clone(),
+                    json!({"it": {"a": 1}}),
+                ],
+                json!({"it": 2}),
+            ),
+            // The only one that gives it is left as it was.
+            ([json!({"it": {"a": 1}}), none.clone(), none], json!({"it": {"a": 1}})),
+        ] {
+            for order in orders(signals) {
+                let all = joined(order.clone().map(counted).into());
+                assert_eq!(all.signals, object(expected.clone()), "{order:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn lists_and_places_follow_the_order_of_the_reports() {
+        let saw = |name: &str| Report {
+            evidence: vec![name.into()],
+            locations: vec![at(name, Some(1))],
+            ..counted(json!({"seen": [name]}))
+        };
+        let all = joined(vec![saw("b"), saw("c"), saw("a")]);
+        assert_eq!(all.evidence, ["b", "c", "a"]);
+        assert_eq!(all.signals, object(json!({"seen": ["b", "c", "a"]})));
+        assert_eq!(all.locations, ["b", "c", "a"].map(|name| at(name, Some(1))));
+    }
+
+    #[test]
+    fn a_report_alone_is_left_as_it_is() {
+        for verdict in [Verdict::Held, Verdict::NoVerdict("No parser".into())] {
+            let alone = Report {
+                evidence: vec!["one".into(), " ".into()],
+                signals: object(json!({"lints": {"all": 1}, "rate": 0.5, "profile": "x"})),
+                locations: vec![at("src/a.rs", Some(1))],
+                ..report(verdict)
+            };
+            assert_eq!(joined(vec![alone.clone()]), alone);
+        }
+        assert_eq!(Report::joined([]), None);
     }
 
     #[test]

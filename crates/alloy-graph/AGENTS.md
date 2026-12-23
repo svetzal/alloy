@@ -296,6 +296,10 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   `prov:wasDerivedFrom` links good. Name an observation with
   `commands::observation_name`, for its codebase and intent only. Do not add a
   list of earlier observations to the read model.
+- An intent can have several reports of one run, one for each check and project.
+  `Report::joined` makes one of them, and has the rules for it. Give it all of them in
+  one step. Never join them two at a time: what two signals come to does not say that
+  they differed, or that a number was a map.
 - `Standing::left_out` says which intents a run of every check leaves out. What
   a tool found is never a reason to leave an intent out.
 - A check that finds nothing wrong and cannot show that the intent is held
