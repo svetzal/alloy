@@ -354,7 +354,8 @@ pub struct ObservationView {
     pub pointer_notes: Vec<String>,
     /// True when the check code this was made with is not the check code of
     /// the atlas loaded now, or the two cannot be compared and the atlas was
-    /// read at a different commit.
+    /// read at a different commit. Never true when a person said that the intent
+    /// does not apply, because no check code stands behind that.
     pub stale: bool,
     /// True when the atlas was read at exactly what is loaded now: the same
     /// commit, with nothing waiting to be committed then or now.
@@ -649,7 +650,7 @@ pub struct Standing {
     /// The standing.
     pub kind: StandingKind,
     /// True when the observation was made with check code that is not the
-    /// check code of the atlas loaded now.
+    /// check code of the atlas loaded now, as [`ObservationView::stale`] says.
     pub stale: bool,
     /// The recorded decision.
     pub stance: Option<Decision>,
@@ -739,8 +740,8 @@ impl Standing {
     ///
     /// What a tool found with older check code needs attention, whether it was
     /// that the intent is held or that it does not apply. When a person said that
-    /// it does not apply, no check code stands behind that, and a run of every
-    /// check leaves the intent out. So it stays with what does not apply.
+    /// it does not apply, no check code stands behind that, so nothing they said is
+    /// older than the check code and the intent stays with what does not apply.
     ///
     /// ```
     /// # use alloy_graph::domain::{CodebaseView, StandingGroup};
@@ -765,9 +766,7 @@ impl Standing {
             StandingKind::Held => StandingGroup::Held,
             StandingKind::NotObserved | StandingKind::NoRecord => StandingGroup::Planned,
             StandingKind::Deferred | StandingKind::Declined => StandingGroup::SetAside,
-            StandingKind::DoesNotApply if self.stale && self.left_out().is_none() => {
-                StandingGroup::NeedsAttention
-            }
+            StandingKind::DoesNotApply if self.stale => StandingGroup::NeedsAttention,
             StandingKind::DoesNotApply => StandingGroup::DoesNotApply,
         }
     }
@@ -794,7 +793,7 @@ impl Standing {
             StandingKind::DoesNotApply => self
                 .observation
                 .as_ref()
-                .is_some_and(|observation| observation.method != Some(Method::ToolRun))
+                .is_some_and(|latest| ruled_out_by_a_person(latest.outcome, latest.method))
                 .then_some(LeftOut::DoesNotApply),
             _ => None,
         }
@@ -851,6 +850,12 @@ impl CodebaseView {
             .iter()
             .filter(|standing| standing.group() == StandingGroup::NeedsAttention)
     }
+}
+
+/// True when a person, and not a tool, said that an intent has no bearing on the
+/// codebase. No check stands behind that, and none runs to look again.
+fn ruled_out_by_a_person(outcome: Option<Outcome>, method: Option<Method>) -> bool {
+    outcome == Some(Outcome::DoesNotApply) && method != Some(Method::ToolRun)
 }
 
 fn number(model: &DomainModel, subject: &NamedNode, predicate: &NamedNode) -> Option<u64> {
@@ -1054,6 +1059,8 @@ impl DomainModel {
         });
         let intent_fingerprint = words(self, iri, &T.intent_fingerprint);
         let intent_changed = !self.made_of_what_is_asked(iri);
+        let outcome = node(&T.found).and_then(Outcome::from_node);
+        let method = node(&T.method).and_then(Method::from_node);
         let mut measures: Vec<(String, Measure)> = self
             .nodes(iri, &T.has_measure)
             .filter_map(|measure| {
@@ -1094,15 +1101,16 @@ impl DomainModel {
         findings.sort_by_key(|finding| natural_key(&finding.0));
         ObservationView {
             iri: iri.clone(),
-            outcome: node(&T.found).and_then(Outcome::from_node),
+            outcome,
             held_before: flag(self, iri, &T.held_before) == Some(true),
             when: self.observed_at(iri),
             by: node(&T.observed_by)
                 .map(|agent| self.recorded_name(agent).unwrap_or_else(|| "someone".into())),
-            method: node(&T.method).and_then(Method::from_node),
+            method,
             revision: pointer(self, iri, &T.at_revision, &T.next_after_revision),
             fingerprint: words(self, iri, &T.tree_fingerprint),
-            stale: self.check_code_differs(atlas_revision.as_ref(), atlas_fingerprint.as_deref()),
+            stale: !ruled_out_by_a_person(outcome, method)
+                && self.check_code_differs(atlas_revision.as_ref(), atlas_fingerprint.as_deref()),
             atlas_uncommitted: !atlas_matched
                 && atlas_revision.as_ref().is_some_and(|read| !read.is_clean()),
             atlas_fingerprint,

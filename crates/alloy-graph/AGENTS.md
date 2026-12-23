@@ -314,8 +314,8 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
   a tool found is never a reason to leave an intent out.
 - What a tool found with older check code needs attention (`Standing::group`), whether it
   found the intent held or found that it does not apply. The word of a person that an
-  intent does not apply stays with what does not apply, whatever the check code is now,
-  because no run looks again.
+  intent does not apply stays with what does not apply, whatever the check code is now.
+  No check code stands behind it, so `ObservationView::stale` is never true for it.
 - A check that finds nothing wrong and cannot show that the intent is held
   (`Verdict::FoundNoFault`) is recorded as "could not tell", with its measures
   and its note, like a check that gave no verdict (`Verdict::NoVerdict`). The

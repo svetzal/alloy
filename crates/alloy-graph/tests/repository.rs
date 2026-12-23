@@ -581,6 +581,10 @@ fn a_tools_word_that_an_intent_does_not_apply_needs_attention_once_the_check_cod
         assert_eq!(said.group(), StandingGroup::DoesNotApply, "{how}");
         assert_eq!(said.left_out(), Some(LeftOut::DoesNotApply), "{how}");
         assert_eq!(attention(&world), 0, "{how}");
+        assert!(!said.stale && !said.needs_recheck(), "{how}");
+        let latest = said.observation.unwrap();
+        assert!(!latest.stale, "{how}");
+        assert_eq!(latest.doubts(), [], "{how}");
     }
 }
 

@@ -694,7 +694,7 @@ Each intent has:
 | `key`, `title` | Its name |
 | `group` | `adopted_not_held`, `adopted_could_not_tell`, `adopted_not_checked`, `undecided_not_held`, `undecided_could_not_tell`, `undecided_held`, `adopted_held`, `does_not_apply` or `set_aside` |
 | `standing`, `sentence` | How it stands, in a word and in a sentence |
-| `needs_recheck` | True when it rests on older check code |
+| `needs_recheck` | True when it rests on older check code. Never true when a person said that the intent does not apply |
 | `decision` | `choice`, `by` and `on`, or `null` |
 | `expectations`, `paths` | This codebase's own terms |
 | `observation` | `found`, `by`, `at`, `revision`, `catalogue_revision`, `required`, `note`, `measures`, `findings`, `doubts` and `pointer_notes`, or `null` |
