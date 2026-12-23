@@ -2,7 +2,8 @@
 //! `smelt status` both start here, so they cannot disagree.
 use crate::{
     cli::{DEFAULT_FILE, Target},
-    files, section, words,
+    files::{self, Details},
+    section, words,
 };
 use alloy_graph::{domain::Guidance, files::FileGateway, repository::FOLDER};
 use alloy_workbench::{Common, Session, computer::Computer, key, session::NO_RECORDS};
@@ -56,6 +57,8 @@ pub struct File {
     /// Its path from the root of the codebase.
     pub shown: String,
     path: PathBuf,
+    /// The link that leads to it, when that goes with it.
+    link: Option<PathBuf>,
     /// What it holds. `None` when there is no file.
     pub before: Option<String>,
     /// What it should hold. `None` when there should be no file.
@@ -68,8 +71,31 @@ impl File {
         match &self.after {
             _ if self.before == self.after => Ok(()),
             Some(text) => files::write(files, &self.path, &self.shown, text),
-            None => files::remove(files, &self.path, &self.shown),
+            None => {
+                // The link goes first. When the file cannot be removed after that,
+                // nothing is left that leads nowhere.
+                if let Some(link) = &self.link {
+                    files::remove(files, link, &self.shown)?;
+                }
+                files::remove(
+                    files,
+                    &self.path,
+                    self.also_removed().as_deref().unwrap_or(&self.shown),
+                )
+            }
         }
+    }
+
+    /// The path of the file that is removed with the link to it, when the one that
+    /// is shown is a link and there should be no file.
+    pub fn also_removed(&self) -> Option<String> {
+        let folder = self.link.as_ref().filter(|_| self.is_removed())?.parent()?;
+        let name = self.path.strip_prefix(folder).ok()?;
+        Some(format!("{FOLDER}/{}", name.display()))
+    }
+
+    fn is_removed(&self) -> bool {
+        self.before.is_some() && self.after.is_none()
     }
 }
 
@@ -235,6 +261,7 @@ fn section_file(
         state: state(before == after, has_section, section.is_some()),
         shown: shown.to_owned(),
         path,
+        link: None,
         before,
         after,
     })
@@ -246,11 +273,14 @@ fn details_file(
     shown: String,
     text: Option<&str>,
 ) -> Result<File> {
-    let path = if files.is_folder(&root.join(FOLDER)) {
+    let Details { file: path, link } = if files.is_folder(&root.join(FOLDER)) {
         files::place_for_details(files, root)?
     } else {
         // With no records there is nothing to say and no file.
-        root.join(&shown)
+        Details {
+            file: root.join(&shown),
+            link: None,
+        }
     };
     let before = files::read(files, &path, &shown)?;
     let after = text.map(|text| section::with_endings_of(before.as_deref(), text));
@@ -258,6 +288,7 @@ fn details_file(
         state: state(before == after, before.is_some(), after.is_some()),
         shown,
         path,
+        link,
         before,
         after,
     })

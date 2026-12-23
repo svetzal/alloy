@@ -52,7 +52,11 @@ writes, exit codes and JSON. Keep it true when you change any of them.
 - **Write nothing until everything is known to be good**, and never outside the
   codebase. The details file is written and removed whole, so it never goes through a
   link that leads out of `.intent` or to a record. `place_for_details` in
-  `src/files.rs` refuses such a link, for the dry run and `status` too.
+  `src/files.rs` refuses such a link, for the dry run and `status` too. When the details
+  are removed, a link with their name goes with the file that it leads to, and the plan
+  names both.
+- **The section never goes in the folder of the records**, whatever that folder is called:
+  `.intent` can be a link. `place_for_section` compares the paths with links followed.
 - **Plan by default.** `write` writes only with `--apply`.
 - **Standard output carries the answer, standard error carries notices.**
 - **An error says what to do next.**

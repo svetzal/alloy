@@ -829,20 +829,80 @@ fn a_details_file_can_be_a_link_that_stays_in_its_folder() {
 }
 
 #[test]
-fn the_folder_of_the_records_can_be_a_link_that_stays_in_the_codebase() {
-    let linked = |target: &str| {
-        let world = World::adopting();
-        let files = &world.computer.files;
-        for (path, content) in files.contents(world.at(".intent")) {
-            if let Content::File { bytes, .. } = content {
-                files.put(Path::new(CODEBASE).join(target).join(path), bytes);
-            }
+fn a_details_file_that_is_a_link_is_taken_out_with_the_file_it_leads_to() {
+    let world = with_details_linked_to("notes.md", false);
+    world.ok(&["write", "--apply"]);
+    world.decide(FAKES, Decision::Deferred, Some("After the release."));
+
+    let plan = world.ok(&["write"]);
+    let both =
+        "remove .intent/guidance.md, a link, and .intent/notes.md, the file that it leads to";
+    assert!(plan.contains(&format!("\nWould {both}:\n")), "{plan}");
+    let report: Value = serde_json::from_str(&world.ok(&["write", "--json"])).unwrap();
+    assert_eq!(report["also_removed"], serde_json::json!([".intent/notes.md"]));
+
+    let done = world.ok(&["write", "--apply"]);
+    assert!(done.contains(&format!("\n{}.\n", both.replace("remove", "Removed"))), "{done}");
+    assert!(!world.has(DETAILS) && !world.has(".intent/notes.md"));
+    // The next run has nothing to refuse, and nothing to do.
+    assert_eq!(world.status(), up_to_date());
+    let report: Value = serde_json::from_str(&world.ok(&["write", "--json"])).unwrap();
+    assert_eq!(report["also_removed"], serde_json::json!([]));
+}
+
+#[test]
+fn a_file_behind_a_link_that_cannot_be_removed_is_named_and_the_next_run_is_not_refused() {
+    let world = with_details_linked_to("notes.md", true);
+    world.computer.files.set_writable(world.at(".intent/notes.md"), false);
+    let printed = world.run(&["write", "--apply"]);
+    assert_eq!((printed.code, printed.out.as_str()), (2, ""));
+    assert!(
+        printed.err.starts_with("error: .intent/notes.md cannot be removed: "),
+        "{}",
+        printed.err
+    );
+    assert_eq!(world.file(".intent/notes.md"), "Notes\n");
+    assert_eq!(world.status(), up_to_date());
+}
+
+/// A codebase that adopted one intent, whose folder of records is a link to this.
+fn with_records_linked_to(target: &str) -> World {
+    let world = World::adopting();
+    let files = &world.computer.files;
+    for (path, content) in files.contents(world.at(".intent")) {
+        if let Content::File { bytes, .. } = content {
+            files.put(Path::new(CODEBASE).join(target).join(path), bytes);
         }
-        files.take_out(world.at(".intent"));
-        files.put_link(world.at(".intent"), target);
-        world
-    };
-    let world = linked("kept/records");
+    }
+    files.take_out(world.at(".intent"));
+    files.put_link(world.at(".intent"), target);
+    world
+}
+
+#[test]
+fn the_section_does_not_go_in_the_folder_that_the_records_are_really_in() {
+    let world = with_records_linked_to("kept/records");
+    world.write("kept/records/notes.md", "Notes\n");
+    for path in [
+        "kept/records/notes.md",
+        "kept/records/new.md",
+        ".intent/notes.md",
+        ".intent/new.md",
+    ] {
+        for command in ["write", "status"] {
+            let error = world.refused(&[command, "--file", path]);
+            let said = format!("error: {path} is in .intent, which people and agents do not read");
+            assert!(error.starts_with(&said), "{error}");
+        }
+    }
+    // The folder around it is an ordinary one.
+    world.ok(&["write", "--file", "kept/AGENTS.md", "--apply"]);
+    assert!(world.has("kept/AGENTS.md"));
+}
+
+#[test]
+fn the_folder_of_the_records_can_be_a_link_that_stays_in_the_codebase() {
+    let world = with_records_linked_to("kept/records");
     world.ok(&["write", "--apply"]);
     assert!(world.file("kept/records/guidance.md").starts_with("# Engineering guidance\n"));
     assert_eq!(world.status(), up_to_date());
@@ -856,7 +916,7 @@ fn the_folder_of_the_records_can_be_a_link_that_stays_in_the_codebase() {
     let error = world.refused(&["write", "--apply"]);
     assert!(error.contains("is a link to a file outside .intent"), "{error}");
 
-    let error = linked("../elsewhere").refused(&["write", "--apply"]);
+    let error = with_records_linked_to("../elsewhere").refused(&["write", "--apply"]);
     assert!(
         error.starts_with("error: .intent is a link to a folder outside the codebase"),
         "{error}"

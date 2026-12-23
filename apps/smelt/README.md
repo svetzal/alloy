@@ -32,7 +32,8 @@ Run it again when you have decided something, or when the catalogue has changed.
 | `smelt completions SHELL` | Prints a completion script | No |
 
 `--file` names the file that your agents read, by its path from the root of the
-codebase. Without it, that is `AGENTS.md`. The file must be inside the codebase.
+codebase. Without it, that is `AGENTS.md`. The file must be inside the codebase, and
+not in `.intent/` or `.git/`, or in the folder that one of them is a link to.
 Give `status` the same `--file` as `write`.
 
 These options work with every command, as they do in `assay`:
@@ -106,7 +107,9 @@ Remove the link, or put a file in its place.
   another catalogue.
 
 With nothing to say any more, `smelt write --apply` takes out the section and
-removes the details file. It removes `AGENTS.md` only when nothing else is in it.
+removes the details file. When `guidance.md` is a link, it removes the link and the file
+that it leads to, and the plan names both. It removes `AGENTS.md` only when nothing else
+is in it.
 
 The same decisions and the same catalogue always give the same text. There are no
 dates and no versions in it.
@@ -144,6 +147,7 @@ that breaks a reader raises the version.
 | `not_in_catalogue` | The keys of the intents that were left out because the catalogue does not have them |
 | `files` | `path` and `state` of both files: `up_to_date`, `missing`, `out_of_date` or `not_needed`. For `write`, as they were before it |
 | `applied` | In `write` only. Whether it wrote |
+| `also_removed` | In `write` only. The files that it removed or would remove beside those in `files`: the one that `guidance.md` led to when it was a link. Mostly empty |
 | `exit_code` | In `status` only. The exit code |
 
 Errors are text on standard error in every case.

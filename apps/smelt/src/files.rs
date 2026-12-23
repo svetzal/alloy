@@ -46,7 +46,11 @@ fn place(files: &dyn FileGateway, root: &Path, path: &str) -> Result<PathBuf> {
 /// Where the section goes. The folders that other tools keep are refused.
 pub fn place_for_section(files: &dyn FileGateway, root: &Path, path: &str) -> Result<PathBuf> {
     let resolved = place(files, root, path)?;
-    let kept = [FOLDER, ".git"].into_iter().find(|kept| resolved.starts_with(root.join(kept)));
+    // One of them can be a link to a folder with another name.
+    let kept = [FOLDER, ".git"].into_iter().find(|kept| {
+        let named = root.join(kept);
+        resolved.starts_with(files.resolve(&named).unwrap_or(named))
+    });
     if let Some(kept) = kept {
         bail!("{path} is in {kept}, which people and agents do not read from. Name another file");
     }
@@ -57,12 +61,22 @@ pub fn place_for_section(files: &dyn FileGateway, root: &Path, path: &str) -> Re
     Ok(resolved)
 }
 
-/// Where the details go, links followed. The root is given in full, and the
-/// folder of the records is there.
+/// Where the details are.
+#[derive(Debug)]
+pub struct Details {
+    /// The file, with links followed.
+    pub file: PathBuf,
+    /// The link that has the name of the details, when a link does. It goes with
+    /// the file: on its own it would lead nowhere.
+    pub link: Option<PathBuf>,
+}
+
+/// Where the details go. The root is given in full, and the folder of the records
+/// is there.
 ///
 /// This file is written and removed whole, so a link may not lead to what can be
 /// somebody else's: a file outside the folder of the records, or a record.
-pub fn place_for_details(files: &dyn FileGateway, root: &Path) -> Result<PathBuf> {
+pub fn place_for_details(files: &dyn FileGateway, root: &Path) -> Result<Details> {
     let folder = files
         .resolve(&root.join(FOLDER))
         .with_context(|| format!("{FOLDER} cannot be read"))?;
@@ -73,7 +87,10 @@ pub fn place_for_details(files: &dyn FileGateway, root: &Path) -> Result<PathBuf
     }
     let named = folder.join(DETAILS);
     if !files.is_there(&named) {
-        return Ok(named);
+        return Ok(Details {
+            file: named,
+            link: None,
+        });
     }
     let resolved = files.resolve(&named).ok();
     let why = match resolved {
@@ -88,7 +105,10 @@ pub fn place_for_details(files: &dyn FileGateway, root: &Path) -> Result<PathBuf
         Some(path) if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("ttl")) => {
             "is a link to a file of records".into()
         }
-        Some(path) => return Ok(path),
+        Some(file) => {
+            let link = (file != named).then_some(named);
+            return Ok(Details { file, link });
+        }
     };
     bail!(
         "{FOLDER}/{DETAILS} {why}, and smelt writes and removes that file whole. Remove the link, or put a file in its place, and run smelt again"

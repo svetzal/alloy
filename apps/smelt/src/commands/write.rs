@@ -20,7 +20,8 @@ pub fn run(
     if apply {
         plan.write(&*computer.files())?;
     }
-    let json = plan.json("write", json!({"applied": apply}));
+    let also_removed: Vec<String> = plan.files.iter().filter_map(File::also_removed).collect();
+    let json = plan.json("write", json!({"applied": apply, "also_removed": also_removed}));
     let mut text = plan.heading();
     for file in &plan.files {
         text.push_str(&one(file, apply));
@@ -31,10 +32,13 @@ pub fn run(
 
 /// What happened to a file, or what would, with the lines that change.
 fn one(file: &File, applied: bool) -> String {
-    let shown = &file.shown;
     if file.state == State::UpToDate {
-        return format!("{shown} is up to date.\n");
+        return format!("{} is up to date.\n", file.shown);
     }
+    let shown = match file.also_removed() {
+        Some(other) => format!("{}, a link, and {other}, the file that it leads to", file.shown),
+        None => file.shown.clone(),
+    };
     let (did, would) = match (&file.before, &file.after) {
         (None, _) => ("Created", "Would create"),
         (_, None) => ("Removed", "Would remove"),
