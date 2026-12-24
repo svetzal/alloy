@@ -1,50 +1,23 @@
 //! `assay validate`: whether a catalogue can be used, for whoever edits it.
 //!
 //! What makes a catalogue sound is decided in `alloy_graph::catalogue`. This
-//! finds the catalogue and prints what was found.
-use super::Answer;
+//! prints what was found.
+use super::{Answer, editing};
 use crate::{json, words::count};
-use alloy_graph::{
-    Revision,
-    catalogue::{self, Examined, Problem, examine},
-    files::FileGateway,
-};
-use alloy_workbench::{
-    Common,
-    catalogue::{Catalogue, State},
-    computer::Computer,
-};
-use anyhow::{Context, Result, anyhow};
+use alloy_graph::catalogue::{Examined, Problem, examine};
+use alloy_workbench::{Common, computer::Computer};
+use anyhow::Result;
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// The exit code when the catalogue has problems.
 const HAS_PROBLEMS: u8 = 1;
 
-/// Look at the files on disk, because an editor wants to know before the
-/// commit. A commit is read when one is named.
+/// Look at the whole catalogue, and say what is wrong with it.
 pub fn run(common: &Common, computer: &Arc<dyn Computer>) -> Result<Answer> {
-    let files = computer.files();
-    let checkout = match &common.places.catalogue {
-        Some(named) => named.clone(),
-        None => {
-            let here = computer.current_folder().context("the current folder cannot be read")?;
-            around(&*files, &here).ok_or_else(|| {
-                anyhow!(
-                    "no catalogue is named, and this folder is not in one. Name a folder with --catalogue DIR, set ALLOY_CATALOGUE_DIR to one, or run this in a checkout of the catalogue"
-                )
-            })?
-        }
-    };
-    let state = common.catalogue_revision.clone().map_or(State::WorkingFiles, State::Commit);
-    let catalogue = Catalogue::open(&checkout, &state, computer)?;
-    catalogue.must_have_intents()?;
-    let examined = examine(&*files, &catalogue.folder)?;
-    let revision = catalogue.revision();
+    let catalogue = editing::open(common, computer)?;
+    let examined = examine(&*computer.files(), &catalogue.folder)?;
+    let (what_was_read, read) = editing::what_was_read(&catalogue);
     let code = if examined.problems.is_empty() {
         0
     } else {
@@ -53,60 +26,18 @@ pub fn run(common: &Common, computer: &Arc<dyn Computer>) -> Result<Answer> {
     let json = json::report(
         "validate",
         json!({
-            "catalogue": {
-                "folder": catalogue.checkout(),
-                "revision": revision,
-                "working_files": catalogue.is_working_files(),
-            },
+            "catalogue": read,
             "examined": counts(&examined),
             "valid": examined.problems.is_empty(),
             "problems": examined.problems,
             "exit_code": code,
         }),
     );
-    let text = format!(
-        "{}\n\n{}{}\n",
-        what_was_read(&catalogue, revision.as_ref()),
-        list(&examined.problems),
-        summary(&examined)
-    );
+    let text = format!("{what_was_read}\n\n{}{}\n", list(&examined.problems), summary(&examined));
     let notices = catalogue.left_out_notice().into_iter().collect();
     let mut answer = Answer::new(common.json, text, &json, notices);
     answer.code = code;
     Ok(answer)
-}
-
-/// The nearest catalogue around this folder. It does not look outside the
-/// repository that this folder is in.
-fn around(files: &dyn FileGateway, here: &Path) -> Option<PathBuf> {
-    for folder in here.ancestors() {
-        if catalogue::is_root(files, folder) {
-            return Some(folder.to_owned());
-        }
-        if files.kind(&folder.join(".git")).is_some() {
-            return None;
-        }
-    }
-    None
-}
-
-fn what_was_read(catalogue: &Catalogue, revision: Option<&Revision>) -> String {
-    let folder = catalogue.checkout().display();
-    match revision {
-        Some(revision) if !catalogue.is_working_files() => {
-            format!("Read commit {} of {folder}.", revision.short())
-        }
-        Some(revision) if revision.is_clean() => {
-            format!(
-                "Read the files on disk in {folder}. They are those of commit {}.",
-                revision.short()
-            )
-        }
-        Some(_) => {
-            format!("Read the files on disk in {folder}, with changes that are not committed.")
-        }
-        None => format!("Read the files on disk in {folder}."),
-    }
 }
 
 /// Every problem under its file. Files with the same problems share one list.

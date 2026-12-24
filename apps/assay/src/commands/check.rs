@@ -4,7 +4,7 @@ mod text;
 
 use super::Answer;
 use crate::{
-    checks::{self, Runner, ToJudge},
+    checks::{self, Bench, Runner, ToJudge},
     cli::CheckArgs,
     json,
     programs::Programs,
@@ -40,12 +40,14 @@ pub fn run(
     let selection = checks::select(&before.model, &projects, &args.intents)?;
     let at = computer.clock().now();
     let found = Runner {
-        catalogue: &before.catalogue.folder,
-        codebase: before.root()?,
+        bench: Bench {
+            catalogue: &before.catalogue.folder,
+            codebase: before.root()?,
+            timeout: Duration::from_secs(args.limit.timeout),
+            computer: computer.as_ref(),
+            programs,
+        },
         settings: &settings,
-        timeout: Duration::from_secs(args.timeout),
-        computer: computer.as_ref(),
-        programs,
     }
     .run(&selection.checks)?;
     let reports: Vec<Report> = found.iter().map(|found| found.report.clone()).collect();

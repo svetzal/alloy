@@ -26,8 +26,13 @@ people use it. Keep both true when you change any of them.
   is `DomainModel::held_undecided`. The command only shows them and records the decision.
 - Which intents `check` leaves out when none is named is `DomainModel::left_out`.
 - What makes a catalogue sound is for `alloy_graph::catalogue` to say. `validate`
-  finds the catalogue and prints. It reads the files on disk when no commit is
-  named, unlike every other command, because an editor asks before the commit.
+  prints. It and `calibrate` read the files on disk when no commit is named, unlike every
+  other command, because an editor asks before the commit.
+- **`calibrate` proves what a real run does.** It runs a check and reads its answer through
+  `Bench` in `src/checks/program.rs`, as `check` does. Do not read a verdict in another way
+  there. What it asks beyond a real run, such as the same answer twice, is in
+  `src/calibration/arm.rs`. The format of `expected.json` is the catalogue's, and its
+  `checks/README.md` describes it.
 - **A check is a program of the catalogue, or rules of a linter.** The library says
   which. `src/lint.rs` answers the second kind from the settings of the codebase. It
   never runs a linter and never builds the code.
@@ -44,7 +49,11 @@ people use it. Keep both true when you change any of them.
 | `src/main.rs` | The program: it passes this computer and its processes to the library |
 | `src/lib.rs` | What the library shows: `Cli`, `run` and `programs`, so that a test can run a command in memory |
 | `src/cli.rs` | Commands, options and help |
-| `src/checks.rs` | Which checks run, and what their answers mean |
+| `src/checks.rs` | Which checks run, side by side, and what was found about each intent |
+| `src/checks/program.rs` | One program that is a check: what it is given, and what its answer means |
+| `src/calibration.rs` | Which checks are tried on which fixtures, and which checks those do not prove |
+| `src/calibration/packs.rs` | The checks and the fixtures of the language packs, from the files of a catalogue |
+| `src/calibration/arm.rs` | One check on one arm: whether it answers what the fixture says, twice |
 | `src/programs.rs` | The gateway for the programs that are checks (`Programs`): what one is given, and how it ended |
 | `src/programs/memory.rs` | Programs that a test describes (`MemoryPrograms`) |
 | `src/lint.rs` | Reads the files with the settings of a linter, and hands their texts on |
@@ -53,10 +62,12 @@ people use it. Keep both true when you change any of them.
 | `src/lint/credo.rs` | The same for Credo, whose settings are Elixir code that is parsed and never run |
 | `src/process.rs` | The real gateway (`Processes`): one process, its file with settings, its time limit and its output, and the progress on a terminal |
 | `src/commands/` | One module for each command, or for a few of one kind |
+| `src/commands/editing.rs` | The catalogue that a person is editing, for `validate` and `calibrate` |
 | `src/commands/check/text.rs` | What `assay check` says to a person, from plain data |
 | `src/json.rs`, `src/words.rs` | What every command prints |
 | `tests/cli.rs` | What each command does, run in memory |
 | `tests/validate.rs` | What `assay validate` finds, in catalogues in memory |
+| `tests/calibrate.rs` | What `assay calibrate` finds, in language packs in memory |
 | `tests/program.rs` | The program itself, with real scripts, git and a disk. It runs only on purpose |
 | `tests/common/` | A person at a computer in memory (`Desk`), the small catalogue and what its scripts do |
 | `tests/fixtures/catalogue/` | A catalogue whose checks are shell scripts |
@@ -101,7 +112,7 @@ people use it. Keep both true when you change any of them.
 - **Record nothing that names a person's computer.** What a check says goes
   through `without_places`.
 - **A check runs only through `Programs`.** The gateway says how a program ended. What
-  that means, and the words for it, are in `src/checks.rs`, so that they are the same for
+  that means, and the words for it, are in `src/checks/program.rs`, so that they are the same for
   a real program and for one in memory. Files, git, the time, the home folder and the name
   of a person come from the `Computer`.
 - **No test that runs by default does I/O.** Run a command with `Desk` in

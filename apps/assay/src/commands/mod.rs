@@ -1,6 +1,8 @@
 //! One module for each command, or for a few that do the same kind of thing.
+mod calibrate;
 mod check;
 mod decide;
+mod editing;
 mod init;
 mod resolve;
 mod show;
@@ -83,6 +85,7 @@ pub fn run(cli: &Cli, computer: &Arc<dyn Computer>, programs: &dyn Programs) -> 
         Command::Init(args) => init::run(common, args, computer),
         Command::Resolve(apply) => resolve::run(common, apply.apply, computer),
         Command::Validate => validate::run(common, computer),
+        Command::Calibrate(args) => calibrate::run(common, args, computer, programs),
         Command::Completions { shell } => {
             let mut script = vec![];
             clap_complete::generate(*shell, &mut Cli::command(), "assay", &mut script);

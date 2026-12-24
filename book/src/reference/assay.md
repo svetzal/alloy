@@ -27,6 +27,7 @@ Commit the `.intent/` folder, and do not edit it by hand.
 | `assay init [--name TEXT] [--description TEXT]` | Describes the codebase and starts its records | Yes |
 | `assay resolve` | Settles checks that were made before their commit existed | Yes |
 | `assay validate` | Says whether a catalogue can be used, for people who edit one | No |
+| `assay calibrate [CHECK...]` | Says whether the checks of a catalogue find what their fixtures say, for people who write them. `--language LANGUAGE` tries one language pack | No |
 | `assay completions SHELL` | Prints a completion script | No |
 
 Name an intent by its full key, such as
@@ -49,9 +50,12 @@ These options work with every command:
 | --- | --- |
 | `--repo DIR` | The codebase. Without it, the git repository of the current folder |
 | `--catalogue DIR` | The checkout of the catalogue. `ALLOY_CATALOGUE_DIR` sets it too |
-| `--catalogue-revision REV` | The commit of the catalogue to read. Without it, `HEAD`, and for `validate` the files on disk |
-| `--working-files` | Reads the catalogue's files as they are on disk. `validate` does so anyway |
+| `--catalogue-revision REV` | The commit of the catalogue to read. Without it, `HEAD`, and for `validate` and `calibrate` the files on disk |
+| `--working-files` | Reads the catalogue's files as they are on disk. `validate` and `calibrate` do so anyway |
 | `--json` | Prints JSON |
+
+`check` and `calibrate` take `--timeout SECONDS`, which is how long one run of a check may take
+before it is stopped. Without it, that is 120.
 
 ## Exit codes
 
@@ -83,7 +87,8 @@ a verdict, so the code is 0. The report says how many intents are held, and the 
 says which.
 
 When one adopted intent gives 1 and another gives 2, the code is 1. An intent that the codebase has not adopted never changes the
-code. `validate` has [its own codes](../guide/editing-a-catalogue.md#exit-codes-of-validate). Every other command
+code. [`validate`](../guide/editing-a-catalogue.md#exit-codes-of-validate) and
+[`calibrate`](../guide/editing-a-catalogue.md#exit-codes-of-calibrate) have their own codes. Every other command
 ends with 0, or with 2 when it fails.
 
 ## Settings
@@ -181,7 +186,7 @@ known what the codebase is written in.
 its check. A piece of `evidence` has `description`, `kind`, `required`, `language`,
 `run`, `tool`, `rules`, `pack` and `runs_here`. `pack` is the language pack that the check
 is from, and `null` when it is from the record of the intent. `rules` is empty when there are none, and the
-other fields are `null` when the record does not have them. `validate` is described below. The commands that write give what changed, with `applied` and
+other fields are `null` when the record does not have them. `validate` and `calibrate` are described below. The commands that write give what changed, with `applied` and
 `files`.
 
 `adopt`, `decline` and `defer` give each intent they change in `changed`. It has the
@@ -201,5 +206,28 @@ fields of an intent, as it stands after the decision, and:
 | `valid` | True when there are no problems |
 | `problems` | Each with `file` (from the root of the catalogue), `field` (`null` when it is about the whole file), `problem` and `fix`. They are sorted by file |
 | `exit_code` | The exit code |
+
+`calibrate` gives:
+
+| Field | Holds |
+| --- | --- |
+| `catalogue` | `folder`, `revision` and `working_files` |
+| `tried` | How many `checks` were looked at, in how many language `packs` |
+| `calibrated` | True when every row is `ok` |
+| `rows` | Every row, right or wrong. The order is the same each time |
+| `exit_code` | The exit code |
+
+A row is about a check on one arm of a fixture set, about a check as a whole, or about an
+`expected.json` that cannot be read. Each has:
+
+| Field | Holds |
+| --- | --- |
+| `language` | The language pack |
+| `check`, `run` | The name of the check, and its path in the catalogue. `run` is `null` when there is no such file, and both are `null` when the row is about an `expected.json` |
+| `fixture`, `arm` | The fixture set and the arm. Both are `null` when the row is about the check as a whole |
+| `expected`, `found` | `held`, `not_held`, `no_fault`, `does_not_apply` or `no_verdict`. `expected` is `null` when the fixture does not say enough to tell. Both are `null` when nothing was to be run |
+| `identical` | True when both runs printed the same, and `null` when there were not two |
+| `ok` | True when there are no problems |
+| `problems` | What is wrong, each in a sentence |
 
 Errors are text on standard error in every case.

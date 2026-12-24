@@ -115,8 +115,9 @@ required = true
 - Entries are read one by one. One at fault is left out with a warning in
   `BuildReport::pack_warnings`, which people are shown, and everything else loads. A
   pack for a folder that `ecosystems.toml` does not declare is left out whole.
-- A catalogue needs no `packs/`. Only `pack.toml` and the records in `intents/` are read in
-  the folder of a pack.
+- A catalogue needs no `packs/`. The graph is built from `pack.toml` and the records in
+  `intents/`, and from nothing else in the folder of a pack. `assay calibrate` reads its checks
+  and its `fixtures`.
 
 ## Where a record is
 
@@ -152,5 +153,6 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 - Only what is closed in code is checked against a list: the statuses and the
   relation types. A category and a type of evidence are open.
 - An `id` can recur in another folder, because the key is what names an intent.
-- It looks at what a check is, and runs none. It does not know which linters `assay`
+- It looks at what a check is, and runs none. `assay calibrate` runs them, through the code
+  that runs and reads a check in `assay check`, so that what it proves is what a real run does. It does not know which linters `assay`
   can read, or which rules a linter has.

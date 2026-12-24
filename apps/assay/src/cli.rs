@@ -20,12 +20,13 @@ Examples:
   assay check --apply                 the same, and record it in .intent
   assay status                        how each intent stands, without running anything
   assay validate                      whether the catalogue you are editing can be used
+  assay calibrate                     whether its checks find what their fixtures say
   assay adopt prefer-fakes --apply    decide that this codebase adopts an intent
   assay adopt --all                   see every intent for this codebase that you could adopt
 
 Exit codes:
   0  done; for check, no adopted intent was found not held, and each check of one gave a verdict
-  1  check found an adopted intent that is not held, or validate found a problem
+  1  check found an adopted intent that is not held, or validate or calibrate found a problem
   2  the check of an adopted intent gave no verdict, or the command failed"
 )]
 pub struct Cli {
@@ -41,6 +42,19 @@ pub struct Apply {
     /// Write the change to the .intent folder. Without it, only show the plan
     #[arg(long)]
     pub apply: bool,
+}
+
+/// The option of every command that runs checks.
+#[derive(Debug, Clone, Copy, Args)]
+pub struct Limit {
+    /// How long one check may take before it is stopped
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 120,
+        value_parser = clap::value_parser!(u64).range(1..)
+    )]
+    pub timeout: u64,
 }
 
 /// The commands.
@@ -138,6 +152,17 @@ Exit codes:
   1  it has problems
   2  it could not be looked at, such as when there is no catalogue")]
     Validate,
+    /// Say whether the checks of a catalogue find what their fixtures say
+    ///
+    /// This is for people who write checks. It takes each executable file directly in
+    /// packs/LANGUAGE/checks, and runs it as a real run does on each arm that an
+    /// expected.json in packs/LANGUAGE/fixtures names for it. It runs twice, and has to
+    /// print the same both times. Each check needs an arm that it accepts and one that it
+    /// refutes. It needs no codebase and writes nothing to the catalogue.
+    ///
+    /// Like validate, it reads the files on disk, committed or not, unless you name a
+    /// commit with --catalogue-revision.
+    Calibrate(CalibrateArgs),
     /// Print the completion script of a shell
     #[command(after_help = "Examples:
   assay completions zsh > ~/.zfunc/_assay
@@ -189,16 +214,36 @@ pub struct CheckArgs {
     /// The intents to check: full keys, or last parts that no other intent has
     #[arg(value_name = "INTENT")]
     pub intents: Vec<String>,
-    /// How long one check may take before it is stopped
-    #[arg(
-        long,
-        value_name = "SECONDS",
-        default_value_t = 120,
-        value_parser = clap::value_parser!(u64).range(1..)
-    )]
-    pub timeout: u64,
+    #[command(flatten)]
+    pub limit: Limit,
     #[command(flatten)]
     pub apply: Apply,
+}
+
+/// What `assay calibrate` is given.
+#[derive(Debug, Args)]
+#[command(after_help = "Examples:
+  assay calibrate
+  assay calibrate --language rust
+  assay calibrate rust/test-observable-behavior
+  assay calibrate --json | jq '.rows[] | select(.ok | not)'
+
+The report has only what is wrong, and a count. Add --json to see every row.
+
+Exit codes:
+  0  every check finds what its fixtures say
+  1  one does not, or its fixtures do not prove it
+  2  they could not be tried, such as when there is no catalogue")]
+pub struct CalibrateArgs {
+    /// The checks to try: the names of their files without the extension, or
+    /// LANGUAGE/NAME [default: all]
+    #[arg(value_name = "CHECK")]
+    pub checks: Vec<String>,
+    /// A language pack to try, by its folder in packs. Give it once for each
+    #[arg(long = "language", value_name = "LANGUAGE")]
+    pub languages: Vec<String>,
+    #[command(flatten)]
+    pub limit: Limit,
 }
 
 /// What `assay adopt` is given.

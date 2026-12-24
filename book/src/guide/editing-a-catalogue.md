@@ -2,7 +2,8 @@
 
 A catalogue is a git repository of files that people write: one for each intent, and the
 checks that go with them. Edit them by hand or in [the desktop app](desktop-app.md), let
-`assay validate` look at them, and commit.
+`assay validate` look at them, and commit. When you write a check, `assay calibrate`
+[proves it](#prove-the-checks).
 
 ## See whether it can be used
 
@@ -94,6 +95,96 @@ that is reported, and what depends on it is not.
 | 1 | It has problems |
 | 2 | It could not be looked at: there is no catalogue, it has no records, or a folder cannot be read |
 
+## Prove the checks
+
+A check that cannot fail measures nothing. So each check of a language pack comes with code
+that it accepts and code that it refutes. `assay calibrate` runs every check on that code and
+says which checks do not find what they have to:
+
+```bash
+cd ~/guidelines
+assay calibrate                                 # every check
+assay calibrate --language rust                 # those of one pack
+assay calibrate rust/test-observable-behavior   # one check, while you write it
+```
+
+It reads the files on disk and finds the catalogue as `validate` does. It writes nothing to
+the catalogue. The checks run side by side, as they do in `assay check`, and need only what
+they need there: the toolchain of their own language.
+
+```text
+Read the files on disk in /work/guidelines, with changes that are not committed.
+
+rust/test-observable-behavior
+  small/fail
+    followed: expected false, and it printed null.
+
+To try one check again, name it, such as: assay calibrate rust/test-observable-behavior
+To see every row, with what was expected and found, add --json.
+
+Something is wrong in 1 of 57 rows. Tried 11 checks of 1 language pack.
+```
+
+### Write a fixture set
+
+A check is an executable file directly in `packs/<language>/checks/`. A fixture set is a
+folder in `packs/<language>/fixtures/` with an `expected.json`. Each arm of the set is a
+folder beside that file, with a small codebase in it:
+
+```text
+packs/rust/checks/test-observable-behavior.sh
+packs/rust/fixtures/small/expected.json
+packs/rust/fixtures/small/pass/src/lib.rs
+packs/rust/fixtures/small/fail/src/lib.rs
+```
+
+`expected.json` names each check by its file name without the extension, and says what it
+has to answer for each arm:
+
+```json
+{
+  "check_config": { "package": "rates" },
+  "validators": {
+    "test-observable-behavior": {
+      "pass": { "applicable": true, "followed": null },
+      "fail": { "applicable": true, "followed": false },
+      "undecided": { "unchecked": "This check needs to know the package: set package." }
+    }
+  }
+}
+```
+
+- `check_config` is optional. Every check of the set gets it as its settings, in place of a
+  table in `assay.toml`.
+- Only the fields that an arm names are compared, and each has to be equal. A field that the
+  check leaves out is not `null`.
+- `unchecked` is for an arm that the check has to refuse. The check then ends with an exit code
+  other than 0, this text is exactly the first line on standard error, and nothing is on
+  standard output.
+
+### What is wrong
+
+- The check does not answer what the arm says, or gives no verdict where one is expected.
+- It does not print the same when it runs a second time on the same arm.
+- It answers `"followed": null` without `"locations": []` or without `evidence`, or with an item
+  in `to_judge` that has no text or no location. Or it has `to_judge` in another verdict.
+- A check has no fixtures, or no arm that it accepts (`true` or `null`), or no arm that it
+  refutes (`false`).
+- `expected.json` names a check that the pack does not have or an arm that has no folder, or
+  it cannot be read. Whether the checks of that pack have the arms that they need is then
+  not looked at until you correct the file.
+
+A check runs here as in `assay check`: in the root of the catalogue, with the same time limit,
+and its answer is read by the same rules.
+
+### Exit codes of `calibrate`
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every check finds what its fixtures say |
+| 1 | Something is wrong |
+| 2 | The checks could not be tried: there is no catalogue, a folder cannot be read, or nothing has a name that you gave |
+
 ## Claims that stand on their own
 
 A record gives its threat, expectation and tradeoff in its own words, or names a
@@ -157,8 +248,8 @@ without `language`. Several entries can be for one intent. They are put together
 checks of one intent. An intent in the folder of an ecosystem keeps its checks in its own
 record.
 
-The folder of a pack can also hold the records of its language, their checks and the samples
-that the checks are tried on:
+The folder of a pack can also hold the records of its language, their checks and the
+[fixtures](#prove-the-checks) that the checks are tried on:
 
 ```text
 packs/rust/pack.toml

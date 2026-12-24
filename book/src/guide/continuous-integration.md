@@ -38,6 +38,10 @@ catalogue stops your build.
 ```yaml
 - uses: actions/checkout@v5
 - run: assay validate --catalogue .
+- run: assay calibrate --catalogue .
 ```
 
-Install `assay` before this step, as [here](../getting-started/installation.md).
+The second command [tries the checks](editing-a-catalogue.md#prove-the-checks) of the language
+packs, so it needs the toolchains that they need. Give it `--language` to try one pack in a job.
+
+Install `assay` before these steps, as [here](../getting-started/installation.md).

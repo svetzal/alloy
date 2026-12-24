@@ -5,42 +5,35 @@
 //!
 //! A program is run from the root of the catalogue as
 //! `<run> --workspace <folder> --config <json file>`, once for each project of the
-//! codebase that its language starts in. [`Programs`] runs it. It answers with one
-//! JSON document on standard output and the exit code 0. Anything else means that it
-//! gave no verdict, and the first line on standard error is why.
-//!
-//! The places it names are relative to the folder it was given. They are
-//! reported relative to the root of the codebase.
-use crate::{
-    lint::Linters,
-    programs::{Ending, OUTPUT_KEPT, Order, Programs, Ran},
-};
+//! codebase that its language starts in. [`program`] says what it is given, and what
+//! its answer means.
+use crate::{lint::Linters, programs::Programs};
 use alloy_graph::{
     DomainModel,
     catalogue::check_program,
     domain::{
         Decision, LeftOut, NamedCheck,
-        check::{Location, Report, Verdict, WHERE},
+        check::{Report, Verdict},
     },
     ecosystems::Project,
     files::FileGateway,
     model::NamedNode,
 };
-use alloy_workbench::{Names, Settings, computer::Computer, key};
+use alloy_workbench::{Names, Settings, key};
 use anyhow::{Result, bail};
-use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
     mem::discriminant,
-    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
-    time::Duration,
 };
+
+mod program;
+
+pub use program::{Answered, Bench, Program, Read, ToJudge};
 
 /// How a check finds its answer.
 #[derive(Debug, Clone)]
@@ -167,58 +160,12 @@ pub fn select(model: &DomainModel, projects: &[Project], named: &[String]) -> Re
     Ok(selection)
 }
 
-/// Where checks run, and for how long.
+/// Runs the checks of a codebase.
 pub struct Runner<'a> {
-    /// The root of the catalogue, in full.
-    pub catalogue: &'a Path,
-    /// The root of the codebase, in full.
-    pub codebase: &'a Path,
+    /// Where the checks that are programs run, and for how long.
+    pub bench: Bench<'a>,
     /// What only a person can say.
     pub settings: &'a Settings,
-    /// How long one check may take.
-    pub timeout: Duration,
-    /// The computer that the catalogue and the codebase are on.
-    pub computer: &'a dyn Computer,
-    /// What runs the checks that are programs.
-    pub programs: &'a dyn Programs,
-}
-
-/// Something in the code that is no fault, and that only a person can settle.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ToJudge {
-    /// What there is to judge.
-    pub text: String,
-    /// Where it is.
-    #[serde(default)]
-    pub locations: Vec<Location>,
-}
-
-/// What one check answered.
-#[derive(Debug, PartialEq)]
-pub struct Answered {
-    /// What it decided.
-    pub verdict: Verdict,
-    /// What it saw, in sentences.
-    pub evidence: Vec<String>,
-    /// The facts behind the verdict, by name.
-    pub signals: Map<String, Value>,
-    /// Where it saw them, from the root of the codebase.
-    pub locations: Vec<Location>,
-    /// What it leaves to a person.
-    pub to_judge: Vec<ToJudge>,
-}
-
-impl Answered {
-    /// A verdict with nothing more to say.
-    pub fn of(verdict: Verdict) -> Self {
-        Self {
-            verdict,
-            evidence: vec![],
-            signals: Map::new(),
-            locations: vec![],
-            to_judge: vec![],
-        }
-    }
 }
 
 /// What a run found about one intent: the report to record, and what is shown
@@ -248,46 +195,6 @@ impl Found {
         let (reports, to_judge): (Vec<_>, Vec<_>) =
             all.into_iter().map(|found| (found.report, found.to_judge)).unzip();
         Some(Self::new(Report::joined(reports)?, to_judge.concat()))
-    }
-}
-
-/// What a check prints.
-#[derive(Debug, Deserialize)]
-struct Answer {
-    applicable: bool,
-    /// `None` when the check left it out. `Some(None)` when the check says that
-    /// it found nothing wrong and cannot show that the intent is held.
-    #[serde(default, deserialize_with = "stated")]
-    followed: Option<Option<bool>>,
-    #[serde(default)]
-    signals: Map<String, Value>,
-    #[serde(default)]
-    evidence: Vec<String>,
-    #[serde(default)]
-    locations: Vec<Location>,
-    #[serde(default)]
-    to_judge: Vec<ToJudge>,
-}
-
-fn stated<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<bool>>, D::Error> {
-    Option::deserialize(value).map(Some)
-}
-
-impl Answer {
-    /// What the check decided, or what is wrong with its answer.
-    fn verdict(&self) -> Result<Verdict, String> {
-        Ok(match (self.applicable, self.followed) {
-            (false, _) => Verdict::DoesNotApply,
-            (true, Some(Some(true))) => Verdict::Held,
-            (true, Some(Some(false))) => Verdict::NotHeld,
-            (true, Some(None)) if self.evidence.iter().all(|text| text.trim().is_empty()) => {
-                return Err("The check could not tell, and did not say why".into());
-            }
-            (true, Some(None)) => Verdict::FoundNoFault,
-            (true, None) => {
-                return Err("The check did not say whether the code holds the intent".into());
-            }
-        })
     }
 }
 
@@ -349,72 +256,66 @@ fn by_intent(checks: &[Check], found: Vec<Found>) -> Vec<Found> {
         .collect()
 }
 
-/// Make the places in an answer relative to the root of the codebase. They are
-/// the paths of its locations and of what it leaves to judge, and the `where`
-/// of its signal items, which are read as places. A path inside a sentence is
-/// left as it is.
-fn place_from_root(answer: &mut Value, workspace: &Path, codebase: &Path) {
-    let of_list = |list: &mut Value, field: &str| {
-        for item in list.as_array_mut().into_iter().flatten() {
-            if let Some(Value::String(place)) = item.get_mut(field)
-                && let Ok(inside) = workspace.join(&*place).strip_prefix(codebase)
-            {
-                *place = inside.to_string_lossy().into_owned();
-            }
+/// Do a piece of work for each of these side by side, one for each processor at a time,
+/// and give what came of it in their order. A person who waits is shown how many have
+/// finished.
+pub fn side_by_side<T: Sync, R: Send>(
+    items: &[T],
+    programs: &dyn Programs,
+    work: impl Fn(&T) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+    let (next, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let done = Mutex::new(vec![]);
+    let workers = thread::available_parallelism().map_or(1, usize::from).min(items.len());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        break;
+                    };
+                    let one = work(item);
+                    if let Ok(mut done) = done.lock() {
+                        done.push((index, one));
+                    }
+                    let finished = finished.fetch_add(1, Ordering::Relaxed) + 1;
+                    programs.show_progress(finished, items.len());
+                }
+            });
         }
-    };
-    if let Some(locations) = answer.get_mut("locations") {
-        of_list(locations, "path");
-    }
-    let to_judge = answer.get_mut("to_judge").and_then(Value::as_array_mut);
-    for locations in to_judge.into_iter().flatten().filter_map(|item| item.get_mut("locations")) {
-        of_list(locations, "path");
-    }
-    let signals = answer.get_mut("signals").and_then(Value::as_object_mut);
-    for signal in signals.into_iter().flat_map(Map::values_mut) {
-        of_list(signal, WHERE);
-    }
+    });
+    programs.clear_progress();
+    let mut done = done.into_inner().map_err(|_| anyhow::anyhow!("a check could not be run"))?;
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, one)| one).collect()
 }
 
 impl Runner<'_> {
     /// Run checks side by side, and give what was found about each intent in the
-    /// order of the checks. A person who waits is shown how many have finished.
+    /// order of the checks.
     pub fn run(&self, checks: &[Check]) -> Result<Vec<Found>> {
-        let files = self.computer.files();
-        let linters = Linters::of(self.codebase, &*files);
-        let (next, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let found = Mutex::new(vec![]);
-        let workers = thread::available_parallelism().map_or(1, usize::from).min(checks.len());
-        thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| {
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(check) = checks.get(index) else {
-                            break;
-                        };
-                        let one = self.one(check, &*files, &linters);
-                        if let Ok(mut found) = found.lock() {
-                            found.push((index, one));
-                        }
-                        let finished = finished.fetch_add(1, Ordering::Relaxed) + 1;
-                        self.programs.show_progress(finished, checks.len());
-                    }
-                });
-            }
-        });
-        self.programs.clear_progress();
-        let mut found =
-            found.into_inner().map_err(|_| anyhow::anyhow!("a check could not be run"))?;
-        found.sort_by_key(|(index, _)| *index);
-        let found: Result<Vec<Found>> = found.into_iter().map(|(_, one)| one).collect();
-        Ok(by_intent(checks, found?))
+        let files = self.bench.computer.files();
+        let linters = Linters::of(self.bench.codebase, &*files);
+        let found =
+            side_by_side(checks, self.bench.programs, |check| self.one(check, &*files, &linters))?;
+        Ok(by_intent(checks, found))
     }
 
     fn one(&self, check: &Check, files: &dyn FileGateway, linters: &Linters) -> Result<Found> {
         let answered = match &check.how {
-            How::Program(run) => match check_program(files, self.catalogue, run) {
-                Ok(program) => self.answer(check, run, &program)?,
+            How::Program(run) => match check_program(files, self.bench.catalogue, run) {
+                Ok(file) => {
+                    let intent = key(&check.intent);
+                    let program = Program {
+                        run,
+                        file: &file,
+                        intent: Some(&intent),
+                        project: &check.project,
+                    };
+                    let ran = self.bench.start(&program, self.settings.of(&check.intent))?;
+                    self.bench.read(&program, &ran).map(|read| read.answered)
+                }
                 Err(reason) => Err(reason),
             },
             How::Lint { tool, rules } => linters.look(tool, rules, &check.project),
@@ -431,202 +332,12 @@ impl Runner<'_> {
         };
         Ok(Found::new(report, answered.to_judge))
     }
-
-    /// Run a program that is a check and read its answer. It is an error when it
-    /// cannot be given its settings.
-    fn answer(&self, check: &Check, run: &str, program: &Path) -> Result<Result<Answered, String>> {
-        let project = self.folder(&check.project);
-        let Ran {
-            ending,
-            settings_file,
-        } = self.programs.run(&Order {
-            program,
-            project: &project,
-            settings: &Value::Object(self.settings.of(&check.intent)).to_string(),
-            catalogue: self.catalogue,
-            time_limit: self.timeout,
-        })?;
-        let plain = |text: &str| self.without_places(text, &check.project, &settings_file);
-        Ok(self.read(check, run, ending, &plain))
-    }
-
-    /// The answer in what a program printed, or why there is none. `plain` takes the
-    /// places of this computer out of a text.
-    fn read(
-        &self,
-        check: &Check,
-        run: &str,
-        ending: Ending,
-        plain: &impl Fn(&str) -> String,
-    ) -> Result<Answered, String> {
-        let (code, output, errors) = match ending {
-            Ending::Exited {
-                code,
-                output,
-                errors,
-            } => (code, output, errors),
-            Ending::Stopped => {
-                return Err(format!(
-                    "The check took longer than {} and was stopped",
-                    match self.timeout.as_secs() {
-                        1 => "1 second".into(),
-                        seconds => format!("{seconds} seconds"),
-                    }
-                ));
-            }
-            Ending::NotStarted(error) => {
-                return Err(plain(&format!("The check {run} could not be started: {error}")));
-            }
-        };
-        if code != Some(0) {
-            return Err(reason(&errors, &key(&check.intent)).map_or_else(
-                || match code {
-                    Some(code) => {
-                        format!("The check ended with exit code {code} and gave no reason")
-                    }
-                    None => "The check was ended by a signal and gave no reason".into(),
-                },
-                |reason| plain(&reason),
-            ));
-        }
-        let Some(output) = output else {
-            return Err(format!("The check printed more than {} MB", OUTPUT_KEPT / 1024 / 1024));
-        };
-        let garbage =
-            |error: serde_json::Error| format!("The check did not print a verdict: {error}");
-        let mut answer: Value = serde_json::from_slice(&output).map_err(garbage)?;
-        place_from_root(&mut answer, &self.folder(&check.project), self.codebase);
-        every_text(&mut answer, plain);
-        let answer: Answer = serde_json::from_value(answer).map_err(garbage)?;
-        Ok(Answered {
-            verdict: answer.verdict()?,
-            evidence: answer.evidence,
-            signals: answer.signals,
-            locations: answer.locations,
-            to_judge: answer.to_judge,
-        })
-    }
-
-    /// The folder of a project, in full.
-    fn folder(&self, project: &Project) -> PathBuf {
-        // Joining an empty path would add a separator at the end.
-        self.codebase.iter().chain(&project.folder).collect()
-    }
-
-    /// Text without the full paths of this computer. What a check says is
-    /// recorded in a repository that others read. A path inside the project is
-    /// then relative to it, like the others in what the check says.
-    fn without_places(&self, text: &str, project: &Project, settings: &Path) -> String {
-        let mut text = text.replace(&*settings.to_string_lossy(), "the settings");
-        let folder = if project.is_root() {
-            "the codebase".into()
-        } else {
-            project.place()
-        };
-        for (place, words) in [
-            (&*self.folder(project), &*folder),
-            (self.codebase, "the codebase"),
-            (self.catalogue, "the catalogue"),
-        ] {
-            let place = place.to_string_lossy();
-            text = text
-                .replace(&format!("{place}{}", std::path::MAIN_SEPARATOR), "")
-                .replace(&*place, words);
-        }
-        match self.computer.home_folder() {
-            Some(home) if home.as_os_str().len() > 1 => text.replace(&*home.to_string_lossy(), "~"),
-            _ => text,
-        }
-    }
-}
-
-fn every_text(value: &mut Value, change: &impl Fn(&str) -> String) {
-    match value {
-        Value::String(text) => *text = change(text),
-        Value::Array(items) => items.iter_mut().for_each(|item| every_text(item, change)),
-        Value::Object(fields) => fields.values_mut().for_each(|field| every_text(field, change)),
-        _ => {}
-    }
-}
-
-/// The reason a check gave on standard error, without the key of the intent in
-/// front of it. The first line holds it, unless a program in Python stopped
-/// with an error it did not handle: then the last line does.
-fn reason(errors: &str, key: &str) -> Option<String> {
-    let mut lines = errors.lines().map(str::trim).filter(|line| !line.is_empty());
-    let first = lines.next()?;
-    let line = if first.starts_with("Traceback ") {
-        lines.next_back().unwrap_or(first)
-    } else {
-        first
-    };
-    Some(
-        line.strip_prefix(key)
-            .and_then(|line| line.strip_prefix(':'))
-            .unwrap_or(line)
-            .trim()
-            .to_owned(),
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_null_verdict_needs_a_sentence_and_one_left_out_is_not_null() {
-        let verdict = |answer: &str| serde_json::from_str::<Answer>(answer).unwrap().verdict();
-        for (answer, expected) in [
-            (r#"{"applicable": true, "followed": true}"#, Ok(Verdict::Held)),
-            (r#"{"applicable": true, "followed": false}"#, Ok(Verdict::NotHeld)),
-            (
-                r#"{"applicable": true, "followed": null, "evidence": ["No fault"]}"#,
-                Ok(Verdict::FoundNoFault),
-            ),
-            (r#"{"applicable": false, "followed": null}"#, Ok(Verdict::DoesNotApply)),
-            (
-                r#"{"applicable": true, "followed": null, "evidence": [" "]}"#,
-                Err("The check could not tell, and did not say why".to_owned()),
-            ),
-            (
-                r#"{"applicable": true, "evidence": ["No fault"]}"#,
-                Err("The check did not say whether the code holds the intent".to_owned()),
-            ),
-        ] {
-            assert_eq!(verdict(answer), expected, "{answer}");
-        }
-    }
-
-    #[test]
-    fn places_to_judge_are_told_from_the_root_of_the_codebase() {
-        let mut answer = serde_json::json!({
-            "to_judge": [
-                {"text": "See src/a.rs", "locations": [
-                    {"path": "src/a.rs", "line": 3},
-                    {"path": "/code/apps/price/src/b.rs"},
-                ]},
-                {"text": "No place"},
-            ],
-        });
-        place_from_root(&mut answer, Path::new("/code/apps/price"), Path::new("/code"));
-        assert_eq!(
-            answer["to_judge"],
-            serde_json::json!([
-                {"text": "See src/a.rs", "locations": [
-                    {"path": "apps/price/src/a.rs", "line": 3},
-                    {"path": "apps/price/src/b.rs"},
-                ]},
-                {"text": "No place"},
-            ])
-        );
-    }
-
-    #[test]
-    fn an_answer_need_not_leave_anything_to_judge() {
-        let answer: Answer =
-            serde_json::from_str(r#"{"applicable": true, "followed": null}"#).unwrap();
-        assert_eq!(answer.to_judge, []);
-    }
+    use serde_json::Value;
 
     fn project(folder: &str) -> Project {
         Project {
@@ -765,20 +476,5 @@ mod tests {
         );
         // With no other reason, the project is still told.
         assert_eq!(verdict(vec![("a", "api", failed(""))]), Verdict::NoVerdict("In api: ".into()));
-    }
-
-    #[test]
-    fn a_reason_is_the_first_line_without_the_key() {
-        for (errors, expected) in [
-            ("a/b: KeyError: 'pattern'\nmore", Some("KeyError: 'pattern'")),
-            ("\n  no compiler \n", Some("no compiler")),
-            (
-                "Traceback (most recent call last):\n  File \"x.py\"\nValueError: bad\n",
-                Some("ValueError: bad"),
-            ),
-            ("", None),
-        ] {
-            assert_eq!(reason(errors, "a/b").as_deref(), expected, "{errors}");
-        }
     }
 }

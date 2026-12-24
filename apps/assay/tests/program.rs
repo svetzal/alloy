@@ -502,3 +502,51 @@ bad = 'b'
     assert_eq!(validate(&["--catalogue-revision", "HEAD"]), (Some(1), vec![record.to_owned()]));
     assert!(!catalogue.join("checks/ran").exists());
 }
+
+#[test]
+#[ignore = "integration: the program, processes and the file system"]
+fn the_checks_of_a_pack_are_tried_on_its_fixtures_as_processes() {
+    let folder = tempfile::tempdir().unwrap();
+    let catalogue = folder.path().join("catalogue");
+    write(&catalogue.join("intents/team/general.toml"), "");
+    // It reads the arm and its settings, and names the file of the settings, which is
+    // another one for each run.
+    let check = catalogue.join("packs/rust/checks/plain.sh");
+    let script = r#"#!/bin/sh
+grep -q '"wanted":true' "$4" || { echo "Set wanted." >&2; exit 1; }
+if [ -e "$2/fault" ]; then followed=false; else followed=null; fi
+printf '{"applicable": true, "followed": %s, "evidence": ["Read %s"], "locations": []}' "$followed" "$4"
+"#;
+    write(&check, script);
+    let sets = catalogue.join("packs/rust/fixtures");
+    write(&sets.join("small/pass/main.rs"), "");
+    write(&sets.join("small/fail/fault"), "");
+    write(
+        &sets.join("small/expected.json"),
+        r#"{"check_config": {"wanted": true}, "validators": {"plain": {
+            "pass": {"applicable": true, "followed": null},
+            "fail": {"applicable": true, "followed": false}}}}"#,
+    );
+    write(&sets.join("unset/none/main.rs"), "");
+    write(
+        &sets.join("unset/expected.json"),
+        r#"{"validators": {"plain": {"none": {"unchecked": "Set wanted."}}}}"#,
+    );
+    let calibrate = || {
+        let output = isolated(env!("CARGO_BIN_EXE_assay"))
+            .current_dir(&catalogue)
+            .args(["calibrate", "--json"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {}", said(&output.stderr)));
+        let rows = report["rows"].as_array().unwrap().iter();
+        let ok: Vec<bool> = rows.map(|row| row["ok"].as_bool().unwrap()).collect();
+        (output.status.code(), ok)
+    };
+    assert_eq!(calibrate(), (Some(0), vec![true, true, true]));
+    // The number of its process is another one for each run.
+    let changing = script.replace("\"$followed\" \"$4\"", "\"$followed\" \"$$\"");
+    write(&check, &changing);
+    assert_eq!(calibrate(), (Some(1), vec![false, false, true]));
+}

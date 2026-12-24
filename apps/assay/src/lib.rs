@@ -8,6 +8,7 @@
 //! This is a library so that a test can run a command on a computer in memory. It has
 //! a command line, [`Cli`], and [`run`], which runs one, with what runs the
 //! [`programs`] that are checks.
+mod calibration;
 mod checks;
 mod cli;
 mod commands;
