@@ -9,7 +9,7 @@ use crate::{
     statement::Statement,
     vocab::{self, Kind},
 };
-use oxigraph::model::{GraphName, NamedNode, Term};
+use oxigraph::model::{GraphName, NamedNode, NamedOrBlankNode, Term};
 use std::collections::{HashMap, HashSet};
 
 /// The edits of a draft, by what holds what they are about.
@@ -32,6 +32,7 @@ enum Home {
 /// What a draft and the files that were read say about where things belong.
 struct Places<'a> {
     store: &'a GraphStore,
+    draft: &'a Draft,
     /// The file that each graph of the catalogue comes from.
     files: HashMap<NamedNode, CatalogueFile>,
     /// The subjects that can only be the codebase's.
@@ -71,11 +72,36 @@ impl Places<'_> {
     fn claim_file(&self, statement: &Statement) -> Option<CatalogueFile> {
         let kept = [&T.wording_at_merge, &T.reworded_as].contains(&&statement.predicate);
         let claim = if kept {
-            self.replacements.get(&statement.subject)?
+            self.replacements
+                .get(&statement.subject)
+                .cloned()
+                .or_else(|| self.still_replaces(&statement.subject))?
         } else {
-            &statement.subject
+            statement.subject.clone()
         };
-        vocab::shared_claim_key(claim).map(CatalogueFile::Claim)
+        vocab::shared_claim_key(&claim).map(CatalogueFile::Claim)
+    }
+
+    /// The claim that takes the place of an old one in the files, unless the
+    /// draft takes that link out. An intent that leaves a claim and takes it
+    /// again in one save has new old words, and the draft says nothing of the
+    /// link, which is the same as before.
+    fn still_replaces(&self, old: &NamedNode) -> Option<NamedNode> {
+        self.store
+            .store
+            .quads_for_pattern(None, Some((&T.replaces).into()), Some(old.into()), None)
+            .filter_map(Result::ok)
+            .filter_map(|quad| match quad.subject {
+                NamedOrBlankNode::NamedNode(claim) => Some(claim),
+                NamedOrBlankNode::BlankNode(_) => None,
+            })
+            .find(|claim| {
+                !self.draft.removes().iter().any(|gone| {
+                    gone.subject == *claim
+                        && gone.predicate == T.replaces
+                        && gone.object == Term::from(old.clone())
+                })
+            })
     }
 
     /// The record that says something about a subject, or that the draft
@@ -114,6 +140,7 @@ impl GraphStore {
         catalogue_files::refuse_packs(draft)?;
         let places = Places {
             store: self,
+            draft,
             files: self.files_by_graph(),
             of_codebase: subjects_of_codebase(draft),
             new_keys: catalogue_files::new_keys(draft),

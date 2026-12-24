@@ -673,6 +673,27 @@ fn what_a_person_wrote_in_a_claim_file_stays() {
 }
 
 #[test]
+fn an_intent_that_leaves_a_claim_and_takes_it_again_has_one_entry_with_its_last_words() {
+    let mut desk = Desk::new();
+    desk.save(&[uses(GENERAL, PURPOSE)]);
+    let back = Command::UseOwnWords {
+        intent: intent(GENERAL),
+        kind: ClaimKind::Threat,
+        text: "Tangled.".into(),
+    };
+    assert_eq!(
+        desk.save(&[back, uses(GENERAL, PURPOSE)]),
+        [lines(
+            "claims/comprehension/purpose.toml",
+            &[
+                "-was = \"Logic tangled with effects is slow and fragile to test.\"",
+                "+was = \"Tangled.\"",
+            ]
+        )]
+    );
+}
+
+#[test]
 fn an_intent_that_uses_a_claim_leaves_its_old_words_there_and_gets_them_back() {
     let mut desk = Desk::new();
     let claim_file = "claims/comprehension/purpose.toml";
