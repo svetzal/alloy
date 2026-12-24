@@ -6,7 +6,7 @@
 //! catalogue can write a name with `-` or with `_`, and so can a manifest.
 //!
 //! Everything here works on texts.
-use super::{File, LIMITS, cannot_be_used, commands, few, listed, shown};
+use super::{File, LIMITS, cannot_be_used, commands, few, line_at, listed, shown};
 use crate::checks::{Answered, ToJudge};
 use alloy_graph::domain::check::{Location, Verdict, WHERE};
 use serde::Deserialize;
@@ -187,8 +187,7 @@ impl<'a> Read<'a> {
 
     /// The line on which the level of a setting is.
     fn line(&self, setting: &Spanned<Setting>) -> u64 {
-        let before = self.text.get(..setting.span().start).unwrap_or_default();
-        before.matches('\n').count() as u64 + 1
+        line_at(self.text, setting.span().start)
     }
 
     /// The level that a setting gives.

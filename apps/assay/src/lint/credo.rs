@@ -11,7 +11,7 @@
 //!
 //! What a rule is called here is a check in the words of Credo. Everything here
 //! works on texts.
-use super::{File, LIMITS, cannot_be_used, commands, few, listed, shown};
+use super::{File, LIMITS, cannot_be_used, few, folder, listed, shown, steps};
 use crate::checks::{Answered, ToJudge};
 use alloy_graph::domain::check::{Location, Verdict, WHERE};
 use serde_json::{Map, Value, json};
@@ -392,10 +392,6 @@ enum Source<'a> {
     Missing(&'a Path),
 }
 
-fn folder(path: &Path) -> &Path {
-    path.parent().unwrap_or(Path::new(""))
-}
-
 /// The files with settings for a project in this folder, in the order that Credo
 /// puts them together.
 fn settings_for<'a>(place: &Path, settings: &'a [File]) -> Vec<&'a File> {
@@ -543,12 +539,7 @@ fn arguments<'l>(words: &'l [&'l str]) -> Option<&'l [&'l str]> {
 
 /// The lines that run Credo in the files that say what runs on every change.
 fn gates(files: &[File]) -> Vec<Gate> {
-    commands(files)
-        .filter(|(_, line)| {
-            // What a step is called is not what it does.
-            let line = line.trim_start_matches("- ");
-            !["name:", "\"name\":"].iter().any(|key| line.starts_with(key))
-        })
+    steps(files)
         .filter_map(|(place, line)| {
             let words: Vec<&str> = line
                 .split(|c: char| c.is_whitespace() || "\"'`,;|&()[]{}".contains(c))

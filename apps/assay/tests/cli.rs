@@ -1720,6 +1720,53 @@ fn rules_of_biome_are_looked_for_in_its_settings_and_in_the_scripts_of_a_package
 }
 
 #[test]
+fn rules_of_ruff_are_looked_for_in_its_settings_and_in_the_files_they_extend() {
+    let world = World::described();
+    world.teach(&[(
+        "team/python/any",
+        "evidence = [{ type = \"lint\", language = \"python\", tool = \"ruff\", rules = [\"ANN401\"] }]",
+    )]);
+    let look = |expected: &str| {
+        let (_, report) = world.json(&["check", "any", "--apply"]);
+        let any = entry(&report, "team/python/any").clone();
+        assert_eq!(any["observation"]["found"], expected);
+        any
+    };
+    world.write("jobs/pyproject.toml", "[project]\nname = \"jobs\"\n");
+    assert_eq!(
+        look("not_held")["observation"]["findings"],
+        serde_json::json!([{"kind": "missing dependency", "value": "ruff", "path": "jobs/pyproject.toml", "line": null, "detail": null}])
+    );
+
+    // The settings are around the project, and extend one file after another. The last
+    // is in a folder that is hidden.
+    world.write("ruff.toml", "extend = \"shared.toml\"\n");
+    world.write("shared.toml", "extend = \".config/ours.toml\"\n");
+    world.write(".config/ours.toml", "[lint]\nselect = [\"ANN\"]\nignore = [\"ANN401\"]\n");
+    assert_eq!(
+        look("not_held")["observation"]["findings"],
+        serde_json::json!([{"kind": "disabled rule", "value": "ANN401", "path": ".config/ours.toml", "line": 3, "detail": null}])
+    );
+
+    world.write(".config/ours.toml", "lint.select = [\"ANN\"]\n");
+    let any = look("could_not_tell");
+    assert_eq!(any["gave_verdict"], true);
+    assert_eq!(any["to_judge"].as_array().unwrap().len(), 1);
+
+    world.write(".pre-commit-config.yaml", "repos:\n  - hooks:\n      - id: ruff-check\n");
+    world.write(".hone-gates.json", "{\"command\": \"uv run pre-commit run --all-files\"}");
+    assert_eq!(look("could_not_tell")["to_judge"], serde_json::json!([]));
+
+    world.write("shared.toml", "extend = \"ruff.toml\"\n");
+    let any = look("could_not_tell");
+    assert_eq!(any["gave_verdict"], false);
+    assert_eq!(
+        any["observation"]["note"],
+        "In jobs: ruff.toml cannot be used: it extends itself, through other files."
+    );
+}
+
+#[test]
 fn a_linter_that_assay_cannot_read_gives_no_verdict() {
     let world = World::described();
     teach_rules(&world, "lint", "rubocop", &["Lint/Debugger"]);
@@ -1727,7 +1774,7 @@ fn a_linter_that_assay_cannot_read_gives_no_verdict() {
     assert_eq!(entry(&report, "team/rust/lint")["gave_verdict"], false);
     assert_eq!(
         note(&report, "team/rust/lint"),
-        "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo, rustc."
+        "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo, ruff, rustc."
     );
 }
 

@@ -11,7 +11,10 @@
 //!
 //! A gate is most often a script of a `package.json`, so those are followed. What a
 //! rule is called here is `group/rule`. Everything here works on texts.
-use super::{File, LIMITS, cannot_be_used, commands, few, listed, shown};
+use super::{
+    File, LIMITS, cannot_be_used, few, folder, has_option, listed, named_from, on_line, program,
+    runs, shown, steps,
+};
 use crate::checks::{Answered, ToJudge};
 use alloy_graph::domain::check::{Location, Verdict, WHERE};
 use serde::Deserialize;
@@ -19,7 +22,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 /// The name that intents use for it.
@@ -199,10 +202,6 @@ fn read(file: &File) -> Result<Says, String> {
     serde_json::from_str(&plain).map_err(|error| cannot_be_used(&file.path, &error.to_string()))
 }
 
-fn folder(path: &Path) -> &Path {
-    path.parent().unwrap_or(Path::new(""))
-}
-
 /// Something that settings extend by name.
 enum Extended {
     /// A file of the codebase. A name that does not start with a dot can also be
@@ -218,19 +217,9 @@ enum Extended {
 
 impl Extended {
     fn of(settings: &Path, name: &str) -> Self {
-        let mut path = folder(settings).to_owned();
-        for part in Path::new(name).components() {
-            match part {
-                Component::Normal(name) => path.push(name),
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    if !path.pop() {
-                        return Self::Outside;
-                    }
-                }
-                Component::RootDir | Component::Prefix(_) => return Self::Outside,
-            }
-        }
+        let Some(path) = named_from(settings, name) else {
+            return Self::Outside;
+        };
         if path.iter().any(|part| part == "node_modules") {
             return Self::Package;
         }
@@ -780,7 +769,7 @@ impl<'a> Package<'a> {
 fn listing<'p>(folder: &Path, packages: &'p [Package]) -> Result<Option<&'p Path>, String> {
     let mut unread = None;
     for package in packages.iter().filter(|package| {
-        folder.starts_with(self::folder(package.path)) || package.path.starts_with(folder)
+        folder.starts_with(super::folder(package.path)) || package.path.starts_with(folder)
     }) {
         match package.lists_biome() {
             Ok(true) => return Ok(Some(package.path)),
@@ -797,48 +786,15 @@ struct Gate {
     fails_on_warnings: bool,
 }
 
-/// The name of a program or a package, without its folder and version.
-fn program(word: &str) -> &str {
-    let name = word.rsplit('/').next().unwrap_or(word);
-    name.split('@').next().unwrap_or(name)
-}
-
-/// The commands on a line, each as its words.
-fn on_line(line: &str) -> Vec<Vec<&str>> {
-    line.split(['&', '|', ';'])
-        .map(|command| {
-            command
-                .split(|c: char| c.is_whitespace() || "\"'`,()[]{}".contains(c))
-                .filter(|word| !word.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .filter(|words| !words.is_empty())
-        .collect()
-}
-
-/// Whether an option has a value, after `=` or as the next word.
-fn has_option(words: &[&str], option: &str, value: &str) -> bool {
-    words.windows(2).any(|pair| pair == [option, value])
-        || words.iter().any(|word| {
-            word.strip_prefix(option).and_then(|rest| rest.strip_prefix('=')) == Some(value)
-        })
-}
-
 /// Whether a command has Biome lint the code, and then whether a warning makes it
 /// fail.
 fn lints(words: &[&str]) -> Option<bool> {
-    let runs = words.iter().enumerate().any(|(at, word)| {
-        program(word) == NAME
-            && words[at + 1..]
-                .iter()
-                .find(|word| !word.starts_with('-'))
-                .is_some_and(|command| ["check", "ci", "lint"].contains(command))
-    });
-    (runs && !has_option(words, "--linter-enabled", "false")).then(|| {
-        words.contains(&"--error-on-warnings")
+    (runs(words, NAME, &["check", "ci", "lint"]) && !has_option(words, "--linter-enabled", "false"))
+        .then(|| {
+            words.contains(&"--error-on-warnings")
             // Then warnings are not counted.
             && !has_option(words, "--diagnostic-level", "error")
-    })
+        })
 }
 
 /// The script of a package that a command runs.
@@ -914,14 +870,9 @@ fn run_biome<'t>(
 fn gates(files: &[File], folder: &Path, packages: &[Package]) -> Vec<Gate> {
     let packages: Vec<&Package> = packages
         .iter()
-        .filter(|package| folder.starts_with(self::folder(package.path)))
+        .filter(|package| folder.starts_with(super::folder(package.path)))
         .collect();
-    commands(files)
-        .filter(|(_, line)| {
-            // What a step is called is not what it does.
-            let line = line.trim_start_matches("- ");
-            !["name:", "\"name\":"].iter().any(|key| line.starts_with(key))
-        })
+    steps(files)
         .filter_map(|(place, line)| {
             let commands = on_line(line);
             let alone = run_biome(&commands, None, &mut BTreeSet::new());

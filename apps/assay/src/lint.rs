@@ -5,11 +5,12 @@
 //! the files, and hands their texts to the module of the linter, which decides.
 //!
 //! To read the settings of another linter, add a module beside [`biome`],
-//! [`clippy`], [`credo`] and [`rustc`], and an arm to [`Linters::look`].
+//! [`clippy`], [`credo`], [`ruff`] and [`rustc`], and an arm to [`Linters::look`].
 mod biome;
 mod cargo;
 mod clippy;
 mod credo;
+mod ruff;
 mod rustc;
 
 use crate::checks::Answered;
@@ -19,12 +20,18 @@ use alloy_graph::{
     files::FileGateway,
 };
 use std::{
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::OnceLock,
 };
 
 /// The linters whose settings can be read, by the names that intents use.
-const KNOWN: [&str; 4] = [biome::NAME, clippy::NAME, credo::NAME, rustc::NAME];
+const KNOWN: [&str; 5] = [
+    biome::NAME,
+    clippy::NAME,
+    credo::NAME,
+    ruff::NAME,
+    rustc::NAME,
+];
 
 /// The folder of the workflows of GitHub Actions.
 const WORKFLOWS: &str = ".github/workflows";
@@ -55,6 +62,35 @@ impl File {
 fn shown(path: &Path) -> String {
     let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
     parts.join("/")
+}
+
+/// The folder that a file is in.
+fn folder(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new(""))
+}
+
+/// The path from the root of what a file calls by this name, seen from its own
+/// folder. There is none when that is outside the codebase.
+fn named_from(file: &Path, name: &str) -> Option<PathBuf> {
+    let mut path = folder(file).to_owned();
+    for part in Path::new(name).components() {
+        match part {
+            Component::Normal(name) => path.push(name),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !path.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(path)
+}
+
+/// The line on which this place of a text is.
+fn line_at(text: &str, place: usize) -> u64 {
+    text.get(..place).unwrap_or_default().matches('\n').count() as u64 + 1
 }
 
 /// Names in a sentence, with this word before the last of them.
@@ -101,6 +137,54 @@ fn commands(files: &[File]) -> impl Iterator<Item = (Location, &str)> {
         .filter(|(_, line)| !line.starts_with('#'))
 }
 
+/// The same lines, without those that only say what a step is called, because that
+/// is not what it does.
+fn steps(files: &[File]) -> impl Iterator<Item = (Location, &str)> {
+    commands(files).filter(|(_, line)| {
+        let line = line.trim_start_matches("- ");
+        !["name:", "\"name\":"].iter().any(|key| line.starts_with(key))
+    })
+}
+
+/// The name of a program or a package, without its folder and version.
+fn program(word: &str) -> &str {
+    let name = word.rsplit('/').next().unwrap_or(word);
+    name.split('@').next().unwrap_or(name)
+}
+
+/// The commands on a line, each as its words.
+fn on_line(line: &str) -> Vec<Vec<&str>> {
+    line.split(['&', '|', ';'])
+        .map(|command| {
+            command
+                .split(|c: char| c.is_whitespace() || "\"'`,()[]{}".contains(c))
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
+/// Whether an option has a value, after `=` or as the next word.
+fn has_option(words: &[&str], option: &str, value: &str) -> bool {
+    words.windows(2).any(|pair| pair == [option, value])
+        || words.iter().any(|word| {
+            word.strip_prefix(option).and_then(|rest| rest.strip_prefix('=')) == Some(value)
+        })
+}
+
+/// Whether a command has a program do one of these things. The first word after
+/// the program that is no option says what it does.
+fn runs(words: &[&str], name: &str, tasks: &[&str]) -> bool {
+    words.iter().enumerate().any(|(at, word)| {
+        program(word) == name
+            && words[at + 1..]
+                .iter()
+                .find(|word| !word.starts_with('-'))
+                .is_some_and(|task| tasks.contains(task))
+    })
+}
+
 /// Files of some names, read when they are first asked for.
 type Texts = OnceLock<Result<Vec<File>, String>>;
 
@@ -114,6 +198,10 @@ pub struct Linters<'a> {
     manifests: Texts,
     credo_settings: Texts,
     mix_projects: Texts,
+    ruff_settings: Texts,
+    ruff_extended: OnceLock<Vec<File>>,
+    requirements: Texts,
+    hooks: OnceLock<File>,
     gates: OnceLock<Vec<File>>,
 }
 
@@ -129,6 +217,10 @@ impl<'a> Linters<'a> {
             manifests: Texts::new(),
             credo_settings: Texts::new(),
             mix_projects: Texts::new(),
+            ruff_settings: Texts::new(),
+            ruff_extended: OnceLock::new(),
+            requirements: Texts::new(),
+            hooks: OnceLock::new(),
             gates: OnceLock::new(),
         }
     }
@@ -168,6 +260,17 @@ impl<'a> Linters<'a> {
                 let mixes = self.every(&self.mix_projects, &[credo::PROJECT])?;
                 credo::look(rules, &project.folder, settings, mixes, self.gates())
             }
+            ruff::NAME => {
+                let settings = self.every(&self.ruff_settings, &ruff::SETTINGS)?;
+                let codebase = ruff::Codebase {
+                    settings,
+                    extended: self.ruff_extended.get_or_init(|| self.ruff_extended_by(settings)),
+                    requirements: self.every(&self.requirements, &ruff::REQUIREMENTS)?,
+                    hooks: self.hooks.get_or_init(|| self.read(ruff::HOOKS.into())),
+                    gates: self.gates(),
+                };
+                ruff::look(rules, &project.folder, &codebase)
+            }
             other => Err(format!(
                 "assay cannot read the settings of '{other}'. It can read those of: {}",
                 KNOWN.join(", ")
@@ -177,6 +280,20 @@ impl<'a> Linters<'a> {
 
     fn read(&self, path: PathBuf) -> File {
         File::read(self.files, self.codebase, path)
+    }
+
+    /// The files that these settings of Ruff extend, with those that such a file
+    /// extends itself. They can have any name, so they are read by their paths.
+    fn ruff_extended_by(&self, settings: &[File]) -> Vec<File> {
+        let mut found: Vec<File> = vec![];
+        let mut next = ruff::extended(settings);
+        while !next.is_empty() {
+            next.retain(|path| settings.iter().chain(&found).all(|known| known.path != *path));
+            let read: Vec<File> = next.into_iter().map(|path| self.read(path)).collect();
+            next = ruff::extended(&read);
+            found.extend(read);
+        }
+        found
     }
 
     /// Every file with one of these names in the codebase.
@@ -229,7 +346,7 @@ mod tests {
     fn a_linter_that_cannot_be_read_is_named_beside_those_that_can() {
         assert_eq!(
             reason("rubocop", "Lint/Debugger"),
-            "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo, rustc"
+            "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo, ruff, rustc"
         );
     }
 

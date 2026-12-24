@@ -63,6 +63,9 @@ people use it. Keep both true when you change any of them.
 | `src/lint/cargo.rs` | The same for the levels of lints in `Cargo.toml`, for Clippy and rustc |
 | `src/lint/clippy.rs` | What is different about Clippy there |
 | `src/lint/credo.rs` | The same for Credo, whose settings are Elixir code that is parsed and never run |
+| `src/lint/ruff.rs` | What to say about a rule of Ruff, and which lines and hooks run it |
+| `src/lint/ruff/settings.rs` | What the settings of Ruff do with a rule: files, prefixes, preview mode |
+| `src/lint/ruff/known.rs` | The rules of one version of Ruff: codes, names, categories, defaults and old names |
 | `src/lint/rustc.rs`, `src/lint/rustc/known.rs` | What is different about rustc, and the defaults and groups of its lints |
 | `src/process.rs` | The real gateway (`Processes`): one process, its file with settings, its time limit and its output, and the progress on a terminal |
 | `src/commands/` | One module for each command, or for a few of one kind |
@@ -86,7 +89,7 @@ people use it. Keep both true when you change any of them.
   wrong, and keep a check that gave no verdict apart from both.
 - **Settings never show that the code holds an intent.** A lint check finds a fault
   or no fault. It never says "held".
-- **A rule counts as on only when a file names it, but not for rustc.** Which rules a group of Clippy
+- **A rule counts as on only when a file names it, but not for rustc and Ruff.** Which rules a group of Clippy
   holds, and which checks Credo has on by default, change with their versions. A group
   is not read, so a rule that only a group sets is a fault. A check that is left to the
   defaults of Credo, or to a preset or a group of Biome, is not a fault, and a person is
@@ -94,6 +97,11 @@ people use it. Keep both true when you change any of them.
   has the defaults and the groups of one version. When `rust-version` goes up, run
   `cargo test -p assay --lib -- --ignored`, which compares them with the installed compiler,
   and change the version in `book/src/guide/linters.md` too.
+- **A prefix is how Ruff selects rules, so it is read.** `src/lint/ruff/known.rs` has every rule
+  of one version. The same command compares it, and what `settings.rs` makes of settings, with
+  that version of Ruff, through `uvx`. Move to a newer Ruff by changing the version in those two
+  tests, the table and the guide together. A rule that only the defaults of Ruff switch on is not
+  a fault, and a person is asked to name it, because those changed a lot between versions.
 - **What would need code to run gives no verdict.** `.credo.exs` is Elixir. Read only
   what is written out in full, with the parser, and say which line cannot be read.
 - **Another linter is one module in `src/lint/` and one arm in `Linters::look`.** The
