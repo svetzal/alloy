@@ -555,9 +555,9 @@ intent:local.alloy.craftsperson.rust.use-results-for-recoverable-library-errors 
 intent:local.alloy.craftsperson.rust.use-structured-tracing a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.rust.use-structured-tracing ;
-    i:stance i:declined ;
+    i:stance i:adopted ;
     i:restsOn claim:local.alloy.426e1932-e288-4196-a05c-ed71073db311 ;
-    dcterms:date "2026-12-12"^^xsd:date ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.rust.use-tarpaulin-only-when-appropriate a i:Intent ;

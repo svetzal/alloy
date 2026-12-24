@@ -292,8 +292,8 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 - Manage resource lifetimes explicitly
 - Move data to the task that owns it
 - Preserve the project's async runtime
-- Protect persistent data integrity
 - Use Result for recoverable library failures
+- Use structured tracing for observability
 
 ### Testing
 
@@ -307,7 +307,7 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 - Use tarpaulin only when project or environment requires it
 - Verify shared boundary contracts on both sides
 
-Decided against, so do not bring in: Record dependency audit provenance for high assurance; Use structured tracing for observability.
+Decided against, so do not bring in: Record dependency audit provenance for high assurance.
 
 A name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `.intent/guidance.md` by its name, and read that part. Some apply to every change, whatever it touches, such as those about checks to run and about finishing the work. Read those parts too. Each part has what to do, the reasons, the costs and how the intent is judged.
 <!-- smelt:end -->
