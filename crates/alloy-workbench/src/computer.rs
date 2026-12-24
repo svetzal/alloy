@@ -7,11 +7,11 @@
 //!
 //! No method here decides what an answer means. What to tell a person, and whether
 //! something is wrong, is for the caller to say, so it is the same on both.
+use crate::Error;
 use alloy_graph::{
     env::{Clock, RevisionGateway},
     files::FileGateway,
 };
-use anyhow::Result;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -53,7 +53,7 @@ pub trait Computer: Send + Sync {
     /// The path in full of a copy of a folder as a commit left it, outside the
     /// checkout. `None` when git cannot read the folder there. It is an error when
     /// the copy cannot be written.
-    fn copy_of_commit(&self, folder: &Path, commit: &str) -> Result<Option<PathBuf>>;
+    fn copy_of_commit(&self, folder: &Path, commit: &str) -> Result<Option<PathBuf>, Error>;
 
     /// The name that git records for a person who commits in a checkout, as it was
     /// written. `None` when git has none, or cannot say.

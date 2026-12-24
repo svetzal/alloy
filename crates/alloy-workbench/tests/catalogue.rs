@@ -2,6 +2,7 @@
 #![expect(clippy::unwrap_used, reason = "a helper of a test stops it by failing")]
 use alloy_graph::Revision;
 use alloy_workbench::{
+    Error,
     catalogue::{Catalogue, State},
     computer::{Computer, MemoryComputer, ThisComputer},
 };
@@ -101,4 +102,22 @@ fn runs_that_start_together_all_get_the_whole_catalogue() {
         runs.into_iter().map(|run| run.join().unwrap()).collect()
     });
     assert_eq!(found, [RECORDS; RUNS]);
+}
+
+#[test]
+#[ignore = "integration: git and the file system"]
+fn a_cache_that_cannot_be_written_is_an_error_with_what_the_disk_said() {
+    let checkout = tempfile::tempdir().unwrap();
+    fs::write(checkout.path().join("ecosystems.toml"), "").unwrap();
+    git(checkout.path(), &["init", "-q"]);
+    git(checkout.path(), &["add", "ecosystems.toml"]);
+    git(checkout.path(), &["commit", "-qm", "Languages"]);
+    // A file is where the folder for copies would go.
+    let cache = checkout.path().join("ecosystems.toml");
+    let computer: Arc<dyn Computer> = Arc::new(ThisComputer::with_cache(&cache));
+
+    let opened = Catalogue::open(checkout.path(), &State::Commit("HEAD".into()), &computer);
+    let error = opened.err().unwrap();
+    assert!(matches!(&error, Error::Cache { folder, .. } if folder.starts_with(&cache)));
+    assert!(std::error::Error::source(&error).unwrap().is::<std::io::Error>());
 }

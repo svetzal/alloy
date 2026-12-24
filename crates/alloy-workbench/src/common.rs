@@ -1,9 +1,11 @@
 //! The options that say which codebase and which catalogue.
-use crate::computer::Computer;
+use crate::{Error, computer::Computer};
 use alloy_graph::repository;
-use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// Options that every front end takes.
 #[derive(Debug, Clone, Args)]
@@ -112,13 +114,16 @@ impl Places {
     /// computer.go_to("/work/rates/src");
     /// let here = Places { repo: None, catalogue: None };
     /// assert_eq!(here.codebase(&computer)?, Path::new("/work/rates"));
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn codebase(&self, computer: &dyn Computer) -> Result<PathBuf> {
+    pub fn codebase(&self, computer: &dyn Computer) -> Result<PathBuf, Error> {
         match self.named_codebase(computer)? {
             Some(root) => Ok(root),
             None => repository_here(computer)?.ok_or_else(|| {
-                anyhow!("this folder is not in a git repository. Name the codebase with --repo DIR")
+                Error::CodebaseNotFound(
+                    "this folder is not in a git repository. Name the codebase with --repo DIR"
+                        .into(),
+                )
             }),
         }
     }
@@ -126,7 +131,10 @@ impl Places {
     /// The root of the codebase, for a front end that can do without one. A
     /// codebase that is named is opened whatever it holds. One that is not
     /// named is the git repository of the current folder, when it has records.
-    pub(crate) fn codebase_with_records(&self, computer: &dyn Computer) -> Result<Option<PathBuf>> {
+    pub(crate) fn codebase_with_records(
+        &self,
+        computer: &dyn Computer,
+    ) -> Result<Option<PathBuf>, Error> {
         if let Some(root) = self.named_codebase(computer)? {
             return Ok(Some(root));
         }
@@ -153,19 +161,17 @@ impl Places {
         }
     }
 
-    fn named_codebase(&self, computer: &dyn Computer) -> Result<Option<PathBuf>> {
+    fn named_codebase(&self, computer: &dyn Computer) -> Result<Option<PathBuf>, Error> {
         let Some(named) = &self.repo else {
             return Ok(None);
         };
         let files = computer.files();
-        let root = files
-            .resolve(named)
-            .with_context(|| format!("the folder {} cannot be read", named.display()))?;
+        let root = files.resolve(named).map_err(|source| unreadable(named, source))?;
         if !files.is_folder(&root) {
-            bail!(
+            return Err(Error::CodebaseNotFound(format!(
                 "{} is not a folder. Name the folder of the codebase with --repo DIR",
                 named.display()
-            );
+            )));
         }
         Ok(Some(root))
     }
@@ -188,28 +194,34 @@ impl Places {
     /// places.catalogue = None;
     /// let error = places.checkout().unwrap_err().to_string();
     /// assert!(error.contains("--catalogue DIR"));
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn checkout(&self) -> Result<&Path> {
-        self.catalogue.as_deref().ok_or_else(|| {
-            anyhow!(
-                "no catalogue is named. Give a git checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one"
-            )
-        })
+    pub fn checkout(&self) -> Result<&Path, Error> {
+        self.catalogue.as_deref().ok_or(Error::NoCatalogue)
     }
 }
 
 /// The root of the git repository that the current folder is in.
-fn repository_here(computer: &dyn Computer) -> Result<Option<PathBuf>> {
-    let here = computer.current_folder().context("the current folder cannot be read")?;
+fn repository_here(computer: &dyn Computer) -> Result<Option<PathBuf>, Error> {
+    let here = computer.current_folder().map_err(|source| Error::Folder {
+        folder: "the current folder".into(),
+        source,
+    })?;
     let Some(top) = computer.checkout_around(&here) else {
         return Ok(None);
     };
     computer
         .files()
         .resolve(&top)
-        .with_context(|| format!("the folder {} cannot be read", top.display()))
         .map(Some)
+        .map_err(|source| unreadable(&top, source))
+}
+
+fn unreadable(folder: &Path, source: io::Error) -> Error {
+    Error::Folder {
+        folder: format!("the folder {}", folder.display()),
+        source,
+    }
 }
 
 #[cfg(test)]

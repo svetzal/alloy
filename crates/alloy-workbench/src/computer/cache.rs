@@ -1,6 +1,6 @@
 //! The copies of commits in a cache folder on disk.
 use super::listing::{Files, Sort};
-use anyhow::{Context, Result, anyhow};
+use crate::Error;
 use std::{
     ffi::OsString,
     fs,
@@ -13,51 +13,49 @@ use std::{
 pub(super) const COPIES: &str = "assay/catalogues";
 
 /// The folder of the user's cache, from the variables of the environment.
-pub(super) fn of_the_user(variable: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+pub(super) fn of_the_user(variable: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, Error> {
     let folder =
         |name: &str| variable(name).map(PathBuf::from).filter(|folder| folder.is_absolute());
     folder("XDG_CACHE_HOME")
         .or_else(|| folder("LOCALAPPDATA"))
         .or_else(|| folder("HOME").map(|home| home.join(".cache")))
-        .ok_or_else(|| {
-            anyhow!(
-                "there is no cache folder to write the catalogue to. Set XDG_CACHE_HOME to a folder, in full"
-            )
-        })
+        .ok_or(Error::NoCache)
 }
 
 /// The folder `name` under `parent` with exactly these files in it.
-pub(super) fn write_once(parent: &Path, name: &str, files: &Files) -> Result<PathBuf> {
-    let problem =
-        || format!("the catalogue cannot be written to the cache in {}", parent.display());
-    fs::create_dir_all(parent).with_context(problem)?;
+pub(super) fn write_once(parent: &Path, name: &str, files: &Files) -> Result<PathBuf, Error> {
+    let problem = |source| Error::Cache {
+        folder: parent.to_owned(),
+        source,
+    };
+    fs::create_dir_all(parent).map_err(problem)?;
     // In full, so it is the same path wherever it is named.
-    let folder = parent.canonicalize().with_context(problem)?.join(name);
+    let folder = parent.canonicalize().map_err(problem)?.join(name);
     if holds(&folder, files) {
         return Ok(folder);
     }
     // Written beside its place and then moved there, so a run that is stopped
     // never leaves half a catalogue.
-    let staging = tempfile::tempdir_in(parent).with_context(problem)?;
+    let staging = tempfile::tempdir_in(parent).map_err(problem)?;
     let staged = staging.path().join(name);
     for (path, (sort, content)) in files {
         let path = staged.join(path);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).with_context(problem)?;
+            fs::create_dir_all(parent).map_err(problem)?;
         }
-        write(&path, *sort, content).with_context(problem)?;
+        write(&path, *sort, content).map_err(problem)?;
     }
     // Another run can have put it there since, and be using it.
     if holds(&folder, files) {
         return Ok(folder);
     }
     if folder.exists() {
-        fs::remove_dir_all(&folder).with_context(problem)?;
+        fs::remove_dir_all(&folder).map_err(problem)?;
     }
     match fs::rename(&staged, &folder) {
         // Another run can have put it there first.
         Err(_) if holds(&folder, files) => Ok(folder),
-        done => done.map(|()| folder).with_context(problem),
+        done => done.map(|()| folder).map_err(problem),
     }
 }
 

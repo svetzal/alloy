@@ -192,13 +192,13 @@ name = "alloy-workbench"
 version = "0.1.0"
 dependencies = [
  "alloy-graph",
- "anyhow",
  "clap",
  "jiff",
  "serde",
  "serde_json",
  "strsim",
  "tempfile",
+ "thiserror 2.0.23",
  "toml",
 ]
 

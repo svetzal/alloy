@@ -19,7 +19,8 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
 | `src/author.rs` | Who is deciding (`Session::author`) |
 | `src/settings.rs` | The check tables of `assay.toml` |
 | `src/answer.rs` | How an answer, its notices and its exit code leave the program (`Printed` is what they come to, and `finish` prints it) |
-| `src/names.rs` | Finding an intent by what a person typed |
+| `src/names.rs` | Finding an intent by what a person typed, and why a name leads to no one intent (`NameError`) |
+| `src/error.rs` | What can go wrong (`Error`), and what is wrong with `assay.toml` (`SettingsProblem`) |
 
 ## Rules
 
@@ -53,10 +54,16 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
 - The options, `assay.toml` and the folder in the cache are relied on by people
   and described in `book/src/reference/`. Add to them, and do not rename them.
 - **An error says what to do next.**
+- **An error has a type here, and only an application collects errors with `anyhow`.** Add
+  a variant when a caller or a person can tell the failure apart from the others, not for
+  each place that fails. What led to an error is its source and is not in its message.
+  `{error:#}` shows no sources for a type of this library: use `Printed::of`, or make it
+  an `anyhow::Error` in the application first.
 - What this library does is tested through a front end
   (`apps/assay/tests/cli.rs`, `apps/smelt/tests/cli.rs`,
   `apps/desktop/tests/window.rs`), apart from `Computer` (`tests/computer.rs`),
-  opening a catalogue (`tests/catalogue.rs`), and what a unit test shows beside the code.
+  opening a catalogue (`tests/catalogue.rs`), which error comes from which failure
+  (`tests/errors.rs`), and what a unit test shows beside the code.
 - **No test that runs by default does I/O.** Use `MemoryComputer`: put files in it, commit
   a folder, go to a folder. When `Computer` gets a new method or behaviour, add a case to
   `tests/computer.rs`. Each case there runs in memory in every build, and with git and a

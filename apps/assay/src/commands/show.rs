@@ -21,6 +21,7 @@ pub fn run(common: &Common, intent: &str, computer: &Arc<dyn Computer>) -> Resul
     let mut notices = session.notices();
     // Why an intent matters can be read whatever the codebase is written in.
     let projects = session.projects().unwrap_or_else(|error| {
+        let error = anyhow::Error::from(error);
         notices.push(format!("Which checks would run is not known: {error:#}"));
         vec![]
     });

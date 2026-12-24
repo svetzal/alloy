@@ -123,6 +123,7 @@ impl Worker {
     fn read(&mut self) -> Result<Box<Snapshot>, NotRead> {
         let Reading { folders, session } = (self.open)();
         session
+            .map_err(Error::from)
             .and_then(|session| self.keep(session, folders.clone()))
             .map_err(|error| NotRead {
                 message: sentence(&error),
@@ -146,10 +147,11 @@ impl Worker {
     }
 
     fn save(&mut self, draft: &Draft, apply: bool) -> Result<Written> {
-        self.session
+        let session = self
+            .session
             .as_mut()
-            .ok_or_else(|| anyhow!("nothing is open, so there is nowhere to save this"))?
-            .save(draft, apply)
+            .ok_or_else(|| anyhow!("nothing is open, so there is nowhere to save this"))?;
+        Ok(session.save(draft, apply)?)
     }
 }
 

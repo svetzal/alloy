@@ -1,6 +1,6 @@
 //! A codebase and a catalogue, read together.
 use crate::{
-    Common, Places,
+    Common, Error, Places,
     author::author,
     catalogue::{Catalogue, State},
     common::{Folder, Folders},
@@ -16,7 +16,6 @@ use alloy_graph::{
     env::{RandomIds, RevisionGateway},
     model::NamedNode,
 };
-use anyhow::{Result, anyhow, bail};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -37,7 +36,7 @@ pub struct Reading {
     /// Where it looked, whether it could read what is there or not.
     pub folders: Folders,
     /// What it read, or why it could not.
-    pub session: Result<Session>,
+    pub session: Result<Session, Error>,
 }
 
 impl Reading {
@@ -48,7 +47,7 @@ impl Reading {
     /// read. A command line uses [`Session::open`].
     ///
     /// ```no_run
-    /// use alloy_workbench::{Places, Reading, computer::{Computer, ThisComputer}};
+    /// use alloy_workbench::{Places, Printed, Reading, computer::{Computer, ThisComputer}};
     /// use std::sync::Arc;
     ///
     /// let places = Places {
@@ -62,7 +61,8 @@ impl Reading {
     /// }
     /// match reading.session {
     ///     Ok(session) => println!("{} intents", session.model.intent_rows().len()),
-    ///     Err(error) => println!("{error:#}"),
+    ///     // With what led to it, as a command line prints it.
+    ///     Err(error) => print!("{}", Printed::of(Err(error)).err),
     /// }
     /// ```
     pub fn of_working_files(places: &Places, no_repo: bool, computer: &Arc<dyn Computer>) -> Self {
@@ -82,7 +82,7 @@ impl Session {
         places: &Places,
         no_repo: bool,
         computer: &Arc<dyn Computer>,
-    ) -> Result<Self> {
+    ) -> Result<Self, Error> {
         let root = if no_repo {
             None
         } else {
@@ -112,14 +112,14 @@ impl Session {
     /// use std::sync::Arc;
     ///
     /// /// A command that says what the codebase is called.
-    /// fn run(common: &Common, computer: &Arc<dyn Computer>) -> anyhow::Result<Answer> {
+    /// fn run(common: &Common, computer: &Arc<dyn Computer>) -> Result<Answer, alloy_workbench::Error> {
     ///     let session = Session::open(common, computer)?;
     ///     let title = &session.codebase()?.title;
     ///     let report = json!({"title": title});
     ///     Ok(Answer::new(common.json, format!("{title}\n"), &report, session.notices()))
     /// }
     /// ```
-    pub fn open(common: &Common, computer: &Arc<dyn Computer>) -> Result<Self> {
+    pub fn open(common: &Common, computer: &Arc<dyn Computer>) -> Result<Self, Error> {
         let root = common.places.codebase(computer.as_ref())?;
         let checkout = common.places.checkout()?;
         let state = if common.working_files {
@@ -139,7 +139,7 @@ impl Session {
     ///
     /// ```no_run
     /// # use alloy_workbench::Session;
-    /// # fn check(before: &Session, run_the_checks: impl Fn()) -> anyhow::Result<()> {
+    /// # fn check(before: &Session, run_the_checks: impl Fn()) -> Result<(), alloy_workbench::Error> {
     /// run_the_checks();
     /// let now = before.again()?;
     /// // This has the commits, and a fingerprint of files that are not committed.
@@ -149,17 +149,17 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn again(&self) -> Result<Self> {
+    pub fn again(&self) -> Result<Self, Error> {
         Self::read(self.root.clone(), self.catalogue.clone())
     }
 
     /// Read a catalogue, with the codebase at a root or on its own.
-    pub(crate) fn read(root: Option<PathBuf>, catalogue: Catalogue) -> Result<Self> {
+    pub(crate) fn read(root: Option<PathBuf>, catalogue: Catalogue) -> Result<Self, Error> {
         if !catalogue.computer.files().is_folder(&catalogue.folder.join("intents")) {
-            bail!(
+            return Err(Error::NotACatalogue(format!(
                 "the catalogue has no intents folder, so it is not a catalogue of intents. Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one{}",
                 only_committed(&catalogue)
-            );
+            )));
         }
         let store = build(
             &Inputs {
@@ -171,10 +171,10 @@ impl Session {
             catalogue.computer.as_ref(),
         )?;
         if store.report().records == 0 {
-            bail!(
+            return Err(Error::NotACatalogue(format!(
                 "the catalogue has no intent that can be read. To see what is wrong with its files, run: assay validate --catalogue DIR{}",
                 only_committed(&catalogue)
-            );
+            )));
         }
         let model = store.domain()?;
         Ok(Self {
@@ -191,13 +191,13 @@ impl Session {
     ///
     /// ```no_run
     /// # use alloy_workbench::Session;
-    /// # fn show(session: &Session) -> anyhow::Result<()> {
+    /// # fn show(session: &Session) -> Result<(), alloy_workbench::Error> {
     /// println!("The codebase is in {}.", session.root()?.display());
     /// # Ok(())
     /// # }
     /// ```
-    pub fn root(&self) -> Result<&Path> {
-        self.root.as_deref().ok_or_else(|| anyhow!(NO_CODEBASE))
+    pub fn root(&self) -> Result<&Path, Error> {
+        self.root.as_deref().ok_or(Error::NoCodebase)
     }
 
     /// The name that a decision about the codebase is recorded with: the one git
@@ -208,13 +208,13 @@ impl Session {
     ///
     /// ```no_run
     /// # use alloy_workbench::Session;
-    /// # fn decide(session: &Session) -> anyhow::Result<()> {
+    /// # fn decide(session: &Session) -> Result<(), alloy_workbench::Error> {
     /// let by = session.author()?;
     /// println!("Adopted, as decided by {by}.");
     /// # Ok(())
     /// # }
     /// ```
-    pub fn author(&self) -> Result<String> {
+    pub fn author(&self) -> Result<String, Error> {
         author(self.root()?, self.catalogue.computer.as_ref())
     }
 
@@ -224,14 +224,14 @@ impl Session {
     ///
     /// ```no_run
     /// # use alloy_workbench::{Session, key};
-    /// # fn show(session: &Session) -> anyhow::Result<()> {
+    /// # fn show(session: &Session) -> Result<(), alloy_workbench::Error> {
     /// for standing in session.codebase()?.needs_attention() {
     ///     println!("{}: {}", key(&standing.intent), standing.sentence());
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub fn codebase(&self) -> Result<&CodebaseView> {
+    pub fn codebase(&self) -> Result<&CodebaseView, Error> {
         codebase(&self.model)
     }
 
@@ -242,32 +242,34 @@ impl Session {
     ///
     /// ```no_run
     /// # use alloy_workbench::Session;
-    /// # fn adopt(session: &Session) -> anyhow::Result<()> {
+    /// # fn adopt(session: &Session) -> Result<(), alloy_workbench::Error> {
     /// session.needs_records()?;
     /// // From here on, there is a codebase to record a decision about.
     /// # Ok(())
     /// # }
     /// ```
-    pub fn needs_records(&self) -> Result<()> {
+    pub fn needs_records(&self) -> Result<(), Error> {
         if self.codebase()?.declared {
             return Ok(());
         }
-        bail!("{NO_RECORDS}")
+        Err(Error::NoRecords)
     }
 
     /// The projects of the codebase: the one its settings describe, or those the
     /// catalogue recognizes.
     ///
     /// It is an error when nothing says what the codebase is written in. A caller that
-    /// can go on without that looks for [`alloy_graph::Error::NotRecognized`].
+    /// can go on without that looks for [`alloy_graph::Error::NotRecognized`] in
+    /// [`Error::Graph`].
     ///
     /// ```no_run
-    /// use alloy_graph::Error;
+    /// use alloy_graph::Error::NotRecognized;
+    /// use alloy_workbench::Error;
     /// # use alloy_workbench::Session;
-    /// # fn show(session: &Session) -> anyhow::Result<()> {
+    /// # fn show(session: &Session) -> Result<(), alloy_workbench::Error> {
     /// let projects = match session.projects() {
     ///     Ok(projects) => projects,
-    ///     Err(error) if matches!(error.downcast_ref(), Some(Error::NotRecognized(_))) => vec![],
+    ///     Err(Error::Graph(NotRecognized(_))) => vec![],
     ///     Err(error) => return Err(error),
     /// };
     /// for project in &projects {
@@ -276,7 +278,7 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn projects(&self) -> Result<Vec<Project>> {
+    pub fn projects(&self) -> Result<Vec<Project>, Error> {
         Ok(ecosystems::of_codebase(
             &*self.catalogue.computer.files(),
             &self.catalogue.folder,
@@ -320,7 +322,7 @@ impl Session {
     ///
     /// ```no_run
     /// # use alloy_workbench::Session;
-    /// # fn settle(session: &mut Session) -> anyhow::Result<()> {
+    /// # fn settle(session: &mut Session) -> Result<(), alloy_workbench::Error> {
     /// for resolution in session.store().resolutions() {
     ///     println!("{}", resolution.line());
     /// }
@@ -340,7 +342,7 @@ impl Session {
     /// ```no_run
     /// # use alloy_graph::domain::commands::Command;
     /// # use alloy_workbench::{Edit, Session};
-    /// # fn change(mut session: Session, command: &Command) -> anyhow::Result<()> {
+    /// # fn change(mut session: Session, command: &Command) -> Result<(), alloy_workbench::Error> {
     /// let mut edit = Edit::new(&session.model);
     /// edit.make(command)?;
     ///
@@ -354,16 +356,13 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn save(&mut self, draft: &Draft, apply: bool) -> Result<Written> {
+    pub fn save(&mut self, draft: &Draft, apply: bool) -> Result<Written, Error> {
         save(&mut self.store, draft, apply)
     }
 }
 
 /// What to do when a codebase has no records.
 pub const NO_RECORDS: &str = "this codebase has no records yet. Describe it first, such as: assay init --name \"Rate card\" --description \"Works out what a shipment costs.\" --apply";
-
-/// What to do when only a catalogue was read. Every front end takes this option.
-const NO_CODEBASE: &str = "no codebase is open. Start again with --repo DIR to open one";
 
 /// What to add when a catalogue that was read at a commit holds nothing to use. The
 /// files on disk can hold it already.
@@ -380,7 +379,7 @@ fn build(
     inputs: &Inputs,
     revisions: Box<dyn RevisionGateway>,
     computer: &dyn Computer,
-) -> Result<GraphStore> {
+) -> Result<GraphStore, Error> {
     let store = GraphStore::build(
         inputs,
         Environment {
@@ -390,11 +389,10 @@ fn build(
         },
     )?;
     if let Some(failure) = store.report().repository_failures.first() {
-        bail!(
-            "the record {} cannot be read: {}. Take it back from git, or correct it",
-            failure.path,
-            failure.message
-        );
+        return Err(Error::Record {
+            path: failure.path.clone(),
+            message: failure.message.clone(),
+        });
     }
     Ok(store)
 }
@@ -416,9 +414,12 @@ fn build(
 /// assert!(!found.declared);
 /// // With no records, the title is the name of the folder.
 /// assert_eq!(found.title, "rates");
-/// # Ok::<(), anyhow::Error>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn records_alone(root: &Path, computer: &dyn Computer) -> Result<(GraphStore, DomainModel)> {
+pub fn records_alone(
+    root: &Path,
+    computer: &dyn Computer,
+) -> Result<(GraphStore, DomainModel), Error> {
     let inputs = Inputs {
         atlas: None,
         editable: false,
@@ -435,7 +436,7 @@ pub fn records_alone(root: &Path, computer: &dyn Computer) -> Result<(GraphStore
 /// use alloy_graph::DomainModel;
 /// use alloy_workbench::session::codebase;
 ///
-/// fn heading(model: &DomainModel) -> anyhow::Result<String> {
+/// fn heading(model: &DomainModel) -> Result<String, alloy_workbench::Error> {
 ///     Ok(format!("How intents stand in {}", codebase(model)?.title))
 /// }
 ///
@@ -446,8 +447,8 @@ pub fn records_alone(root: &Path, computer: &dyn Computer) -> Result<(GraphStore
 ///     "no codebase is open. Start again with --repo DIR to open one"
 /// );
 /// ```
-pub fn codebase(model: &DomainModel) -> Result<&CodebaseView> {
-    model.codebase().ok_or_else(|| anyhow!(NO_CODEBASE))
+pub fn codebase(model: &DomainModel) -> Result<&CodebaseView, Error> {
+    model.codebase().ok_or(Error::NoCodebase)
 }
 
 /// Say which files a change touches, and write them when asked.
@@ -470,9 +471,9 @@ pub fn codebase(model: &DomainModel) -> Result<&CodebaseView> {
 /// })?;
 /// let written = save(&mut store, &edit.draft, true)?;
 /// assert_eq!(written.codebase, [".intent/codebase.ttl"]);
-/// # Ok::<(), anyhow::Error>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn save(store: &mut GraphStore, draft: &Draft, apply: bool) -> Result<Written> {
+pub fn save(store: &mut GraphStore, draft: &Draft, apply: bool) -> Result<Written, Error> {
     if draft.is_empty() {
         return Ok(Written::default());
     }
@@ -542,9 +543,9 @@ impl Edit {
     /// // A command that is refused changes nothing. What was made before it stays.
     /// assert!(edit.make(&reword("")).is_err());
     /// assert_eq!(edit.model.claim_text(&claim), "People stop running slow tests.");
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn make(&mut self, command: &Command) -> Result<Option<NamedNode>> {
+    pub fn make(&mut self, command: &Command) -> Result<Option<NamedNode>, Error> {
         let resource = commands::stage(command, &self.model, &RandomIds, &mut self.draft)?;
         self.model = self.base.with_draft(&self.draft);
         Ok(resource)

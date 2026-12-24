@@ -9,13 +9,13 @@ publish.workspace = true
 
 [dependencies]
 alloy-graph.workspace = true
-anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strsim = "0.11"
 tempfile.workspace = true
+thiserror.workspace = true
 toml.workspace = true
 
 [lints]

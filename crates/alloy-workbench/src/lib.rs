@@ -17,12 +17,14 @@ mod author;
 pub mod catalogue;
 mod common;
 pub mod computer;
+mod error;
 pub mod names;
 pub mod session;
 pub mod settings;
 
 pub use answer::{Answer, Printed, finish};
 pub use common::{Common, Folder, Folders, Places};
-pub use names::{Names, key};
+pub use error::{Error, SettingsProblem};
+pub use names::{NameError, Names, key};
 pub use session::{Edit, Reading, Session};
 pub use settings::Settings;

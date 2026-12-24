@@ -1,12 +1,12 @@
 //! A computer that is held in memory.
 use super::Computer;
+use crate::Error;
 use alloy_graph::{
     Revision, Scope, TreeEntry,
     env::{Clock, RevisionGateway},
     files::{Content, FileGateway, MemoryFiles},
     revision::fingerprint,
 };
-use anyhow::Result;
 use jiff::Timestamp;
 use std::{
     collections::BTreeMap,
@@ -49,7 +49,7 @@ const FEWEST_LETTERS: usize = 4;
 /// computer.files.put(catalogue.join("ecosystems.toml"), "[elixir]");
 /// let copy = computer.copy_of_commit(catalogue, &commit)?.expect("it was just made");
 /// assert_eq!(computer.files.read(&copy.join("ecosystems.toml"))?, "[rust]");
-/// # Ok::<(), anyhow::Error>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct MemoryComputer {
@@ -95,7 +95,7 @@ impl MemoryComputer {
     ///
     /// let here = Places { repo: None, catalogue: None };
     /// assert_eq!(here.codebase(&computer)?, Path::new("/work/rates"));
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn go_to(&self, folder: impl Into<PathBuf>) {
         self.state().current_folder = Some(folder.into());
@@ -320,7 +320,7 @@ impl Computer for MemoryComputer {
         find(&commits, name).map(|commit| commit.name.clone())
     }
 
-    fn copy_of_commit(&self, folder: &Path, commit: &str) -> Result<Option<PathBuf>> {
+    fn copy_of_commit(&self, folder: &Path, commit: &str) -> Result<Option<PathBuf>, Error> {
         let Some((_, inside)) = self.history(folder) else {
             return Ok(None);
         };

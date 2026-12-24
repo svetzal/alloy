@@ -4,7 +4,6 @@ use alloy_graph::{
     model::NamedNode,
     vocab::{self, Kind},
 };
-use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 
 /// How alike a name must be to be suggested, from 0 to 1.
@@ -25,10 +24,31 @@ const SUGGESTED: usize = 3;
 ///
 /// let other = NamedNode::new("https://example.com/other")?;
 /// assert_eq!(key(&other), "https://example.com/other");
-/// # Ok::<(), anyhow::Error>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn key(intent: &NamedNode) -> String {
     vocab::key(intent, Kind::Intent).unwrap_or_else(|| intent.as_str().to_owned())
+}
+
+/// Why a name does not lead to one intent.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NameError {
+    /// No intent has this name.
+    #[error("no intent is called '{typed}'.{}", suggestion(.alike))]
+    Unknown {
+        /// What the person typed.
+        typed: String,
+        /// The keys that are most like it, the nearest first. Often there are none.
+        alike: Vec<String>,
+    },
+    /// The name is the end of several keys.
+    #[error("'{typed}' is the end of more than one intent. Name one in full:{}", list(.keys))]
+    Ambiguous {
+        /// What the person typed.
+        typed: String,
+        /// The keys to choose from.
+        keys: Vec<String>,
+    },
 }
 
 /// Every intent of the catalogue and of the codebase's records, by key.
@@ -51,7 +71,7 @@ impl Names {
     /// let model = DomainModel::default().with_draft(&draft);
     ///
     /// assert_eq!(Names::of(&model).find("prefer-fakes")?, intent);
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn of(model: &DomainModel) -> Self {
         let shared = model.intent_rows().iter().map(|row| &row.iri);
@@ -87,9 +107,9 @@ impl Names {
     /// // The end is whole parts of the key. For anything else, the error suggests names.
     /// let error = names.find("prefer-fake").unwrap_err().to_string();
     /// assert!(error.contains("Did you mean:\n  team/rust/prefer-fakes"));
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn find(&self, typed: &str) -> Result<NamedNode> {
+    pub fn find(&self, typed: &str) -> Result<NamedNode, NameError> {
         let typed = typed.trim().trim_matches('/');
         if let Some(intent) = self.0.get(typed) {
             return Ok(intent.clone());
@@ -99,11 +119,14 @@ impl Names {
             self.0.iter().filter(|(key, _)| key.ends_with(&ending)).collect();
         match matching.as_slice() {
             [(_, intent)] => Ok((*intent).clone()),
-            [] => bail!("no intent is called '{typed}'.{}", self.suggest(typed)),
-            several => bail!(
-                "'{typed}' is the end of more than one intent. Name one in full:{}",
-                list(several.iter().map(|(key, _)| key.as_str()))
-            ),
+            [] => Err(NameError::Unknown {
+                typed: typed.to_owned(),
+                alike: self.alike(typed),
+            }),
+            several => Err(NameError::Ambiguous {
+                typed: typed.to_owned(),
+                keys: several.iter().map(|(key, _)| (*key).clone()).collect(),
+            }),
         }
     }
 
@@ -128,9 +151,9 @@ impl Names {
     ///
     /// // One name that cannot be found fails them all.
     /// assert!(names.find_all(&["name-tests".into(), "unheard-of".into()]).is_err());
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn find_all(&self, typed: &[String]) -> Result<Vec<NamedNode>> {
+    pub fn find_all(&self, typed: &[String]) -> Result<Vec<NamedNode>, NameError> {
         let mut found = vec![];
         for name in typed {
             let intent = self.find(name)?;
@@ -141,7 +164,8 @@ impl Names {
         Ok(found)
     }
 
-    fn suggest(&self, typed: &str) -> String {
+    /// The keys that are most like what was typed, the nearest first.
+    fn alike(&self, typed: &str) -> Vec<String> {
         let last = |key: &str| key.rsplit('/').next().unwrap_or(key).to_owned();
         let mut near: Vec<(f64, &str)> = self
             .0
@@ -155,13 +179,17 @@ impl Names {
             .collect();
         near.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
         near.truncate(SUGGESTED);
-        if near.is_empty() {
-            return " To see the intents with a record here, run: assay status".into();
-        }
-        format!(" Did you mean:{}", list(near.into_iter().map(|(_, key)| key)))
+        near.into_iter().map(|(_, key)| key.to_owned()).collect()
     }
 }
 
-fn list<'a>(keys: impl Iterator<Item = &'a str>) -> String {
-    keys.map(|key| format!("\n  {key}")).collect()
+fn suggestion(alike: &[String]) -> String {
+    if alike.is_empty() {
+        return " To see the intents with a record here, run: assay status".into();
+    }
+    format!(" Did you mean:{}", list(alike))
+}
+
+fn list(keys: &[String]) -> String {
+    keys.iter().map(|key| format!("\n  {key}")).collect()
 }

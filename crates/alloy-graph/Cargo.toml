@@ -15,7 +15,7 @@ oxigraph = { version = "0.5.13", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
-thiserror = "2"
+thiserror.workspace = true
 toml.workspace = true
 toml_edit = "0.25"
 uuid = { version = "1", features = ["v4"] }

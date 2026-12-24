@@ -1,21 +1,16 @@
 //! Who is deciding.
-use crate::computer::Computer;
-use anyhow::{Result, anyhow};
+use crate::{Error, computer::Computer};
 use std::path::Path;
 
 /// The name a decision about a codebase is recorded with: the one git records
 /// for commits there, or the user's.
-pub(crate) fn author(root: &Path, computer: &dyn Computer) -> Result<String> {
+pub(crate) fn author(root: &Path, computer: &dyn Computer) -> Result<String, Error> {
     let written = |name: String| Some(name.trim().to_owned()).filter(|name| !name.is_empty());
     computer
         .name_in_git(root)
         .and_then(written)
         .or_else(|| computer.user_name().and_then(written))
-        .ok_or_else(|| {
-            anyhow!(
-                "a decision is recorded with a name. Set yours with: git config --global user.name \"Your Name\""
-            )
-        })
+        .ok_or(Error::NoAuthor)
 }
 
 #[cfg(test)]

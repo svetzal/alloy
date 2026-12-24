@@ -5,9 +5,8 @@
 //! commit's files are written to a folder in the user's cache, named for what they
 //! hold. Each run compares the folder with the commit first, and writes it again when
 //! they differ. Git is only read.
-use crate::computer::Computer;
+use crate::{Error, computer::Computer};
 use alloy_graph::{Revision, Scope, TreeEntry, env::RevisionGateway};
-use anyhow::{Context, Result, anyhow, bail};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -61,11 +60,16 @@ impl Catalogue {
     /// // A commit is copied to the cache, and read from there.
     /// let committed = Catalogue::open(checkout, &State::Commit("HEAD".into()), &computer)?;
     /// assert_ne!(committed.folder, committed.checkout());
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn open(checkout: &Path, state: &State, computer: &Arc<dyn Computer>) -> Result<Self> {
-        let checkout = computer.files().resolve(checkout).with_context(|| {
-            format!("the catalogue folder {} cannot be read", checkout.display())
+    pub fn open(
+        checkout: &Path,
+        state: &State,
+        computer: &Arc<dyn Computer>,
+    ) -> Result<Self, Error> {
+        let checkout = computer.files().resolve(checkout).map_err(|source| Error::Folder {
+            folder: format!("the catalogue folder {}", checkout.display()),
+            source,
         })?;
         let State::Commit(named) = state else {
             return Ok(Self {
@@ -75,16 +79,22 @@ impl Catalogue {
             });
         };
         if !computer.is_in_git(&checkout) {
-            bail!(
+            return Err(Error::NoCommit(format!(
                 "{} is not a git checkout, so there is no commit to read the catalogue from. Clone the catalogue with git, or add --working-files to read the files as they are",
                 checkout.display()
-            );
+            )));
         }
         let commit = computer.commit_named(&checkout, named).ok_or_else(|| {
-            anyhow!("the catalogue in {} has no commit '{named}'", checkout.display())
+            Error::NoCommit(format!(
+                "the catalogue in {} has no commit '{named}'",
+                checkout.display()
+            ))
         })?;
         let folder = computer.copy_of_commit(&checkout, &commit)?.ok_or_else(|| {
-            anyhow!("the files of '{named}' in {} cannot be read from git", checkout.display())
+            Error::NoCommit(format!(
+                "the files of '{named}' in {} cannot be read from git",
+                checkout.display()
+            ))
         })?;
         Ok(Self {
             folder,
@@ -181,9 +191,9 @@ impl Catalogue {
     ///
     /// ```no_run
     /// # use alloy_workbench::catalogue::Catalogue;
-    /// # fn check(catalogue: &Catalogue) -> anyhow::Result<()> {
+    /// # fn check(catalogue: &Catalogue) -> Result<(), String> {
     /// if !catalogue.is_working_files() {
-    ///     anyhow::bail!("this is a copy of a commit. Open the working files to edit them");
+    ///     return Err("this is a copy of a commit. Open the working files to edit them".into());
     /// }
     /// # Ok(())
     /// # }

@@ -1,9 +1,8 @@
 //! `assay.toml`: what only a person can say about a codebase. People write it
 //! and the command lines read it. What it says about the projects of the codebase
 //! is read by [`alloy_graph::ecosystems`].
-use crate::names::Names;
+use crate::{Error, SettingsProblem, names::Names};
 use alloy_graph::{DomainModel, files::FileGateway, model::NamedNode};
-use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
@@ -61,24 +60,30 @@ impl Settings {
     ///
     /// files.put("/rates/assay.toml", "[check.\"team/rust/prefer-fake\"]\n");
     /// assert!(Settings::read(&files, Path::new("/rates"), &model).is_err());
-    /// # Ok::<(), anyhow::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn read(files: &dyn FileGateway, root: &Path, model: &DomainModel) -> Result<Self> {
+    pub fn read(files: &dyn FileGateway, root: &Path, model: &DomainModel) -> Result<Self, Error> {
+        Self::written(files, root, model).map_err(Error::Settings)
+    }
+
+    fn written(
+        files: &dyn FileGateway,
+        root: &Path,
+        model: &DomainModel,
+    ) -> Result<Self, SettingsProblem> {
         let path = root.join(FILE);
         if files.kind(&path).is_none() {
             return Ok(Self::default());
         }
-        let problem = || format!("{FILE} cannot be used");
-        let text = files.read(&path).with_context(problem)?;
-        let written: Written = toml::from_str(&text).with_context(problem)?;
+        let text = files.read(&path)?;
+        let written: Written = toml::from_str(&text)?;
         let names = Names::of(model);
         let mut checks = HashMap::new();
         for (name, table) in written.check {
-            let intent = names.find(&name).with_context(problem)?;
+            let intent = names.find(&name)?;
             let table = table.into_iter().map(|(key, value)| (key, json(value))).collect();
             if checks.insert(intent, table).is_some() {
-                return Err(anyhow!("[check.\"{name}\"] is for an intent that has another table"))
-                    .with_context(problem);
+                return Err(SettingsProblem::Repeated { name });
             }
         }
         Ok(Self { checks })

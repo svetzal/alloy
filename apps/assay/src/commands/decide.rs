@@ -6,11 +6,11 @@ use crate::{
     words::{self, count, line},
 };
 use alloy_graph::{
-    Error,
+    Error::NotRecognized,
     domain::{Decision, Standing, Undecided, close, commands::Command, humanise},
     ecosystems::Project,
 };
-use alloy_workbench::{Common, Edit, Names, Session, computer::Computer, key};
+use alloy_workbench::{Common, Edit, Error, Names, Session, computer::Computer, key};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc};
@@ -125,17 +125,16 @@ fn no_longer_expected<'a>(before: &'a Standing, after: &Standing) -> Vec<&'a str
 /// one project with no ecosystem, which only the general intents are for, and
 /// there is something to tell the person.
 fn projects(session: &Session) -> Result<(Vec<Project>, Option<String>)> {
-    session.projects().map(|projects| (projects, None)).or_else(|error| {
-        match error.downcast_ref::<Error>() {
-            Some(Error::NotRecognized(why)) => Ok((
-                vec![Project::at_root(BTreeSet::new())],
-                Some(format!(
-                    "Only the general intents are here: {why}. When there is no code yet, add the file that starts it, such as Cargo.toml or mix.exs, and run this again for the intents of its language."
-                )),
+    match session.projects() {
+        Ok(projects) => Ok((projects, None)),
+        Err(Error::Graph(NotRecognized(why))) => Ok((
+            vec![Project::at_root(BTreeSet::new())],
+            Some(format!(
+                "Only the general intents are here: {why}. When there is no code yet, add the file that starts it, such as Cargo.toml or mix.exs, and run this again for the intents of its language."
             )),
-            _ => Err(error),
-        }
-    })
+        )),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// What is said about every intent that was not decided about. There can be more

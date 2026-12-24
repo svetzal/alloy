@@ -1,8 +1,8 @@
 //! What a command has to say, and how it leaves the program: the answer on
 //! standard output, notices on standard error, and an exit code.
-use anyhow::Result;
 use serde_json::Value;
 use std::{
+    error::Error,
     io::{ErrorKind, Write},
     process::ExitCode,
 };
@@ -92,26 +92,33 @@ impl Printed {
     ///
     /// [`finish`] prints it. A test looks at it, and need not start the program.
     ///
+    /// The error can be of any type, so an application gives what it collects its
+    /// errors in, and this library need not know what that is.
+    ///
     /// ```
-    /// use alloy_workbench::{Answer, Printed};
+    /// use alloy_workbench::{Answer, Error, Printed};
+    /// use std::io::ErrorKind;
     ///
     /// let answer = Answer {
     ///     text: "1 intent has drifted.\n".into(),
     ///     notices: vec!["One record was left out.".into()],
     ///     code: 1,
     /// };
-    /// let printed = Printed::of(Ok(answer));
+    /// let printed = Printed::of(Ok::<_, Error>(answer));
     /// assert_eq!(printed.out, "1 intent has drifted.\n");
     /// assert_eq!(printed.err, "One record was left out.\n");
     /// assert_eq!(printed.code, 1);
     ///
     /// // An error is printed with everything that led to it, and there is no answer.
-    /// let printed = Printed::of(Err(anyhow::anyhow!("no such file").context("it cannot be read")));
+    /// let printed = Printed::of(Err(Error::Folder {
+    ///     folder: "the current folder".into(),
+    ///     source: ErrorKind::NotFound.into(),
+    /// }));
     /// assert_eq!(printed.out, "");
-    /// assert_eq!(printed.err, "error: it cannot be read: no such file\n");
+    /// assert_eq!(printed.err, "error: the current folder cannot be read: entity not found\n");
     /// assert_eq!(printed.code, 2);
     /// ```
-    pub fn of(answer: Result<Answer>) -> Self {
+    pub fn of(answer: Result<Answer, impl Into<Box<dyn Error>>>) -> Self {
         match answer {
             Ok(answer) => Self {
                 out: answer.text,
@@ -120,11 +127,17 @@ impl Printed {
             },
             Err(error) => Self {
                 out: String::new(),
-                err: format!("error: {error:#}\n"),
+                err: format!("error: {}\n", with_sources(&*error.into())),
                 code: FAILED,
             },
         }
     }
+}
+
+/// An error, and after it everything that led to it.
+fn with_sources(error: &dyn Error) -> String {
+    let sources = std::iter::successors(error.source(), |source| (*source).source());
+    sources.fold(error.to_string(), |said, source| format!("{said}: {source}"))
 }
 
 /// Print what a command answered, or why it failed, and end with its code.
@@ -133,10 +146,10 @@ impl Printed {
 /// led to it, and the exit code is then 2.
 ///
 /// ```no_run
-/// use alloy_workbench::{Answer, finish};
+/// use alloy_workbench::{Answer, Error, finish};
 /// use std::process::ExitCode;
 ///
-/// fn run() -> anyhow::Result<Answer> {
+/// fn run() -> Result<Answer, Error> {
 ///     Ok(Answer {
 ///         text: "1 intent has drifted.\n".into(),
 ///         code: 1,
@@ -148,7 +161,7 @@ impl Printed {
 ///     finish(run())
 /// }
 /// ```
-pub fn finish(answer: Result<Answer>) -> ExitCode {
+pub fn finish(answer: Result<Answer, impl Into<Box<dyn Error>>>) -> ExitCode {
     let printed = Printed::of(answer);
     let mut out = std::io::stdout().lock();
     match out.write_all(printed.out.as_bytes()).and_then(|()| out.flush()) {

@@ -38,6 +38,7 @@ pub fn run(common: &Common, all: bool, computer: &Arc<dyn Computer>) -> Result<A
     let without_record = match session.projects() {
         Ok(projects) => Some(session.model.without_record(&projects)),
         Err(error) => {
+            let error = anyhow::Error::from(error);
             notices
                 .push(format!("Which other intents are for this codebase is not known: {error:#}"));
             None

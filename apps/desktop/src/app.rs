@@ -292,7 +292,7 @@ impl AlloyApp {
         let Some(open) = &mut self.open else {
             return;
         };
-        let created = match open.edit.make(command) {
+        let created = match open.edit.make(command).map_err(anyhow::Error::from) {
             Ok(created) => created,
             Err(refusal) if self.dialog.is_some() => {
                 self.refusal = Some(format!("{refusal:#}"));

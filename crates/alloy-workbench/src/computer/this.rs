@@ -3,12 +3,12 @@ use super::{
     Computer, cache,
     listing::{committed, contents, line, wanted},
 };
+use crate::Error;
 use alloy_graph::{
     env::{Clock, RevisionGateway, SystemClock},
     files::{DiskFiles, FileGateway},
     git::{self, GitRevision},
 };
-use anyhow::Result;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -71,7 +71,7 @@ impl Computer for ThisComputer {
         object_named(folder, &format!("{name}^{{commit}}"))
     }
 
-    fn copy_of_commit(&self, folder: &Path, commit: &str) -> Result<Option<PathBuf>> {
+    fn copy_of_commit(&self, folder: &Path, commit: &str) -> Result<Option<PathBuf>, Error> {
         let read = || {
             let tree = object_named(folder, &format!("{commit}:./"))?;
             let entries = committed(&git::read(folder, &["ls-tree", "-r", "-z", commit], b"")?)?;
