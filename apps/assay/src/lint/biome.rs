@@ -566,6 +566,74 @@ impl Open {
             },
         );
     }
+
+    fn ask_about_overrides(&mut self, differs: Differs<'_>) {
+        for InOverride {
+            path,
+            includes,
+            rules,
+        } in differs.off_for
+        {
+            self.ask(
+                format!(
+                    "Is it right that {} is off for some files? An override in {path} switches it off for {}.",
+                    listed(&rules, "and"),
+                    few(includes.to_vec())
+                ),
+                path,
+            );
+        }
+        for InOverride {
+            path,
+            includes,
+            rules,
+        } in differs.only_for
+        {
+            self.ask(
+                format!(
+                    "Does an override cover all the code that matters? The settings switch {} on only for {}, in an override in {path}.",
+                    listed(&rules, "and"),
+                    few(includes.to_vec())
+                ),
+                path,
+            );
+        }
+    }
+
+    /// A domain that is set to none switches off its rules, and the settings do
+    /// not say which rules those are.
+    fn ask_about_domains(&mut self, rules: &[String], path: &str, switches: &Switches) {
+        let none: Vec<String> = switches
+            .linter
+            .iter()
+            .flat_map(|linter| linter.domains.iter().flatten())
+            .filter(|(_, value)| **value == "none")
+            .map(|(domain, _)| domain.clone())
+            .collect();
+        if !none.is_empty() {
+            self.ask(
+                format!(
+                    "Is {} in the domain {}? {path} sets that to none, which switches off its rules, also those that the settings name.",
+                    listed(rules, "or"),
+                    listed(&none, "or")
+                ),
+                path,
+            );
+        }
+    }
+
+    fn ask_about_language(&mut self, rules: &[String], path: &str, switches: &Switches) {
+        let language = switches.javascript.as_ref().and_then(|language| language.linter.as_ref());
+        if language.is_some_and(|linter| linter.enabled == Some(false)) {
+            self.ask(
+                format!(
+                    "Is {} for another language than JavaScript and TypeScript? {path} switches the linter off for those, under javascript.linter.",
+                    listed(rules, "or")
+                ),
+                path,
+            );
+        }
+    }
 }
 
 /// Look at the settings of one folder, which has at least one layer.
@@ -575,109 +643,99 @@ fn look_at(
     faults: &mut Faults,
     open: &mut Open,
 ) -> Result<(), String> {
-    let own = &layers.last().expect("the file itself is always a layer").path;
-    let base = || layers.iter().map(|layer| (layer.path.as_str(), &layer.says.switches));
-    // Without a pattern, an override is for no file.
-    let overrides = || {
-        layers.iter().flat_map(|layer| {
-            layer
-                .says
-                .overrides
-                .iter()
-                .flatten()
-                .filter_map(|one| Some((&layer.path, one.includes.as_ref()?, &one.switches)))
-                .filter(|(_, includes, _)| !includes.is_empty())
-        })
-    };
-    let mut off_for: Vec<(&String, &Vec<String>, Vec<String>)> = vec![];
-    let mut only_for: Vec<(&String, &Vec<String>, Vec<String>)> = vec![];
+    let mut differs = Differs::default();
     for rule in rules {
-        let everywhere = standing(base(), rule)?;
-        let mut on_somewhere = false;
-        for (path, includes, switches) in overrides() {
-            let there = standing(base().chain([(path.as_str(), switches)]), rule)?;
-            if let Standing::Named(level) = there {
-                open.note_level(rule, level, path);
-            }
-            let told = match (&everywhere, there) {
-                (Standing::Off(..), Standing::Off(..)) => continue,
-                (Standing::Off(..), _) => {
-                    on_somewhere = true;
-                    &mut only_for
-                }
-                (_, Standing::Off(..)) => &mut off_for,
-                _ => continue,
-            };
-            match told.iter_mut().find(|one| (one.0, one.1) == (path, includes)) {
-                Some((.., rules)) => add(rules, rule.to_string()),
-                None => told.push((path, includes, vec![rule.to_string()])),
-            }
-        }
-        match everywhere {
-            Standing::Named(level) => open.note_level(rule, level, own),
-            Standing::Unnamed => {
-                open.unnamed.insert(rule.to_string());
-                open.to_add.insert(rule.setting());
-                add(&mut open.to_name_in, in_file(own));
-            }
-            Standing::Off(..) if on_somewhere => {
-                open.partly_on.insert(rule.to_string());
-            }
-            Standing::Off(fault, path) => {
-                faults.insert((fault, Some(path), rule.to_string()));
-            }
-        }
+        look_at_rule(layers, rule, faults, open, &mut differs)?;
     }
-    for (path, includes, rules) in off_for {
-        open.ask(
-            format!(
-                "Is it right that {} is off for some files? An override in {path} switches it off for {}.",
-                listed(&rules, "and"),
-                few(includes.clone())
-            ),
-            path,
-        );
+    open.ask_about_overrides(differs);
+    let rules: Vec<String> = rules.iter().map(Rule::to_string).collect();
+    let in_overrides = overrides(layers).map(|(path, _, switches)| (path, switches));
+    for (path, switches) in base(layers).chain(in_overrides) {
+        open.ask_about_domains(&rules, path, switches);
+        open.ask_about_language(&rules, path, switches);
     }
-    for (path, includes, rules) in only_for {
-        open.ask(
-            format!(
-                "Does an override cover all the code that matters? The settings switch {} on only for {}, in an override in {path}.",
-                listed(&rules, "and"),
-                few(includes.clone())
-            ),
-            path,
-        );
-    }
-    let all_rules: Vec<String> = rules.iter().map(Rule::to_string).collect();
-    let switches =
-        || base().chain(overrides().map(|(path, _, switches)| (path.as_str(), switches)));
-    for (path, switches) in switches() {
-        let none: Vec<String> = switches
-            .linter
+    Ok(())
+}
+
+/// What the layers say for every file, each with its path.
+fn base(layers: &[Layer]) -> impl Iterator<Item = (&str, &Switches)> {
+    layers.iter().map(|layer| (layer.path.as_str(), &layer.says.switches))
+}
+
+/// The overrides of the layers, each with the path of its file and its patterns.
+/// Without a pattern, an override is for no file.
+fn overrides(layers: &[Layer]) -> impl Iterator<Item = (&str, &[String], &Switches)> {
+    layers.iter().flat_map(|layer| {
+        layer
+            .says
+            .overrides
             .iter()
-            .flat_map(|linter| linter.domains.iter().flatten())
-            .filter(|(_, value)| **value == "none")
-            .map(|(domain, _)| domain.clone())
-            .collect();
-        if !none.is_empty() {
-            open.ask(
-                format!(
-                    "Is {} in the domain {}? {path} sets that to none, which switches off its rules, also those that the settings name.",
-                    listed(&all_rules, "or"),
-                    listed(&none, "or")
-                ),
-                path,
-            );
+            .flatten()
+            .filter_map(|one| Some((layer.path.as_str(), one.includes.as_deref()?, &one.switches)))
+            .filter(|(_, includes, _)| !includes.is_empty())
+    })
+}
+
+/// The rules that stand otherwise in an override than everywhere else.
+#[derive(Default)]
+struct Differs<'a> {
+    off_for: Vec<InOverride<'a>>,
+    only_for: Vec<InOverride<'a>>,
+}
+
+/// Rules, with the file and the patterns of the override that is about them.
+struct InOverride<'a> {
+    path: &'a str,
+    includes: &'a [String],
+    rules: Vec<String>,
+}
+
+/// Look at how one rule stands, everywhere and in each override.
+fn look_at_rule<'a>(
+    layers: &'a [Layer],
+    rule: &Rule,
+    faults: &mut Faults,
+    open: &mut Open,
+    differs: &mut Differs<'a>,
+) -> Result<(), String> {
+    let everywhere = standing(base(layers), rule)?;
+    let mut on_somewhere = false;
+    for (path, includes, switches) in overrides(layers) {
+        let there = standing(base(layers).chain([(path, switches)]), rule)?;
+        if let Standing::Named(level) = there {
+            open.note_level(rule, level, path);
         }
-        let language = switches.javascript.as_ref().and_then(|language| language.linter.as_ref());
-        if language.is_some_and(|linter| linter.enabled == Some(false)) {
-            open.ask(
-                format!(
-                    "Is {} for another language than JavaScript and TypeScript? {path} switches the linter off for those, under javascript.linter.",
-                    listed(&all_rules, "or")
-                ),
+        let told = match (&everywhere, there) {
+            (Standing::Off(..), Standing::Off(..)) => continue,
+            (Standing::Off(..), _) => {
+                on_somewhere = true;
+                &mut differs.only_for
+            }
+            (_, Standing::Off(..)) => &mut differs.off_for,
+            _ => continue,
+        };
+        match told.iter_mut().find(|one| (one.path, one.includes) == (path, includes)) {
+            Some(one) => add(&mut one.rules, rule.to_string()),
+            None => told.push(InOverride {
                 path,
-            );
+                includes,
+                rules: vec![rule.to_string()],
+            }),
+        }
+    }
+    let own = &layers.last().expect("the file itself is always a layer").path;
+    match everywhere {
+        Standing::Named(level) => open.note_level(rule, level, own),
+        Standing::Unnamed => {
+            open.unnamed.insert(rule.to_string());
+            open.to_add.insert(rule.setting());
+            add(&mut open.to_name_in, in_file(own));
+        }
+        Standing::Off(..) if on_somewhere => {
+            open.partly_on.insert(rule.to_string());
+        }
+        Standing::Off(fault, path) => {
+            faults.insert((fault, Some(path), rule.to_string()));
         }
     }
     Ok(())
