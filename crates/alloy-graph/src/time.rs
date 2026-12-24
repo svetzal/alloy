@@ -3,7 +3,7 @@
 //! The records are read by other tools and by older versions of this library. So what is
 //! accepted here is RFC 3339 for a time and year, month and day for a date, and not
 //! everything that the date library can read.
-use jiff::{Timestamp, civil::Date};
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 /// The most digits of a fraction of a second that are kept.
 const NANOSECOND_DIGITS: usize = 9;
@@ -65,7 +65,9 @@ pub(crate) fn read_time(text: &str) -> Option<Timestamp> {
     if !is_offset && !zone.eq_ignore_ascii_case("z") {
         return None;
     }
-    format!("{to_the_second}.{fraction}{zone}").parse().ok()
+    let time: Timestamp = format!("{to_the_second}.{fraction}{zone}").parse().ok()?;
+    // An offset can put the time before the year 0 in UTC, and RFC 3339 cannot write that.
+    (TimeZone::UTC.to_datetime(time).year() >= 0).then_some(time)
 }
 
 /// Read a date: year, month and day, with or without zeros in front.
@@ -179,6 +181,14 @@ mod tests {
         ] {
             assert_eq!(read_time(text), None, "{text}");
         }
+    }
+
+    /// Such a time would be written with a sign and six digits, which is not read.
+    #[test]
+    fn a_time_before_the_year_0_in_utc_is_not_read() {
+        assert_eq!(read_time("0000-01-01T00:00:00+00:01"), None);
+        let first = read_time("0000-01-01T00:00:00Z").unwrap();
+        assert_eq!(read_time(&to_the_second(first)), Some(first));
     }
 
     #[test]
