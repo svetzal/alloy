@@ -36,6 +36,7 @@ impl Group {
         }
     }
 
+    /// The name of the group in the JSON output.
     pub fn name(self) -> &'static str {
         match self {
             Self::AdoptedNotHeld => "adopted_not_held",
