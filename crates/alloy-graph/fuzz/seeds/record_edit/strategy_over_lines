@@ -1,0 +1,9 @@
+sSplit it.
+
+Then "name" the parts.
+---
+title = "Keep modules small"
+strategy = """
+Split a module that does two things.
+"""
+own_field = [1, 2] # not one that Alloy knows

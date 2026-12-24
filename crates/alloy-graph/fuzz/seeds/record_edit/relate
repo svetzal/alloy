@@ -1,0 +1,5 @@
+r
+---
+title = "Keep modules small"
+relations = [ { type = "serves", target = "team/other" } ]
+tags = ["size"]

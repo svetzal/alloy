@@ -1,0 +1,8 @@
+sSplit it.
+Name the parts.
+---
+title = "Keep modules small"
+strategy = """
+Split it.
+"""
+threat = "Nobody can read it."

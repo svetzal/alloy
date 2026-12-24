@@ -1,0 +1,9 @@
+EEach module has one reason to change.
+---
+title = "Keep modules small"
+evidence = [
+  { type = "gate", description = "No file is over the limit.", required = true }, # a number
+  # The rest is for people.
+  { description = "A new colleague can say what it is for." }
+]
+tradeoff = "There are more files."

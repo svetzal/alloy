@@ -6,6 +6,8 @@ members = [
     "apps/desktop",
     "apps/smelt",
 ]
+# The fuzz targets need a nightly compiler, so they are a workspace of their own.
+exclude = ["crates/alloy-graph/fuzz"]
 resolver = "3"
 
 # The version of the apps. The command-line tools `assay` and `smelt` are

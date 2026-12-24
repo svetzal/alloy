@@ -1,0 +1,9 @@
+kWork that is done is lost.
+---
+kind = "threat"
+text = "Work is gone." # short
+
+[[reworded]]
+intent = "team/small"
+was = "It is gone."
+as = "Work is gone."

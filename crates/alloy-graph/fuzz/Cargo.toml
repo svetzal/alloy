@@ -1,0 +1,44 @@
+# The fuzz targets of alloy-graph. They need a nightly compiler, so this crate is
+# a workspace of its own and no gate builds it. How to run them is in ../AGENTS.md.
+[package]
+name = "alloy-graph-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+alloy-graph = { path = ".." }
+jiff = { version = "1", default-features = false, features = ["std"] }
+libfuzzer-sys = "0.4"
+toml = "1"
+toml_edit = "0.25"
+
+[[bin]]
+name = "time"
+path = "fuzz_targets/time.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "record_edit"
+path = "fuzz_targets/record_edit.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+
+# The same as in the main workspace, which this crate cannot take them from.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"

@@ -1,0 +1,15 @@
+d
+---
+title = "Keep modules small"
+
+# What shows it.
+[[evidence]]
+type = "review"
+description = "Each module does one thing."
+
+[[evidence]]
+type = "gate"
+description = "No file is over the limit."
+
+[examples.rust]
+good = "mod rates;"

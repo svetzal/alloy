@@ -513,5 +513,30 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 Run the gates in [the root `AGENTS.md`](../../AGENTS.md#ci). All must be green before you
 push.
 
+### Fuzzing
+
+`fuzz/` has a target for each text that this library takes apart itself. No gate runs
+them. Run one for a minute or more after a change to the code it is about:
+
+| Target | Run it after a change to | What it asserts |
+| --- | --- | --- |
+| `time` | `time.rs` | It reads what a second reader in the target reads. What is read can be written, and then reads as the same second and day. |
+| `record_edit` | `record_text.rs`, `catalogue_files.rs`, or how a command changes a text | An edit is saved as it was shown, or refused with the file as it was. Nothing outside the field changes, and Windows line ends stay. |
+
+```bash
+cargo install cargo-fuzz --locked   # one time; a nightly toolchain has to be there too
+cd crates/alloy-graph
+mkdir -p fuzz/corpus/time
+cargo +nightly fuzz run -s none time fuzz/corpus/time fuzz/seeds/time -- -max_total_time=60
+```
+
+- `-s none` leaves the address sanitizer out. This code has no `unsafe`, and it runs
+  about twice as fast without.
+- The targets use the public interface only. Do not make something public for them.
+- When a target finds a fault, write an ordinary test that fails on it, fix the fault, and
+  add the input to `fuzz/seeds/`. Do not weaken what the target asserts.
+- `fuzz/` is a workspace of its own with its own lock file, so the gates need no nightly
+  compiler and do not look at its dependencies.
+
 Read the crate sources in `~/.cargo/registry` before you write against the
 Oxigraph API. It changed in recent releases.

@@ -1,0 +1,6 @@
+p
+---
+title = "Keep modules small"
+[[relations]]
+type = "specializes" # loosely
+target = "team/gone"

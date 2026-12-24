@@ -1,0 +1,5 @@
+tKeep modules smaller than "that"
+---
+# Agreed in the spring.
+title = 'Keep modules small'   # the old name was longer
+status   = "accepted"

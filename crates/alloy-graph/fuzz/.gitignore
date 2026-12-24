@@ -1,0 +1,5 @@
+# What a run of the fuzzer makes. What it finds becomes an ordinary test.
+/artifacts/
+/corpus/
+/coverage/
+/target/
