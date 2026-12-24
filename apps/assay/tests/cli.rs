@@ -1832,6 +1832,38 @@ fn adopting_all_leaves_every_decision_as_it_was() {
 }
 
 #[test]
+fn turning_down_the_intent_for_the_language_offers_the_general_one() {
+    let world = World::described();
+    world.teach(&[
+        ("team/isolate", ""),
+        (
+            "team/rust/isolate",
+            "relations = [{ type = \"specializes\", target = \"team/isolate\" }]",
+        ),
+    ]);
+    world.ok(&["adopt", "--all", "--apply"]);
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(entry(&status, "team/rust/isolate")["decision"]["choice"], "adopted");
+    assert_eq!(no_record(&status), [""; 0]);
+
+    let decline = [
+        "decline",
+        "rust/isolate",
+        "--reason",
+        "It does not fit.",
+        "--apply",
+    ];
+    world.ok(&decline);
+
+    assert_eq!(no_record(&world.json(&["status"]).1), ["team/isolate: no_check"]);
+    let (_, report) = world.json(&["adopt", "--all", "--apply"]);
+    assert_eq!(changed(&report), ["team/isolate"]);
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(entry(&status, "team/rust/isolate")["decision"]["choice"], "declined");
+    assert_eq!(no_record(&status), [""; 0]);
+}
+
+#[test]
 fn a_catalogue_that_grew_adds_only_what_is_new() {
     let world = World::described();
     world.ok(&["adopt", "--all", "--apply"]);

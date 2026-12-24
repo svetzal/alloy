@@ -20,13 +20,16 @@ Which intents a codebase has to do with, and which of its decisions become guida
   `ecosystems::files_named`. Do not write another walk.
   The answer depends on the files of the codebase alone: never on git being there or
   on what a person set for themselves.
-- `DomainModel::intents_for` is the one rule for "for this codebase": the intents for
-  any of its projects. For a project, they are the general intents and those of its
+- `DomainModel::intents_for` is the one rule for "for this codebase": the intents for any
+  of its projects. For a project, they are the general intents and those of its
   ecosystems. A general intent is left out when one for the project specializes it,
-  because that one stands for it. An intent in a nested ecosystem needs each
-  ecosystem it is nested in, in one project (`DomainModel::is_for`). An intent whose
-  status says that it should no longer guide work (`Status::guides_work`) is for no
-  codebase, and stands for nothing.
+  because that one stands for it. It does so only while the codebase adopted it or has yet
+  to decide about it. One that the codebase declined or put off, or that a person said
+  does not apply, stands for nothing, so the general one is listed again. The specific one
+  is still for the codebase. `DomainModel::left_out` says which ones are set aside in this
+  way. An intent in a nested ecosystem needs each ecosystem it is nested in, in one
+  project (`DomainModel::is_for`). An intent whose status says that it should no longer
+  guide work (`Status::guides_work`) is for no codebase, and stands for nothing.
 - `DomainModel::without_record` lists the intents that have neither a decision
   nor an observation: those that nothing checks, and those with a check and no
   recorded result. An intent with a check for the codebase is listed even when

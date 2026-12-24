@@ -232,6 +232,12 @@ impl DomainModel {
     /// because that one stands for it there. Nothing stands for it in a project
     /// of another ecosystem, so there it is listed.
     ///
+    /// An intent stands for a general one only while the codebase adopted it or
+    /// has yet to decide about it. One that the codebase declined or put off, or
+    /// that a person said does not apply, is still for the codebase and stands for
+    /// nothing, so the general one is listed beside it. [`Self::left_out`] says
+    /// which these are.
+    ///
     /// An intent whose status says that it should no longer guide work is for
     /// no codebase, and stands for nothing.
     ///
@@ -269,10 +275,13 @@ impl DomainModel {
                 .partition(|intent| {
                     folders_of_key(&intent_key(intent).unwrap_or_default()).is_empty()
                 });
-            let specialized: HashSet<&NamedNode> =
-                specific.iter().flat_map(|intent| self.nodes(intent, &T.specializes)).collect();
+            let stood_for: HashSet<&NamedNode> = specific
+                .iter()
+                .filter(|intent| self.left_out(intent).is_none())
+                .flat_map(|intent| self.nodes(intent, &T.specializes))
+                .collect();
             found.extend(specific);
-            found.extend(general.into_iter().filter(|intent| !specialized.contains(intent)));
+            found.extend(general.into_iter().filter(|intent| !stood_for.contains(intent)));
         }
         self.intent_rows.iter().filter(|row| found.contains(&row.iri)).collect()
     }
@@ -371,9 +380,11 @@ impl DomainModel {
     /// not apply here is not, and neither is one whose status says that it should
     /// no longer guide work.
     ///
-    /// A general intent with a check for one of the ecosystems is here even when
-    /// another stands for it, as in [`Self::without_record`]: that check runs, and
-    /// what it finds waits for a decision.
+    /// A general intent is here when nothing stands for it, as
+    /// [`Self::intents_for`] says, so it is back when the codebase turns down the
+    /// one that specializes it. One with a check for one of the ecosystems is here
+    /// even when another stands for it, as in [`Self::without_record`]: that check
+    /// runs, and what it finds waits for a decision.
     ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};

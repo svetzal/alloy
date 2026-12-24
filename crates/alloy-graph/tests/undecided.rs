@@ -201,6 +201,104 @@ fn a_general_intent_that_another_stands_for_is_there_only_when_it_has_a_check_he
     assert_eq!(keys(&world.undecided(&[nothing_known])), ["team/fail-loudly", "team/isolate"]);
 }
 
+/// A general intent and one for Rust that specializes it.
+fn general_and_specific() -> World {
+    World::new(&[
+        ("team/isolate", ""),
+        ("team/rust/isolate", &format!("{CHECKED}\n{}", specializes("team/isolate"))),
+    ])
+}
+
+/// How an intent is set aside, in words and as what somebody does.
+type SettingAside = (&'static str, fn(&World));
+
+#[test]
+fn an_intent_that_was_set_aside_no_longer_stands_for_the_general_one() {
+    let set_aside: [SettingAside; 4] = [
+        ("declined", |world| world.decide("team/rust/isolate", Decision::Declined)),
+        ("put off", |world| world.decide("team/rust/isolate", Decision::Deferred)),
+        ("a person said that it does not apply", |world| {
+            world.see("team/rust/isolate", Outcome::DoesNotApply);
+        }),
+        ("adopted, and then a person said so", |world| {
+            world.decide("team/rust/isolate", Decision::Adopted);
+            world.see("team/rust/isolate", Outcome::DoesNotApply);
+        }),
+    ];
+    for (how, set_it_aside) in set_aside {
+        let world = general_and_specific();
+        set_it_aside(&world);
+        assert_eq!(world.keys(), ["team/isolate"], "{how}");
+        // The general one can then be decided about, and nothing is left.
+        world.decide("team/isolate", Decision::Adopted);
+        assert_eq!(world.keys(), [""; 0], "{how}");
+    }
+}
+
+#[test]
+fn an_adopted_intent_stands_for_the_general_one() {
+    let world = general_and_specific();
+    world.decide("team/rust/isolate", Decision::Adopted);
+    assert_eq!(world.keys(), [""; 0]);
+    // Adopted after all, it stands for the general one again.
+    world.decide("team/rust/isolate", Decision::Declined);
+    world.decide("team/rust/isolate", Decision::Adopted);
+    assert_eq!(world.keys(), [""; 0]);
+}
+
+#[test]
+fn an_undecided_intent_stands_for_the_general_one_whatever_a_check_found() {
+    for verdict in [
+        Verdict::Held,
+        Verdict::NotHeld,
+        Verdict::FoundNoFault,
+        Verdict::NoVerdict("It crashed.".into()),
+        Verdict::DoesNotApply,
+    ] {
+        let world = general_and_specific();
+        let told = format!("{verdict:?}");
+        world.check(&[common::found(
+            "team/rust/isolate",
+            verdict,
+            serde_json::json!({}),
+        )]);
+        assert_eq!(world.keys(), ["team/rust/isolate"], "{told}");
+    }
+}
+
+#[test]
+fn an_intent_that_changed_since_a_person_ruled_it_out_stands_for_the_general_one_again() {
+    let world = general_and_specific();
+    world.see("team/rust/isolate", Outcome::DoesNotApply);
+    assert_eq!(world.keys(), ["team/isolate"]);
+    let changed = format!("strategy = \"Another one.\"\n{}", specializes("team/isolate"));
+    world.teach(&[("team/rust/isolate", &changed)]);
+    // Nobody ruled out what it asks now, so it waits for a decision.
+    assert_eq!(world.keys(), ["team/rust/isolate"]);
+}
+
+#[test]
+fn a_general_intent_is_back_only_when_nothing_stands_for_it_in_one_of_the_projects() {
+    let world = World::new(&[
+        ("team/isolate", ""),
+        ("team/rust/isolate", &specializes("team/isolate")),
+        ("team/rust/no-globals", &specializes("team/isolate")),
+        ("team/elixir/isolate", &specializes("team/isolate")),
+    ]);
+    let projects = [project("", &["rust"]), project("web", &["elixir"])];
+    let undecided = || keys(&world.undecided(&projects));
+    for key in ["team/elixir/isolate", "team/rust/no-globals"] {
+        world.decide(key, Decision::Adopted);
+    }
+    world.decide("team/rust/isolate", Decision::Declined);
+    // Another one for Rust still stands for it there.
+    assert_eq!(undecided(), [""; 0]);
+    world.decide("team/rust/no-globals", Decision::Deferred);
+    // The one for Elixir says nothing about the Rust code.
+    assert_eq!(undecided(), ["team/isolate"]);
+    assert_eq!(keys(&world.undecided(&projects[1..])), [""; 0]);
+}
+
 #[test]
 fn an_intent_that_should_no_longer_guide_work_is_for_no_codebase() {
     for (status, left_out) in [

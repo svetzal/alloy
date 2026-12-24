@@ -131,8 +131,13 @@ The intents for a codebase are those for any of its projects. For one project, t
 are the general intents and those of its ecosystems. A general intent is left out
 when an intent for one of those ecosystems specializes it, because that one stands
 for it. With a project in Rust and another in Elixir, a general intent that only an
-intent for Rust specializes is still listed, for the one in Elixir. An intent in a
-nested ecosystem, such as `craftsperson/elixir/phoenix/`, needs both ecosystems in
-one project. An intent with the status `deprecated`, `contradicted` or `superseded`
-is for no codebase, stands for nothing and is not in these lists. `check` runs a check of
-one only when the codebase has adopted it, or when you name it.
+intent for Rust specializes is still listed, for the one in Elixir.
+
+An intent stands for a general one only while you have adopted it or have yet to decide
+about it. When you decline it or put it off, or a person says that it does not apply here,
+the general one is listed again. You can then decide about that one too.
+
+An intent in a nested ecosystem, such as `craftsperson/elixir/phoenix/`, needs both
+ecosystems in one project. An intent with the status `deprecated`, `contradicted` or
+`superseded` is for no codebase, stands for nothing and is not in these lists. `check`
+runs a check of one only when the codebase has adopted it, or when you name it.

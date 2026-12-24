@@ -77,7 +77,8 @@ Examples:
     #[command(
         after_help = "To start a project on every intent for it, see the list with --all, add
 --apply, and then decline the few that do not fit. When the catalogue has
-grown, --all shows and adopts only what is new.
+grown, --all shows and adopts only what is new. When you turn down an intent that
+stands for a general one, --all offers the general one.
 
 Examples:
   assay adopt prefer-fakes-at-boundaries

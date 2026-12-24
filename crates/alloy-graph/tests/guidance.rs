@@ -287,6 +287,20 @@ fn an_adopted_intent_stands_for_the_adopted_ones_it_specializes() {
 }
 
 #[test]
+fn an_intent_that_was_set_aside_stands_for_no_adopted_one() {
+    for (stance, declined) in [
+        (Decision::Declined, &["Specific"][..]),
+        (Decision::Deferred, &[]),
+    ] {
+        let world = related();
+        world.decide("team/rust/fakes", stance, Some("Because."));
+        let guidance = world.guidance(&["rust"]);
+        assert_eq!(titles(&guidance.adopted), ["General"], "{stance:?}");
+        assert_eq!(titles(&guidance.declined), declined, "{stance:?}");
+    }
+}
+
+#[test]
 fn a_general_intent_stays_where_the_specific_one_does_not_apply() {
     let world = related();
     world.narrow("team/rust/fakes", &["src/api"]);

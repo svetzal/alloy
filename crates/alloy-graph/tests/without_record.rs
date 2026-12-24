@@ -7,8 +7,11 @@
 mod common;
 
 use alloy_graph::{
-    DomainModel, GraphStore, Inputs,
-    domain::{NoRecordReason, WithoutRecord},
+    DomainModel, Draft, GraphStore, Inputs,
+    domain::{
+        Decision, NoRecordReason, WithoutRecord,
+        commands::{Command, stage},
+    },
     ecosystems::Project,
     files::MemoryFiles,
     vocab::{self, Kind},
@@ -46,6 +49,20 @@ fn model_of(records: &[(&str, &str)]) -> DomainModel {
     }));
     files.put_folder("/world/sample");
     model(&files, Path::new("/world/atlas"), Path::new("/world/sample"))
+}
+
+/// The model after the codebase decided about an intent.
+fn decided(model: &DomainModel, key: &str, stance: Decision) -> DomainModel {
+    let command = Command::TakeStance {
+        intent: vocab::instance(Kind::Intent, &[key]),
+        stance,
+        reason: Some("Because.".into()),
+        by: "Robin Example".into(),
+        at: "2026-12-04T12:00:00Z".parse().unwrap(),
+    };
+    let mut draft = Draft::default();
+    stage(&command, model, &common::ids(3), &mut draft).unwrap();
+    model.with_draft(&draft)
 }
 
 /// The intents for a codebase that is one project of these ecosystems.
@@ -105,6 +122,33 @@ fn a_general_intent_gives_way_only_to_one_for_the_codebase() {
         keys(&model, &["elixir", "phoenix"]),
         ["team/elixir/otp", "team/elixir/phoenix/otp", "team/isolate"]
     );
+}
+
+#[test]
+fn a_general_intent_gives_way_only_to_one_that_is_adopted_or_not_decided_about() {
+    let model = model_of(&[
+        ("team/isolate", ""),
+        ("team/rust/isolate", &specializes("team/isolate")),
+    ]);
+    let rust = [project("", &["rust"])];
+    let general = [("team/isolate".to_owned(), NoRecordReason::NoCheck)];
+    let specific = [("team/rust/isolate".to_owned(), NoRecordReason::NoCheck)];
+    assert_eq!(told(&model.without_record(&rust)), specific);
+
+    let adopted = decided(&model, "team/rust/isolate", Decision::Adopted);
+    assert_eq!(keys(&adopted, &["rust"]), ["team/rust/isolate"]);
+    assert_eq!(told(&adopted.without_record(&rust)), []);
+
+    for stance in [Decision::Declined, Decision::Deferred] {
+        let set_aside = decided(&model, "team/rust/isolate", stance);
+        // It is still for the codebase, and no longer stands for the general one.
+        assert_eq!(
+            keys(&set_aside, &["rust"]),
+            ["team/isolate", "team/rust/isolate"],
+            "{stance:?}"
+        );
+        assert_eq!(told(&set_aside.without_record(&rust)), general, "{stance:?}");
+    }
 }
 
 #[test]

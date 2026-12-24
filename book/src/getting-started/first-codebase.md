@@ -70,6 +70,9 @@ no decision, whether it has a check or not. The plan lists them by category.
   person said does not apply. A check that found that an intent does not apply
   decided nothing, so that intent is adopted: a new project has no tests yet.
 - You can decline an intent before you adopt the rest, or after.
+- When you turn down an intent for your language that specializes a general one, run it
+  again. The general one is then [offered](../guide/checking-code.md#what-nothing-checks),
+  because nothing stands for it any more.
 - When the catalogue has grown, run it again. It shows and adopts only what is new.
 - Add the first file of your language, such as `Cargo.toml` or `mix.exs`, before you
   run it. Without one, `assay` cannot tell the language, says so, and takes only the
