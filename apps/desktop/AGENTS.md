@@ -1,7 +1,8 @@
 # AGENTS.md: `apps/desktop/`
 
 `alloy-desktop` is the window on the catalogue and on the records of a codebase, in
-egui. `README.md` says what it does for its user. Keep it true when you change that.
+egui. `book/src/guide/desktop-app.md` says what it does for its user. Keep it true when
+you change that.
 
 **Suggested subagent:** `rust-craftsperson`.
 

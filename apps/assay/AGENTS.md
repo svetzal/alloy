@@ -1,8 +1,9 @@
 # AGENTS.md: `apps/assay/`
 
 `assay` is the command line that checks code against the catalogue's intents and
-keeps a repository's `.intent/` records. `README.md` is its reference: commands,
-settings, exit codes and JSON. Keep it true when you change any of them.
+keeps a repository's `.intent/` records. `book/src/reference/assay.md` is its
+reference: commands, settings, exit codes and JSON. The pages of `book/src/guide/` say how
+people use it. Keep both true when you change any of them.
 
 **Suggested subagent:** `rust-craftsperson`.
 

@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-/// The version of the shape of the JSON reports. README.md describes them.
+/// The version of the shape of the JSON reports. `book/src/reference/smelt.md` describes them.
 const VERSION: u32 = 1;
 
 /// How a file differs from what it should hold.

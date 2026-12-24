@@ -1,0 +1,7 @@
+# The links between the pages of the built book, and the headings they point to. Pages on
+# the web are not asked for, so that the gate gives the same answer every time.
+offline = true
+include_fragments = "full"
+no_progress = true
+# It has a base address for the published site, which is not on this disk.
+exclude_path = ["book/book/404.html"]

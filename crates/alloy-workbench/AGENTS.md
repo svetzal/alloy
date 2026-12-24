@@ -51,8 +51,7 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
   that it is the same on both computers. What is read from the output of git is a pure
   function in `computer/listing.rs`.
 - The options, `assay.toml` and the folder in the cache are relied on by people
-  and by `apps/assay/README.md` and `apps/smelt/README.md`, which describe them. Add to them, and do not
-  rename them.
+  and described in `book/src/reference/`. Add to them, and do not rename them.
 - **An error says what to do next.**
 - What this library does is tested through a front end
   (`apps/assay/tests/cli.rs`, `apps/smelt/tests/cli.rs`,

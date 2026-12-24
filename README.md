@@ -8,15 +8,16 @@ coding agents that work on it.
 It is two command-line tools and a desktop app that work beside the code. There is
 no server.
 
-The authoritative product specification lives in [`docs/`](docs/index.md)
-and is published at <https://vetzal.com/alloy/>. For how to develop in
+The documentation is a book, published at <https://vetzal.ca/alloy/> and kept in
+[`book/`](book/src/SUMMARY.md): a user guide, a reference and the product
+specification. For how to develop in
 this repo — stack, commands, the quality gate, and conventions — see
 [`AGENTS.md`](AGENTS.md).
 
 ## Layout
 
 This is a monorepo with two command-line tools, a desktop app, the two Rust
-libraries behind them and a docs site:
+libraries behind them and a book:
 
 - [`apps/assay/`](apps/assay/README.md): the `assay` CLI. It checks whether a
   codebase's code holds its intents, and keeps the records in its `.intent/`
@@ -33,7 +34,8 @@ libraries behind them and a docs site:
 - [`crates/alloy-workbench/`](crates/alloy-workbench/): what the apps share,
   such as opening the catalogue and the codebase and saving to the files of both
   ([`crates/alloy-workbench/AGENTS.md`](crates/alloy-workbench/AGENTS.md)).
-- [`docs/`](docs/index.md) — the product spec and the VitePress site.
+- [`book/`](book/src/SUMMARY.md): the user guide, the reference and the product
+  specification, built with mdBook.
 
 ## Quick start
 
@@ -59,6 +61,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
+mdbook build book
 ```
 
 See [`AGENTS.md`](AGENTS.md) for the full gates and engineering philosophy.

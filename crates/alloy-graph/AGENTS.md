@@ -403,7 +403,7 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 
 ### The intent model
 
-- The model is the Engineering Intent Record in `docs/intent-model/`:
+- The model is the Engineering Intent Record in `book/src/spec/intent-model/`:
   capability, threat, expectation, strategy, evidence and tradeoff, with scope,
   status, sources and confidence. A claim is a threat, an expectation or a cost
   and nothing else. When an intent applies is said by its expectation and its

@@ -1,0 +1,22 @@
+[book]
+title = "Alloy: engineering intent for teams and their agents"
+authors = ["Stacey Vetzal"]
+description = "Keep the reasons behind your code, check whether the code holds them, and guide the coding agents that work on it"
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+no-section-label = true
+site-url = "/alloy/"
+git-repository-url = "https://github.com/svetzal/alloy"
+
+[output.html.fold]
+enable = true
+level = 0
+
+[build]
+build-dir = "book"
+# A page that SUMMARY.md names and that is not there is an error.
+create-missing = false

@@ -1,4 +1,4 @@
-//! The JSON of every command. README.md describes it. Fields are added to it,
+//! The JSON of every command. `book/src/reference/assay.md` describes it. Fields are added to it,
 //! and a change that breaks a reader raises [`VERSION`].
 use alloy_graph::{
     DomainModel,

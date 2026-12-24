@@ -3,17 +3,16 @@
 Alloy is a product for capturing and refining **engineering intent**. It
 sits above the Rust "Foundry" execution engine and integrates with it
 through versioned artifacts. This is a **monorepo** with two command-line tools,
-a desktop app, the two Rust libraries behind them and a documentation site. There
+a desktop app, the two Rust libraries behind them and a book. There
 is no server, no database and no web app: Stacey Vetzal retired them on
 2026-12-12.
 
-> **The product spec lives in `docs/`.** It is the authoritative source
-> of truth for the domain. Start at `docs/index.md`, then
-> `docs/delivery/mvp.md`, `docs/data-model/core-entities.md`, and
-> `docs/integration/architectural-decision.md`. **Do not modify `docs/`**
-> as part of implementation work — treat it as read-only spec. `docs/` is
-> also the source for the published documentation site (see
-> [Documentation site](#documentation-site)).
+> **The product spec lives in `book/src/spec/`.** It is the authoritative source
+> of truth for the domain. Start at `index.md` there, then
+> `delivery/mvp.md`, `data-model/core-entities.md`, and
+> `integration/architectural-decision.md`. **Do not modify the spec**
+> as part of implementation work. The user guide and the reference beside it are
+> different: they change with the behavior (see [The book](#the-book)).
 
 The Foundry integration itself is **out of scope** for current work
 unless a task says otherwise.
@@ -98,44 +97,39 @@ alloy/
 │       ├── src/            # options, computer, catalogue, session, author, settings, names
 │       ├── tests/          # both computers, and opening a catalogue
 │       └── AGENTS.md       # what belongs there
-├── docs/                   # PRODUCT SPEC (read-only) + VitePress site source
-│   └── .vitepress/         # VitePress config: wikilink plugin + generated sidebar
-├── .github/workflows/      # ci.yml (Rust gate + docs check), docs.yml, release.yml
+├── book/                   # mdBook, published to GitHub Pages
+│   └── src/                # user guide, reference, and spec/: PRODUCT SPEC (read-only)
+├── .github/workflows/      # ci.yml (Rust gate + book check), docs.yml, release.yml
 ├── Cargo.toml              # cargo workspace: members, version of the apps, lints, profiles
 ├── Cargo.lock              # one lock file for every Rust crate
-├── package.json            # Bun-managed VitePress toolchain (docs only)
+├── lychee.toml             # how the links of the built book are checked
 └── AGENTS.md               # this file (shared concerns + routing table)
 ```
 
-## Documentation site
+## The book
 
-The `docs/` wiki is published as a **VitePress** site to **GitHub Pages**
-at `https://svetzal.github.io/alloy/`. The Bun toolchain at the repo root
-manages it (mirroring the epilogue-tracker docs setup).
+`book/` is an **mdBook**, published to **GitHub Pages** at `https://vetzal.ca/alloy/`. It
+is the only documentation for users, and it holds the product spec.
+
+| Folder in `book/src/` | What it holds | When it changes |
+| --- | --- | --- |
+| `getting-started/`, `guide/` | How to do a thing, and why, for a person who uses Alloy | With the behavior it describes, in the same commit |
+| `reference/` | Commands, options, exit codes, settings and JSON | The same |
+| `spec/` | The product spec | Only when the task is to change the spec |
 
 ```bash
-bun install          # one-time: install VitePress + mermaid
-bun run docs:dev     # local preview at http://localhost:5173/alloy/
-bun run docs:build   # production build (also the CI link-check)
-bun run docs:preview # serve the built site
+brew install mdbook lychee   # one time
+mdbook serve book            # local preview
+mdbook build book && lychee --config lychee.toml 'book/book/**/*.html'   # the gate
 ```
 
-Conventions for `docs/` content:
+- `SUMMARY.md` lists every page. A page that it does not name is not built, and one that it
+  names and that is not there stops the build.
+- Link to a page by its relative path, such as `[MVP](../delivery/mvp.md)`. mdBook does not
+  look at links, so `lychee` does, with the headings that they point to.
+- Pages have no frontmatter. mdBook would show it.
 
-- **Wikilinks.** Pages link with `[[slug]]` or `[[slug|Display text]]`,
-  where `slug` is a **globally-unique filename** (no extension, no path).
-  A custom markdown-it plugin in `docs/.vitepress/config.ts` resolves
-  these at build time; un-piped links render the target's frontmatter
-  `title`. Wikilinks inside backticks stay literal.
-- **Frontmatter.** Each page has `title`, `summary`, `layer`
-  (`home` | `section` | `leaf`), `parent`, and `tags`. The **sidebar is
-  generated** from the folder structure and the one `layer: section`
-  overview per folder — no hand-maintained nav lists.
-- **Dead links fail the build** (`ignoreDeadLinks: false`), so a broken
-  `[[wikilink]]` breaks CI. Adding a page is enough for it to appear.
-
-`docs.yml` builds and deploys on push to `main` (paths `docs/**`); `ci.yml`
-also builds the site on PRs as a link-check.
+`docs.yml` builds and deploys the book on push to `main`, and `ci.yml` checks it.
 
 ## CI
 
@@ -147,15 +141,15 @@ PR to `main`:
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`,
   and `cargo doc --workspace --no-deps` with warnings as errors.
-- **Docs build (link check)** — `bun run docs:build` at the repo root.
+- **Book (link check)**: builds the book and checks its links with `lychee`.
 
 `.hone-gates.json` at the root lists the same gates, with `cargo audit` and
 `intents`. Run all of them before you push. The nightly maintenance run uses that
 file. `intents` runs this repository's own `assay` on its code, and fails when an
 adopted intent is not held. It needs `ALLOY_CATALOGUE_DIR` (see
-`apps/assay/README.md`).
+`book/src/getting-started/installation.md`).
 
-`.github/workflows/docs.yml` deploys the docs site to GitHub Pages.
+`.github/workflows/docs.yml` deploys the book to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the
 tag matches the workspace version in the root `Cargo.toml`, cross-compiles
 `assay` and `smelt` for macOS (arm64/x64), Linux x64, and Windows x64, attaches
@@ -187,8 +181,8 @@ app's `AGENTS.md`.
   gates. Integration is the commit.
 - Commit scoped, working changes at logical stopping points. Stage
   **specific paths** (`git add <files>`) — never `git add -A`/`git add .`.
-- `docs/` **is** versioned (it is the spec and the published site); just
-  don't bundle unrelated changes into a docs commit, and don't rewrite
+- Commit a change to the user guide or the reference together with the behavior it
+  describes. Commit a change to the spec on its own, and don't rewrite
   spec content as a side effect of implementation work.
 
 <!-- smelt:start Generated by smelt. Do not edit this section. To write it again, run: smelt write --apply -->

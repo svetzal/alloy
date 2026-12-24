@@ -2,10 +2,8 @@
 # Rust build artifacts of the whole workspace. Cargo.lock IS committed.
 /target/
 
-# VitePress docs site (Bun-managed at the repo root).
-/node_modules/
-/docs/.vitepress/cache/
-/docs/.vitepress/dist/
+# The built book.
+/book/book/
 
 # Local environment overrides.
 .env

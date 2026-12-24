@@ -27,8 +27,8 @@
       "required": true
     },
     {
-      "name": "docs-build",
-      "command": "bun install --frozen-lockfile && bun run docs:build",
+      "name": "book",
+      "command": "mdbook build book && lychee --config lychee.toml 'book/book/**/*.html'",
       "required": true
     },
     {

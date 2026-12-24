@@ -42,22 +42,25 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-  docs:
-    name: Docs build (link check)
+  book:
+    name: Book (link check)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0 # VitePress lastUpdated reads git history
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+      - name: Install mdBook and lychee
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C "$HOME/bin"
+          curl -sSfL "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C "$HOME/bin" --strip-components=1 lychee-x86_64-unknown-linux-gnu/lychee
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+        env:
+          MDBOOK_VERSION: 0.5.4
+          LYCHEE_VERSION: 0.24.2
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Build the book
+        run: mdbook build book
 
-      # Builds with ignoreDeadLinks: false, so a broken [[wikilink]] fails CI.
-      - name: Build docs
-        run: bun run docs:build
+      # mdBook does not look at links, so a broken one fails here.
+      - name: Check its links
+        run: lychee --config lychee.toml 'book/book/**/*.html'

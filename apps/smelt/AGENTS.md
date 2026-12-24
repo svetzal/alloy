@@ -1,8 +1,9 @@
 # AGENTS.md: `apps/smelt/`
 
 `smelt` is the command line that writes what a codebase decided about its intents
-as guidance for coding agents. `README.md` is its reference: commands, what it
-writes, exit codes and JSON. Keep it true when you change any of them.
+as guidance for coding agents. `book/src/reference/smelt.md` is its reference:
+commands, exit codes and JSON. `book/src/guide/agent-guidance.md` says what it writes. Keep
+both true when you change any of them.
 
 **Suggested subagent:** `rust-craftsperson`.
 
