@@ -804,6 +804,40 @@ fn an_intent_specializes_one_parent_and_never_in_a_circle() {
 }
 
 #[test]
+fn an_intent_cannot_specialize_what_specializes_it_through_others() {
+    let mut world = World::new();
+    world.apply(Command::SetSpecializes {
+        intent: sparse(),
+        parent: Some(rust()),
+    });
+    // The Rust intent specializes the general one already.
+    assert_eq!(
+        world.refusal(Command::SetSpecializes {
+            intent: general(),
+            parent: Some(sparse()),
+        }),
+        format!(
+            "'{SPARSE_TITLE}' already specializes '{GENERAL_TITLE}', so this would go in a circle."
+        )
+    );
+}
+
+#[test]
+fn clearing_what_an_intent_does_not_say_stages_nothing() {
+    let world = World::new();
+    let mut draft = Draft::default();
+    world.stage(
+        &mut draft,
+        &Command::SetIntentText {
+            intent: sparse(),
+            field: IntentField::Capability,
+            text: " ".into(),
+        },
+    );
+    assert!(draft.is_empty());
+}
+
+#[test]
 fn two_intents_can_be_marked_related_once_and_unmarked_from_either_side() {
     let mut world = World::new();
     world.apply(Command::MarkRelated {
