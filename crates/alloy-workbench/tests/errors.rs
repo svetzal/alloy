@@ -232,14 +232,14 @@ fn a_reading_that_failed_says_where_it_looked() {
         repo,
         catalogue: Some("/nowhere".into()),
     };
-    for (repo, no_repo, codebase) in [
-        (None, false, Some(CODEBASE)),
-        (Some("/work/other".into()), false, Some("/work/other")),
-        (Some(CODEBASE.into()), true, None),
+    for (repo, no_repo, codebase, unread) in [
+        (None, false, Some(CODEBASE), "the catalogue folder /nowhere"),
+        (Some("/work/other".into()), false, Some("/work/other"), "the folder /work/other"),
+        (Some(CODEBASE.into()), true, None, "the catalogue folder /nowhere"),
     ] {
         let reading = Reading::of_working_files(&nowhere(repo), no_repo, &shared);
         let error = reading.session.err().unwrap();
-        assert_eq!(error.to_string(), "the catalogue folder /nowhere cannot be read");
+        assert_eq!(error.to_string(), format!("{unread} cannot be read"));
         let looked = |folder: Option<alloy_workbench::Folder>| folder.map(|one| one.short);
         assert_eq!(looked(reading.folders.catalogue).as_deref(), Some("/nowhere"));
         assert_eq!(looked(reading.folders.codebase).as_deref(), codebase);
