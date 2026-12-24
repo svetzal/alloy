@@ -1050,25 +1050,18 @@ fn commands_staged_one_after_another_see_each_other() {
 
 // The descriptions.
 
-#[test]
-fn each_command_is_told_as_one_plain_sentence() {
-    let mut world = World::new();
-    let shared = world.new_claim("Code is hard to follow.", ClaimKind::Threat);
-    let used = world.new_claim("Nobody reads the rules.", ClaimKind::Threat);
-    let documented = vocab::instance(vocab::Kind::Intent, &["craftsperson/document-public-items"]);
-    for intent in [documented, rust()] {
-        world.apply(Command::UseClaim {
-            intent,
-            claim: used.clone(),
-        });
+/// Fails when a command is not told as the one sentence beside it.
+#[track_caller]
+fn each_is_told(world: &World, cases: Vec<(Command, String)>) {
+    for (command, expected) in cases {
+        assert_eq!(world.tells(command.clone()), [expected], "{command:?}");
     }
-    let evidence = world
-        .apply(Command::AddEvidence {
-            intent: sparse(),
-            input: asks("review", "A test fails.", true),
-        })
-        .unwrap();
-    let cases: Vec<(Command, String)> = vec![
+}
+
+#[test]
+fn a_change_to_what_an_intent_says_is_told_as_one_plain_sentence() {
+    let world = World::new();
+    let cases = vec![
         (
             Command::CreateIntent(Box::new(new_intent(
                 "craftsperson/keep-modules-small",
@@ -1133,6 +1126,28 @@ fn each_command_is_told_as_one_plain_sentence() {
             format!("Cleared what '{GENERAL_TITLE}' gives us"),
         ),
         (
+            Command::SetStatus {
+                intent: general(),
+                status: Some(Status::Accepted),
+                confidence: Some(0.5),
+            },
+            format!("Changed the status or confidence of '{GENERAL_TITLE}'"),
+        ),
+    ];
+    each_is_told(&world, cases);
+}
+
+#[test]
+fn a_change_to_what_an_intent_rests_on_or_asks_for_is_told_as_one_plain_sentence() {
+    let mut world = World::new();
+    let evidence = world
+        .apply(Command::AddEvidence {
+            intent: sparse(),
+            input: asks("review", "A test fails.", true),
+        })
+        .unwrap();
+    let cases = vec![
+        (
             Command::AddReason {
                 intent: sparse(),
                 text: "A new reason.".into(),
@@ -1168,6 +1183,14 @@ fn each_command_is_told_as_one_plain_sentence() {
             },
             format!("Removed the evidence 'A test fails.' from '{SPARSE_TITLE}'"),
         ),
+    ];
+    each_is_told(&world, cases);
+}
+
+#[test]
+fn a_link_between_intents_is_told_as_one_plain_sentence() {
+    let world = World::new();
+    let cases = vec![
         (
             Command::SetSpecializes {
                 intent: sparse(),
@@ -1210,6 +1233,23 @@ fn each_command_is_told_as_one_plain_sentence() {
             },
             format!("Replaced '{GENERAL_TITLE}' with '{SPARSE_TITLE}'"),
         ),
+    ];
+    each_is_told(&world, cases);
+}
+
+#[test]
+fn a_change_to_a_claim_is_told_as_one_plain_sentence() {
+    let mut world = World::new();
+    let shared = world.new_claim("Code is hard to follow.", ClaimKind::Threat);
+    let used = world.new_claim("Nobody reads the rules.", ClaimKind::Threat);
+    let documented = vocab::instance(vocab::Kind::Intent, &["craftsperson/document-public-items"]);
+    for intent in [documented, rust()] {
+        world.apply(Command::UseClaim {
+            intent,
+            claim: used.clone(),
+        });
+    }
+    let cases = vec![
         (
             Command::SetClaimText {
                 claim: claim("threat"),
@@ -1246,18 +1286,8 @@ fn each_command_is_told_as_one_plain_sentence() {
             },
             "Removed the claim 'Code is hard to follow.'".into(),
         ),
-        (
-            Command::SetStatus {
-                intent: general(),
-                status: Some(Status::Accepted),
-                confidence: Some(0.5),
-            },
-            format!("Changed the status or confidence of '{GENERAL_TITLE}'"),
-        ),
     ];
-    for (command, expected) in cases {
-        assert_eq!(world.tells(command.clone()), [expected], "{command:?}");
-    }
+    each_is_told(&world, cases);
 }
 
 #[test]

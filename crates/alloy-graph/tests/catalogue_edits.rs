@@ -829,21 +829,37 @@ fn a_text_over_several_lines_is_edited_in_a_file_with_windows_line_ends() {
     assert!(desk.text(COMMENTED).contains("capability = \"One\\ntwo\"\r\n"));
 }
 
-/// Every edit that can be taken back by another, for one intent: what it is
-/// called, the edit, and the one that takes it back.
-fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Command, Command)> {
-    let iri = intent(key);
-    let view = model.intent(&iri).unwrap();
+/// An edit that another takes back: what it is called, the edit, and the one that
+/// takes it back.
+type Undoable = (&'static str, Command, Command);
+
+/// A text that no record has.
+const NEW_TEXT: &str = "Something else, \"quoted\" and with a \\ in it.";
+
+/// Every edit that can be taken back by another, for one intent.
+fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<Undoable> {
+    let view = model.intent(&intent(key)).unwrap();
+    [
+        text_edits(&view),
+        claim_edits(&view, key),
+        status_edits(&view),
+        relation_edits(&view, other),
+        evidence_edits(&view, key),
+    ]
+    .concat()
+}
+
+/// The edits of the title, the strategy and the capability of an intent.
+fn text_edits(view: &IntentView) -> Vec<Undoable> {
     let mut out = vec![];
     let field = |field, text: &str| Command::SetIntentText {
-        intent: iri.clone(),
+        intent: view.iri.clone(),
         field,
         text: text.into(),
     };
-    let new = "Something else, \"quoted\" and with a \\ in it.";
     out.push((
         "title",
-        field(IntentField::Title, new),
+        field(IntentField::Title, NEW_TEXT),
         field(IntentField::Title, &view.title.value),
     ));
     for (name, which, value) in [
@@ -851,9 +867,15 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
         ("capability", IntentField::Capability, &view.capability),
     ] {
         if let Some(value) = value {
-            out.push((name, field(which, new), field(which, &value.value)));
+            out.push((name, field(which, NEW_TEXT), field(which, &value.value)));
         }
     }
+    out
+}
+
+/// The edits of what an intent rests on and costs.
+fn claim_edits(view: &IntentView, key: &str) -> Vec<Undoable> {
+    let mut out = vec![];
     for card in view.reasons.iter().chain(&view.costs) {
         let name = match card.kind {
             ClaimKind::Threat => "threat",
@@ -861,19 +883,19 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
             ClaimKind::Cost => "tradeoff",
         };
         let use_claim = |claim: NamedNode| Command::UseClaim {
-            intent: iri.clone(),
+            intent: view.iri.clone(),
             claim,
         };
         let own_words = |text: &str| Command::UseOwnWords {
-            intent: iri.clone(),
+            intent: view.iri.clone(),
             kind: card.kind,
             text: text.into(),
         };
         if card.stands_alone {
-            out.push((name, own_words(new), use_claim(card.claim.clone())));
+            out.push((name, own_words(NEW_TEXT), use_claim(card.claim.clone())));
             continue;
         }
-        out.push((name, reword(key, name, new), reword(key, name, &card.text.value)));
+        out.push((name, reword(key, name, NEW_TEXT), reword(key, name, &card.text.value)));
         out.push((name, use_claim(shared(name)), own_words(&card.text.value)));
         if card.kind == ClaimKind::Threat {
             let (threat, broader) = (card.claim.clone(), shared(name));
@@ -887,10 +909,16 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
             ));
         }
     }
+    out
+}
+
+/// The edits of the status and the confidence of an intent.
+fn status_edits(view: &IntentView) -> Vec<Undoable> {
+    let mut out = vec![];
     if let Some(status) = view.status.as_ref().and_then(|status| Status::from_word(&status.value)) {
         let confidence = view.confidence.as_ref().map(|(number, _)| *number);
         let set = |status, confidence| Command::SetStatus {
-            intent: iri.clone(),
+            intent: view.iri.clone(),
             status: Some(status),
             confidence,
         };
@@ -902,9 +930,15 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
         out.push(("status", set(next, confidence), set(status, confidence)));
         out.push(("confidence", set(status, Some(0.123)), set(status, confidence)));
     }
+    out
+}
+
+/// The edits of the links between an intent and another.
+fn relation_edits(view: &IntentView, other: &str) -> Vec<Undoable> {
+    let mut out = vec![];
     let parent = view.specializes.first().map(|parent| parent.iri.clone());
     let specializes = |parent: Option<NamedNode>| Command::SetSpecializes {
-        intent: iri.clone(),
+        intent: view.iri.clone(),
         parent,
     };
     if parent.as_ref() != Some(&intent(other)) {
@@ -913,11 +947,11 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
     out.push((
         "relations",
         Command::MarkRelated {
-            intent: iri.clone(),
+            intent: view.iri.clone(),
             other: intent(other),
         },
         Command::UnmarkRelated {
-            intent: iri.clone(),
+            intent: view.iri.clone(),
             other: intent(other),
         },
     ));
@@ -925,13 +959,19 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
         "relations",
         Command::ReplaceIntent {
             old: intent(other),
-            new: iri.clone(),
+            new: view.iri.clone(),
         },
         Command::UndoReplacement {
             old: intent(other),
-            new: iri.clone(),
+            new: view.iri.clone(),
         },
     ));
+    out
+}
+
+/// The edits of the evidence of an intent.
+fn evidence_edits(view: &IntentView, key: &str) -> Vec<Undoable> {
+    let mut out = vec![];
     // The checks of language packs are not edited.
     let own: Vec<_> = view.evidence.iter().filter(|piece| piece.pack.is_none()).collect();
     for piece in &own {
@@ -948,7 +988,7 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
             "evidence",
             edit(evidence(
                 piece.recorded_kind.as_ref().map_or("", |_| "another"),
-                new,
+                NEW_TEXT,
                 piece.required != Some(true),
             )),
             edit(was),
@@ -960,11 +1000,11 @@ fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Comm
     out.push((
         "evidence",
         Command::AddEvidence {
-            intent: iri.clone(),
-            input: evidence("review", new, true),
+            intent: view.iri.clone(),
+            input: evidence("review", NEW_TEXT, true),
         },
         Command::RemoveEvidence {
-            intent: iri.clone(),
+            intent: view.iri.clone(),
             evidence: piece(key, own.len() + 1),
         },
     ));
@@ -1644,38 +1684,7 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     let originals: BTreeMap<&String, String> =
         keys.iter().map(|key| (key, desk.text(key))).collect();
 
-    // One edit of each kind from every record, so that a save holds many.
-    let mut rounds: Vec<BTreeMap<&String, (&'static str, Command, Command)>> = vec![];
-    for (index, key) in keys.iter().enumerate() {
-        // Another intent, that this one can specialize without a circle.
-        let free = |other: &&String| {
-            let mut draft = Draft::default();
-            let specialize = Command::SetSpecializes {
-                intent: intent(key),
-                parent: Some(intent(other)),
-            };
-            let relate = Command::MarkRelated {
-                intent: intent(key),
-                other: intent(other),
-            };
-            let replace = Command::ReplaceIntent {
-                old: intent(other),
-                new: intent(key),
-            };
-            let top = model.intent(&intent(other)).unwrap().specializes.is_empty();
-            top && [specialize, relate, replace]
-                .iter()
-                .all(|command| stage(command, &model, &desk.ids, &mut draft).is_ok())
-        };
-        let other = keys.iter().cycle().skip(index + 1).take(keys.len() - 1).find(free).unwrap();
-        for (round, edit) in edits(&model, key, other).into_iter().enumerate() {
-            if rounds.len() == round {
-                rounds.push(BTreeMap::new());
-            }
-            rounds[round].insert(key, edit);
-        }
-    }
-
+    let rounds = rounds(&model, &keys, &desk.ids);
     let claim_files = files_of(&desk.atlas().join("claims"));
     let (mut fractions, mut still_cases) = (0, 0);
     let (mut made, mut lines) = (BTreeMap::new(), BTreeMap::new());
@@ -1684,7 +1693,7 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
         while !waiting.is_empty() {
             let mut draft = Draft::default();
             let mut later = vec![];
-            let mut held: Vec<(&String, &(&'static str, Command, Command))> = vec![];
+            let mut held: Vec<(&String, &Undoable)> = vec![];
             for (key, edit) in waiting {
                 // Two intents that would specialize each other go apart.
                 let is_relation = edit.0 == "relations";
@@ -1740,6 +1749,45 @@ fn every_record_of_a_catalogue_can_be_edited_and_put_back() {
     println!("Byte for byte, except {fractions} whole numbers that now have a fraction.");
     println!("{still_cases} threats that stay a case of what the claim they used was a case of.");
     println!("Lines that went or came, and in how many edits: {lines:?}");
+}
+
+/// One edit of each kind from every record, so that a save holds many.
+fn rounds<'a>(
+    model: &DomainModel,
+    keys: &'a [String],
+    ids: &CountingIds,
+) -> Vec<BTreeMap<&'a String, Undoable>> {
+    let mut rounds: Vec<BTreeMap<&String, Undoable>> = vec![];
+    for (index, key) in keys.iter().enumerate() {
+        // Another intent, that this one can specialize without a circle.
+        let free = |other: &&String| {
+            let mut draft = Draft::default();
+            let specialize = Command::SetSpecializes {
+                intent: intent(key),
+                parent: Some(intent(other)),
+            };
+            let relate = Command::MarkRelated {
+                intent: intent(key),
+                other: intent(other),
+            };
+            let replace = Command::ReplaceIntent {
+                old: intent(other),
+                new: intent(key),
+            };
+            let top = model.intent(&intent(other)).unwrap().specializes.is_empty();
+            top && [specialize, relate, replace]
+                .iter()
+                .all(|command| stage(command, model, ids, &mut draft).is_ok())
+        };
+        let other = keys.iter().cycle().skip(index + 1).take(keys.len() - 1).find(free).unwrap();
+        for (round, edit) in edits(model, key, other).into_iter().enumerate() {
+            if rounds.len() == round {
+                rounds.push(BTreeMap::new());
+            }
+            rounds[round].insert(key, edit);
+        }
+    }
+    rounds
 }
 
 /// Copy a file, or a folder with everything in it.

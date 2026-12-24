@@ -49,6 +49,7 @@ fn shot_of_size(
     open: impl Fn() -> Opener,
     steps: impl Fn(&mut Window),
 ) {
+    std::fs::create_dir_all(folder()).unwrap();
     for theme in ["Light", "Dark"] {
         // The clock stands still, also for a catalogue on disk, so a screen is the same
         // on every day.
@@ -80,27 +81,52 @@ fn edit(window: &mut Window, index: usize) {
     }
 }
 
-#[test]
-#[ignore = "integration: a GPU and the file system"]
-fn render_screens() {
-    std::fs::create_dir_all(folder()).unwrap();
+/// A codebase with records, and a catalogue with an intent that is not committed.
+fn recorded() -> World {
     let world = World::new();
     world.gather_threats();
     world.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
     world.commit_catalogue();
     world.teach("craftsperson/new", "title = \"Name things well\"\n");
+    world
+}
 
-    let both = || world.opener(world.places(), false);
-    let alone = || world.opener(world.places(), true);
-    let shown = |name: &str, height: f32, steps: &dyn Fn(&mut Window)| {
-        shot(name, height, both, steps);
-    };
+/// What is done in the window before a screen is rendered.
+type Steps<'a> = &'a dyn Fn(&mut Window);
+
+/// Render what the window shows of a codebase and its catalogue, each time from a new
+/// window.
+fn shots(world: &World) -> impl Fn(&str, f32, Steps<'_>) {
+    |name, height, steps| shot(name, height, || world.opener(world.places(), false), steps)
+}
+
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_the_overview_and_the_codebase() {
+    let world = recorded();
+    let shown = shots(&world);
     shown("overview", 1100.0, &|_| {});
     shown("codebase", 1700.0, &|window| window.go_to("This codebase"));
     shown("codebase-describe", 900.0, &|window| {
         window.go_to("This codebase");
         window.click("Change the description");
     });
+    shown("not-for-this-codebase", 900.0, &|window| {
+        window.open_intent(GENERAL);
+        window.click("Not for this codebase");
+        window.click("Record the decision");
+    });
+    shown("record-what-you-found", 900.0, &|window| {
+        window.open_intent(RUST);
+        window.click("Record what you found");
+    });
+}
+
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_intents() {
+    let world = recorded();
+    let shown = shots(&world);
     shown("intent-held-not-recorded", 2000.0, &|window| window.open_intent(GENERAL));
     shown("intent-drifted", 2000.0, &|window| window.open_intent(RUST));
     shown("intent-changed", 900.0, &|window| window.open_intent(DOCUMENTED));
@@ -109,46 +135,27 @@ fn render_screens() {
         window.open_intent(GENERAL);
         window.click("Record as adopted");
     });
-    shown("save", 900.0, &|window| {
-        window.open_intent(GENERAL);
-        window.click("Record as adopted");
-        window.open_intent(RUST);
-        window.click("Record a cost of our own");
-        window.fill(Role::MultilineTextInput, "The cost", "Two crates to release.");
-        window.click("Record the cost");
-        window.click("Review and save");
-    });
-    shown("record-what-you-found", 900.0, &|window| {
-        window.open_intent(RUST);
-        window.click("Record what you found");
-    });
-    shown("not-for-this-codebase", 900.0, &|window| {
-        window.open_intent(GENERAL);
-        window.click("Not for this codebase");
-        window.click("Record the decision");
-    });
+    shown("intent-says-little", 1500.0, &|window| window.open_intent(SPARSE));
+}
+
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_claims() {
+    let world = recorded();
+    let shown = shots(&world);
     shown("claim", 1100.0, &|window| window.open_claim(THREAT));
     shown("broad-threat", 900.0, &|window| window.open_claim(BROAD_THREAT));
     shown("twins", 900.0, &|window| {
         window.go_to("Knowledge");
         window.click("Has identical twins");
     });
-    shot("catalogue-alone", 900.0, alone, |_| {});
-    shot("catalogue-alone-intent", 900.0, alone, |window| {
-        window.open_intent(GENERAL);
-    });
-    shot(
-        "nothing-read",
-        900.0,
-        || {
-            let nowhere = Places {
-                repo: None,
-                catalogue: Some(world.path().to_path_buf()),
-            };
-            world.opener(nowhere, true)
-        },
-        |_| {},
-    );
+}
+
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_edits_of_the_catalogue() {
+    let world = recorded();
+    let shown = shots(&world);
     shown("edit-text", 1300.0, &|window| {
         window.open_intent(GENERAL);
         edit(window, 3);
@@ -171,7 +178,6 @@ fn render_screens() {
         window.open_intent(GENERAL);
         window.click("Change");
     });
-    shown("intent-says-little", 1500.0, &|window| window.open_intent(SPARSE));
     shown("relations", 2000.0, &|window| {
         window.open_intent(DOCUMENTED);
         window.click("Mark as related");
@@ -180,6 +186,13 @@ fn render_screens() {
         window.choose(RUST);
         window.wait();
     });
+}
+
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_saving_and_closing() {
+    let world = recorded();
+    let shown = shots(&world);
     let both_homes = |window: &mut Window| {
         window.open_intent(GENERAL);
         window.click("Record as adopted");
@@ -192,6 +205,15 @@ fn render_screens() {
         window.click("Done");
         window.wait();
     };
+    shown("save", 900.0, &|window| {
+        window.open_intent(GENERAL);
+        window.click("Record as adopted");
+        window.open_intent(RUST);
+        window.click("Record a cost of our own");
+        window.fill(Role::MultilineTextInput, "The cost", "Two crates to release.");
+        window.click("Record the cost");
+        window.click("Review and save");
+    });
     shown("unsaved-in-both", 900.0, &both_homes);
     shown("save-both", 900.0, &|window| {
         both_homes(window);
@@ -213,13 +235,38 @@ fn render_screens() {
         window.wait();
         window.close();
     });
+}
 
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_without_a_codebase_or_a_catalogue() {
+    let world = recorded();
+    let alone = || world.opener(world.places(), true);
+    shot("catalogue-alone", 900.0, alone, |_| {});
+    shot("catalogue-alone-intent", 900.0, alone, |window| {
+        window.open_intent(GENERAL);
+    });
+    shot(
+        "nothing-read",
+        900.0,
+        || {
+            let nowhere = Places {
+                repo: None,
+                catalogue: Some(world.path().to_path_buf()),
+            };
+            world.opener(nowhere, true)
+        },
+        |_| {},
+    );
+}
+
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_claims_on_their_own() {
     let linked = World::new();
     linked.teach("craftsperson/again", &format!("title = \"Again\"\nthreat = \"{THREAT}\"\n"));
     linked.teach_claims();
-    let shown = |name: &str, height: f32, steps: &dyn Fn(&mut Window)| {
-        shot(name, height, || linked.opener(linked.places(), false), steps);
-    };
+    let shown = shots(&linked);
     shown("claims-on-their-own", 900.0, &|window| {
         window.go_to("Knowledge");
         window.click("Stands on its own");
@@ -259,11 +306,19 @@ fn render_screens() {
         uses_a_claim(window);
         window.click("Use our own words");
     });
+}
 
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_long_paths_in_the_smallest_window() {
     let far = World::at_long_paths();
     let smallest = egui::vec2(900.0, 560.0);
     shot_of_size("long-paths", smallest, || far.opener(far.places(), false), |_| {});
+}
 
+#[test]
+#[ignore = "integration: a GPU and the file system"]
+fn render_a_catalogue_on_disk() {
     let Some(catalogue) = std::env::var_os("ALLOY_SCREENS_CATALOGUE").map(PathBuf::from) else {
         return;
     };
@@ -280,7 +335,7 @@ fn render_screens() {
         };
         opener(cli, &computer).unwrap()
     };
-    let shown = |name: &str, height: f32, steps: &dyn Fn(&mut Window)| {
+    let shown = |name: &str, height: f32, steps: Steps<'_>| {
         shot(name, height, real, steps);
     };
     shown("real-overview", 1500.0, &|_| {});

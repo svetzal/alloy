@@ -108,11 +108,6 @@ impl Edit {
             claim,
             text: text.clone(),
         };
-        let evidence = |required| EvidenceInput {
-            kind: "review".into(),
-            description: text.clone(),
-            required,
-        };
         let first = vocab::instance(Kind::Evidence, &["team/small", "1"]);
         let (file, field, command) = match letter {
             't' => (RECORD, "title", set(IntentField::Title)),
@@ -150,7 +145,7 @@ impl Edit {
                 "evidence",
                 Command::EditEvidence {
                     evidence: first,
-                    input: evidence(Some(true)),
+                    input: review(text, Some(true)),
                 },
             ),
             'E' => (
@@ -158,7 +153,7 @@ impl Edit {
                 "evidence",
                 Command::AddEvidence {
                     intent,
-                    input: evidence(None),
+                    input: review(text, None),
                 },
             ),
             'd' => (
@@ -194,6 +189,15 @@ impl Edit {
             field,
             command,
         })
+    }
+}
+
+/// A piece of evidence that a person gives.
+fn review(description: String, required: Option<bool>) -> EvidenceInput {
+    EvidenceInput {
+        kind: "review".into(),
+        description,
+        required,
     }
 }
 

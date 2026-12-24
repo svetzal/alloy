@@ -361,123 +361,148 @@ fn a_claim_file_that_cannot_be_used_is_reported_and_the_rest_still_loads() {
 
 // What is wrong with them.
 
-/// Each is a text of one file that is put in place of another, and the
-/// problems that this gives.
+const PURPOSE_FILE: &str = "claims/comprehension/purpose.toml";
+const UNDERSTANDING_FILE: &str = "claims/comprehension/understanding.toml";
+
+const NAME_ONE: &str = "Name a claim by the path of its file under claims, without .toml.";
+
+/// A file, a text in it, what is put in its place, and the problems that this gives.
+type Mistake<'a> = (&'a str, &'a str, String, Vec<[&'a str; 4]>);
+
+/// Fails when a mistake is not told with its place and a way to correct it.
+#[track_caller]
+fn each_is_told(mistakes: Vec<Mistake<'_>>) {
+    for (file, from, to, expected) in mistakes {
+        let mut desk = Desk::new();
+        desk.rewrite(file, from, &to);
+        assert_eq!(told(&desk.problems()), expected, "{to}");
+    }
+}
+
 #[test]
-fn each_problem_is_told_with_its_place_and_a_way_to_correct_it() {
-    let general = record(GENERAL);
-    let purpose = "claims/comprehension/purpose.toml";
-    let broadest = "claims/comprehension/understanding.toml";
-    let own_threat = "threat = \"Logic tangled with effects is slow and fragile to test.\"";
-    let name_one = "Name a claim by the path of its file under claims, without .toml.";
-    let cases: Vec<(&str, &str, String, Vec<[&str; 4]>)> = vec![
+fn a_claim_file_needs_a_kind_and_a_text() {
+    each_is_told(vec![
         (
-            purpose,
+            PURPOSE_FILE,
             "kind = 'threat'",
             "kind = 'reason'".into(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "kind",
                 "'reason' is not a kind of claim.",
                 "Use one of these: threat, expectation, tradeoff.",
             ]],
         ),
         (
-            purpose,
+            PURPOSE_FILE,
             "kind = 'threat'\n",
             String::new(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "kind",
                 "It is missing or empty.",
                 "Use one of these: threat, expectation, tradeoff.",
             ]],
         ),
         (
-            purpose,
+            PURPOSE_FILE,
             "text = \"A reader cannot tell what the code is for.\"",
             "text = \" \"".into(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "text",
                 "It is missing or empty.",
                 "Add text = \"TEXT\".",
             ]],
         ),
+    ]);
+}
+
+#[test]
+fn a_claim_file_names_only_broader_threats() {
+    each_is_told(vec![
         (
-            purpose,
+            PURPOSE_FILE,
             "\"comprehension/understanding\"",
             "\"comprehension/none\"".into(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "case_of[1]",
                 "The catalogue has no claim 'comprehension/none'.",
-                name_one,
+                NAME_ONE,
             ]],
         ),
         (
-            purpose,
+            PURPOSE_FILE,
             "\"comprehension/understanding\"",
             "\"purpose\"".into(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "case_of[1]",
                 "'purpose' is not the key of a claim.",
-                name_one,
+                NAME_ONE,
             ]],
         ),
         (
-            purpose,
+            PURPOSE_FILE,
             "\"comprehension/understanding\"",
             "\"general/others-change-code\"".into(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "case_of[1]",
                 "'general/others-change-code' is an expectation, and this has to be a threat.",
                 "Name a claim file with kind = \"threat\".",
             ]],
         ),
         (
-            purpose,
+            PURPOSE_FILE,
             "\"comprehension/understanding\"",
             "\"comprehension/purpose\"".into(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "case_of[1]",
                 "The threat is a case of itself.",
                 "Name the broader threat, or take this out.",
             ]],
         ),
         (
-            purpose,
+            PURPOSE_FILE,
             "kind = 'threat'",
             "kind = 'tradeoff'".into(),
             vec![[
-                purpose,
+                PURPOSE_FILE,
                 "case_of",
                 "Only a threat can be a case of a broader threat.",
                 "Take it out.",
             ]],
         ),
         (
-            broadest,
+            UNDERSTANDING_FILE,
             "kind = \"threat\"\n",
             "kind = \"threat\"\ncase_of = [\"comprehension/purpose\"]\n".into(),
             vec![
                 [
-                    purpose,
+                    PURPOSE_FILE,
                     "case_of[1]",
                     "The threat is a case of itself: comprehension/purpose, then comprehension/understanding, then comprehension/purpose.",
                     "Take out the link that goes from the broader threat to the narrower one.",
                 ],
                 [
-                    broadest,
+                    UNDERSTANDING_FILE,
                     "case_of[1]",
                     "The threat is a case of itself: comprehension/understanding, then comprehension/purpose, then comprehension/understanding.",
                     "Take out the link that goes from the broader threat to the narrower one.",
                 ],
             ],
         ),
+    ]);
+}
+
+#[test]
+fn a_record_names_only_claims_that_fit_its_field() {
+    let general = record(GENERAL);
+    let own_threat = "threat = \"Logic tangled with effects is slow and fragile to test.\"";
+    each_is_told(vec![
         (
             &general,
             own_threat,
@@ -486,7 +511,7 @@ fn each_problem_is_told_with_its_place_and_a_way_to_correct_it() {
                 &general,
                 "threat.claim",
                 "The catalogue has no claim 'comprehension/none'.",
-                name_one,
+                NAME_ONE,
             ]],
         ),
         (
@@ -508,15 +533,10 @@ fn each_problem_is_told_with_its_place_and_a_way_to_correct_it() {
                 &general,
                 "threat_case_of[2]",
                 "'no key' is not the key of a claim.",
-                name_one,
+                NAME_ONE,
             ]],
         ),
-    ];
-    for (file, from, to, expected) in cases {
-        let mut desk = Desk::new();
-        desk.rewrite(file, from, &to);
-        assert_eq!(told(&desk.problems()), expected, "{to}");
-    }
+    ]);
 }
 
 /// The file, the field, the problem and the way to correct it.
