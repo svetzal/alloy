@@ -765,6 +765,33 @@ fn several_edits_to_several_files_are_one_save() {
 }
 
 #[test]
+fn an_edit_that_a_file_makes_already_writes_nothing() {
+    let mut desk = Desk::new();
+    let mut draft = Draft::default();
+    let named = Statement::new(intent(COMMENTED), vocab::dcterms("title"), say("Say why"));
+    draft.stage_add(named.unwrap());
+    let before = desk.everything();
+    assert_eq!(desk.keep(&draft), Written::default());
+    assert_eq!(desk.everything(), before);
+}
+
+#[test]
+fn a_field_with_nothing_but_space_in_it_takes_the_new_text_alone() {
+    let mut desk = Desk::new();
+    desk.write(
+        COMMENTED,
+        &COMMENTED_TEXT.replace("\"Comments have to be kept up to date.\"", "\"  \""),
+    );
+    assert_eq!(
+        desk.lines(COMMENTED, &[reword(COMMENTED, "tradeoff", "Comments grow old.")]),
+        [
+            "-tradeoff = \"  \" # they are not always",
+            "+tradeoff = \"Comments grow old.\" # they are not always",
+        ]
+    );
+}
+
+#[test]
 fn windows_line_ends_stay() {
     let mut desk = Desk::new();
     let windows = COMMENTED_TEXT.replace('\n', "\r\n");
@@ -1235,6 +1262,84 @@ fn what_a_file_has_no_place_for_is_refused_in_plain_words() {
 }
 
 #[test]
+fn what_would_be_left_out_of_a_file_is_refused_and_not_dropped() {
+    let mut desk = Desk::new();
+    write_claims(&desk.files, desk.atlas());
+    desk.reopen();
+    let own_threat = claim(GENERAL, "threat");
+    let category = vocab::instance(Kind::Concept, &["category/unused"]);
+    let text = || say("Words where a name has to be.");
+    let part = "a part of this change";
+    let second = "a second threat, expectation or cost in one intent";
+    let cases = [
+        // Words in the place of a link, and a link in the place of words.
+        (own_threat, vocab::k("caseOf"), text(), part),
+        (intent(GENERAL), vocab::i("restsOn"), text(), part),
+        (intent(GENERAL), vocab::i("category"), text(), part),
+        (intent(GENERAL), vocab::i("requiresEvidence"), text(), part),
+        (intent(SPARSE), vocab::i("strategy"), intent(GENERAL).into(), part),
+        (shared("threat"), vocab::rdf("type"), text(), part),
+        (shared("threat"), vocab::k("caseOf"), text(), part),
+        (shared("threat"), vocab::dcterms("replaces"), text(), part),
+        // Things that are sound, and that no field of the record can say.
+        (
+            intent(RUST),
+            vocab::i("requiresEvidence"),
+            piece(GENERAL, 1).into(),
+            "evidence that two intents share",
+        ),
+        (intent(GENERAL), vocab::i("restsOn"), shared("threat").into(), second),
+        (intent(GENERAL), vocab::i("accepts"), shared("tradeoff").into(), second),
+        (
+            category,
+            vocab::rdf("type"),
+            NamedNode::new("http://www.w3.org/2004/02/skos/core#Concept").unwrap().into(),
+            "a category that no intent is in",
+        ),
+    ];
+    for (subject, predicate, object, what) in cases {
+        // A sound edit in the same save is not written either.
+        let mut draft = desk.stage(&[title(COMMENTED, "Another title"), adopt(DOCUMENTED)]);
+        draft.stage_add(Statement::new(subject, predicate, object).unwrap());
+        assert_eq!(
+            desk.refusal(&draft),
+            format!(
+                "The files of the catalogue have no place for {what}, so nothing was saved. Leave that change out."
+            )
+        );
+    }
+}
+
+#[test]
+fn a_claim_file_is_not_left_without_its_text() {
+    let mut desk = Desk::new();
+    write_claims(&desk.files, desk.atlas());
+    desk.reopen();
+    let mut draft = Draft::default();
+    let words = say("A threat that many intents can use.");
+    draft.stage_remove(Statement::new(shared("threat"), vocab::k("statement"), words).unwrap());
+    assert_eq!(
+        desk.refusal(&draft),
+        "Nothing was saved, because claims/trial/threat.toml would have no text, and a claim needs that. Say it, or leave that change out."
+    );
+}
+
+#[test]
+fn a_file_whose_layout_cannot_be_kept_is_left_for_a_person_to_edit() {
+    let mut desk = Desk::new();
+    // A mark at its start that some editors write, and line ends of two sorts.
+    let marked = format!("\u{feff}{COMMENTED_TEXT}");
+    let mixed = COMMENTED_TEXT.replacen('\n', "\r\n", 3);
+    for text in [marked, mixed] {
+        desk.write(COMMENTED, &text);
+        assert_eq!(
+            desk.refuses(&[title(COMMENTED, "Another title"), adopt(DOCUMENTED)]),
+            "intents/craftsperson/say-why.toml was not changed: its layout cannot be kept. Edit it by hand."
+        );
+    }
+}
+
+#[test]
 fn a_second_claim_of_a_kind_is_refused_before_it_is_staged() {
     let desk = Desk::new();
     let refused = |command: Command| {
@@ -1428,6 +1533,24 @@ fn nothing_is_written_through_a_link_that_leads_out() {
     desk.store.commit(&draft).unwrap();
     assert_eq!(desk.files.resolve(&desk.path(inside)).unwrap(), desk.path(DOCUMENTED));
     assert!(desk.text(DOCUMENTED).contains("title = \"Say what it is for\""));
+}
+
+#[test]
+fn when_the_first_file_cannot_be_written_nothing_is_saved() {
+    let mut desk = Desk::new();
+    let draft = desk.stage(&[title(GENERAL, "Keep the core pure"), adopt(DOCUMENTED)]);
+    desk.files.set_writable(desk.path(GENERAL), false);
+    let before = desk.everything();
+    let error = desk.store.commit(&draft).unwrap_err().to_string();
+    let start = format!(
+        "intents/{GENERAL}.toml in the catalogue could not be written, so nothing was saved: "
+    );
+    assert!(error.starts_with(&start), "{error}");
+    assert_eq!(desk.everything(), before);
+
+    // The same edit goes in once the file can be written.
+    desk.files.set_writable(desk.path(GENERAL), true);
+    desk.keep(&draft);
 }
 
 #[test]

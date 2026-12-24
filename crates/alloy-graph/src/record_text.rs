@@ -878,6 +878,33 @@ end = 1
     }
 
     #[test]
+    fn taking_an_entry_out_keeps_the_comments_and_the_layout_of_the_others() {
+        let (a, b, c) = (("specializes", "a"), ("related-to", "b"), ("related-to", "c"));
+        let one =
+            |kind: &str, target: &str| format!("{{ type = \"{kind}\", target = \"{target}\" }}");
+        let [first, second, third] = [
+            one("specializes", "a"),
+            one("related-to", "b"),
+            one("related-to", "c"),
+        ];
+        // All on one line.
+        let line = format!("relations = [ {first}, {second}, {third} ]\n");
+        assert_eq!(relations(&line, &[a, c]), format!("relations = [ {first}, {third} ]\n"));
+        assert_eq!(relations(&line, &[b, c]), format!("relations = [ {second}, {third} ]\n"));
+        // Two entries on a line of their own.
+        let shared =
+            format!("relations = [\n  # sure\n  {first}, {second},\n  {third}, # not sure\n]\n");
+        assert_eq!(
+            relations(&shared, &[b, c]),
+            format!("relations = [\n  # sure\n  {second},\n  {third}, # not sure\n]\n")
+        );
+        assert_eq!(
+            relations(&shared, &[a, c]),
+            format!("relations = [\n  # sure\n  {first},\n  {third}, # not sure\n]\n")
+        );
+    }
+
+    #[test]
     fn relations_on_one_line_and_under_headings_keep_their_layout() {
         let line = "relations = [{ type = \"specializes\", target = \"a\" }, { type = \"related-to\", target = \"b\" }]\n";
         assert_eq!(
