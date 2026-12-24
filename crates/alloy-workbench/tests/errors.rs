@@ -238,7 +238,8 @@ fn a_reading_that_failed_says_where_it_looked() {
         (Some(CODEBASE.into()), true, None),
     ] {
         let reading = Reading::of_working_files(&nowhere(repo), no_repo, &shared);
-        assert!(reading.session.is_err());
+        let error = reading.session.err().unwrap();
+        assert_eq!(error.to_string(), "the catalogue folder /nowhere cannot be read");
         let looked = |folder: Option<alloy_workbench::Folder>| folder.map(|one| one.short);
         assert_eq!(looked(reading.folders.catalogue).as_deref(), Some("/nowhere"));
         assert_eq!(looked(reading.folders.codebase).as_deref(), codebase);
