@@ -39,7 +39,7 @@ you change that.
   never "atlas". The tests in `words` look at every page and dialog. Add a new
   dialog to their lists.
 - **Never offer what cannot be saved.** A file of the catalogue has no place for some
-  things that the model understands: `crates/alloy-graph/AGENTS.md` lists them. They
+  things that the model understands: `book/src/design/files.md` lists them. They
   are shown where they are recorded, and no control makes one. A section for them is
   drawn only when it has something in it. A check of a language pack is shown with the
   name of its pack, and with no control, because people write `pack.toml` by hand.
@@ -109,4 +109,4 @@ The typeface is Barlow, under the SIL Open Font License (`assets/OFL.txt`).
 
 ## Quality gate
 
-The gate is that of the whole workspace, in `crates/alloy-graph/AGENTS.md`.
+Run the gates in [the root `AGENTS.md`](../../AGENTS.md#ci).

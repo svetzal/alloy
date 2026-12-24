@@ -82,5 +82,5 @@ both true when you change any of them.
 
 ## Quality gate
 
-The gate is that of the whole workspace, in `crates/alloy-graph/AGENTS.md`. The
+Run the gates in [the root `AGENTS.md`](../../AGENTS.md#ci). The
 version is in the root `Cargo.toml`, shared with `assay`.

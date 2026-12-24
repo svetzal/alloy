@@ -34,8 +34,8 @@ libraries behind them and a book:
 - [`crates/alloy-workbench/`](crates/alloy-workbench/): what the apps share,
   such as opening the catalogue and the codebase and saving to the files of both
   ([`crates/alloy-workbench/AGENTS.md`](crates/alloy-workbench/AGENTS.md)).
-- [`book/`](book/src/SUMMARY.md): the user guide, the reference and the product
-  specification, built with mdBook.
+- [`book/`](book/src/SUMMARY.md): the user guide, the reference, the design rules and the
+  product specification, built with mdBook.
 
 ## Quick start
 

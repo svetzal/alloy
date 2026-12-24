@@ -21,6 +21,15 @@
 - [assay](reference/assay.md)
 - [smelt](reference/smelt.md)
 
+# Design
+
+- [About the design](design/index.md)
+- [Files and edits](design/files.md)
+- [What a catalogue holds](design/catalogue.md)
+- [How an intent stands](design/standings.md)
+- [Which intents are for a codebase](design/scope.md)
+- [The intent model in the graph](design/intent-model.md)
+
 # Product specification
 
 - [About the specification](spec/index.md)

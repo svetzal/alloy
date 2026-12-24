@@ -67,7 +67,7 @@ changes its TOML file in the catalogue. A decision of a codebase goes to its
 `.intent/` records. Those files are the master copies and git is their history: Alloy
 keeps no journal of its own, and no program here runs a git command that writes.
 Stacey Vetzal decided this on 2026-12-12. Edits to both are written in
-`crates/alloy-graph/`, and its `AGENTS.md` has the rules.
+`crates/alloy-graph/`, by the rules in `book/src/design/files.md`.
 
 ## Repo layout
 
@@ -98,7 +98,7 @@ alloy/
 │       ├── tests/          # both computers, and opening a catalogue
 │       └── AGENTS.md       # what belongs there
 ├── book/                   # mdBook, published to GitHub Pages
-│   └── src/                # user guide, reference, and spec/: PRODUCT SPEC (read-only)
+│   └── src/                # user guide, reference, design/, and spec/: PRODUCT SPEC (read-only)
 ├── .github/workflows/      # ci.yml (Rust gate + book check), docs.yml, release.yml
 ├── Cargo.toml              # cargo workspace: members, version of the apps, lints, profiles
 ├── deny.toml               # policy for the dependencies: licenses, advisories, versions
@@ -110,12 +110,13 @@ alloy/
 ## The book
 
 `book/` is an **mdBook**, published to **GitHub Pages** at `https://vetzal.ca/alloy/`. It
-is the only documentation for users, and it holds the product spec.
+is the only documentation for users, and it holds the design rules and the product spec.
 
 | Folder in `book/src/` | What it holds | When it changes |
 | --- | --- | --- |
 | `getting-started/`, `guide/` | How to do a thing, and why, for a person who uses Alloy | With the behavior it describes, in the same commit |
 | `reference/` | Commands, options, exit codes, settings and JSON | The same |
+| `design/` | The rules that Alloy keeps: what its files mean, how an intent stands, what was decided | The same |
 | `spec/` | The product spec | Only when the task is to change the spec |
 
 ```bash
@@ -124,6 +125,8 @@ mdbook serve book            # local preview
 mdbook build book && lychee --config lychee.toml 'book/book/**/*.html'   # the gate
 ```
 
+- What the product does belongs in the book, and how to work on the code in an `AGENTS.md`.
+  Point from one to the other, and do not write a rule in both.
 - `SUMMARY.md` lists every page. A page that it does not name is not built, and one that it
   names and that is not there stops the build.
 - Link to a page by its relative path, such as `[MVP](../delivery/mvp.md)`. mdBook does not

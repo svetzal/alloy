@@ -79,4 +79,4 @@ command lines `assay` and `smelt` use it, and so does the desktop app.
 
 ## Quality gate
 
-The gate is that of the whole workspace, in `crates/alloy-graph/AGENTS.md`.
+Run the gates in [the root `AGENTS.md`](../../AGENTS.md#ci).
