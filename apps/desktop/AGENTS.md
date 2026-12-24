@@ -25,7 +25,7 @@ you change that.
 | `src/app.rs` | The state of the window, and what each action does to it |
 | `src/worker.rs` | The thread that reads and saves, and the messages to and from it |
 | `src/foundations.rs`, `atoms.rs`, `molecules.rs`, `organisms.rs`, `templates.rs`, `layouts.rs` | The parts of the screen, from colours up to the frame of a page |
-| `src/pages/` | The pages, the dialogs and the bar of unsaved changes |
+| `src/pages/` | The pages, the dialogs and the bar of unsaved changes. A check on the overview is a function in `overview.rs` that returns a `Check`, listed in `checks` |
 | `tests/window.rs` | What the window does, used as a person uses it |
 | `tests/start.rs` | What it opens for the folder it is started in and for its options, and how it refuses to start |
 | `tests/program.rs` | The program itself, and the window on a real disk with git. It runs only on purpose |

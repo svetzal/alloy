@@ -76,9 +76,11 @@ one, here or in a front end.
   library.
 - `shapes/intent.ttl` is a proposal in SHACL. Nothing loads it. Keep it in step
   with the ontology.
-- `src/` has `vocab` (namespaces and terms), `projection` (TOML to RDF),
-  `edit` (the edits that are not saved yet), `store` (building and saving, and
-  `query` and `export`, which only tests use), `repository` (a repository's Turtle
+- `src/` has `vocab` (namespaces and terms), `projection` (TOML to RDF,
+  with a step for each part of a record in `projection/record.rs`),
+  `edit` (the edits that are not saved yet), `store` (building it, and
+  `query` and `export`, which only tests use; `store/homes.rs` says which file each edit
+  belongs in, and `store/saving.rs` works out the files of a save and writes them), `repository` (a repository's Turtle
   records), `catalogue_files` (what an edit makes of the catalogue's records),
   `claim_files` (what a claim file says, and TOML to RDF for it),
   `pack_files` (the same for a language pack),
@@ -89,8 +91,9 @@ one, here or in a front end.
   that reads them), `env` (injected effects), `ecosystems` (the projects of a
   codebase and what each is written in), `catalogue` (what is wrong in a
   catalogue) and `domain`.
-- `src/domain/` is the read model, with `commands`, `describe`, `codebase` for
-  standings, `asked` for what an intent asks and whether a check of it still
+- `src/domain/` is the read model, with `commands` (`run` sends each one on),
+  `relations` for the links between intents, `decisions` for what a codebase says of
+  itself and decides, `describe`, `codebase` for standings, `asked` for what an intent asks and whether a check of it still
   counts, `cases` for broader threats, `shared` for the claims that stand on their own,
   `new_intent` for the name and the fields of a
   new record, `check` for recording what checks found, `resolve` for settling "next
