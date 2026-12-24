@@ -15,6 +15,7 @@ use alloy_graph::{
         StandingGroup, StandingKind,
         check::{self, Report, Run, Summary, Verdict as Found},
         commands::{Command, FindingInput, IntentField, stage},
+        new_intent::EvidenceInput,
         resolve::{Tree, Verdict},
         shared::NewClaim,
     },
@@ -56,6 +57,11 @@ fn rust() -> NamedNode {
 
 fn sparse() -> NamedNode {
     vocab::instance(Kind::Intent, &["craftsperson/rust/sparse"])
+}
+
+/// An intent of the codebase itself, which specializes nothing.
+fn own() -> NamedNode {
+    NamedNode::new("https://vetzal.com/id/intent/local.sample.own").unwrap()
 }
 
 fn odd() -> NamedNode {
@@ -519,6 +525,41 @@ fn a_check_that_found_no_bearing_or_could_not_tell_is_shown_as_that() {
 }
 
 #[test]
+fn only_an_intent_stands_whatever_an_observation_is_of() {
+    let world = World::records(
+        "observation:a a o:Observation ; o:inCodebase codebase:sample ; o:found o:borneOut ;
+           o:of claim:craftsperson.isolate-functional-core.threat ;
+           o:observedAt '2026-12-02T10:00:00Z'^^xsd:dateTime .",
+    );
+    let threat = vocab::instance(Kind::Claim, &["craftsperson/isolate-functional-core", "threat"]);
+    let model = world.model();
+    assert_eq!(model.codebase().unwrap().standings, []);
+    assert_eq!(model.standing(&threat), None);
+    assert_eq!(world.standing(&general()).kind, StandingKind::NoRecord);
+}
+
+#[test]
+fn a_review_that_a_tool_helped_with_is_the_word_of_a_person() {
+    let looked_at = |method: &str| {
+        World::records(&format!(
+            "observation:a a o:Observation ; o:of intent:craftsperson.rust.isolate-functional-core ;
+               o:inCodebase codebase:sample ; o:found o:doesNotApply ; o:method o:{method} ;
+               o:observedAt '2026-12-02T10:00:00Z'^^xsd:dateTime ."
+        ))
+    };
+    let ecosystems = [common::project("", &["rust"])];
+    for (method, is_undecided) in [
+        ("assistedReview", false),
+        ("review", false),
+        ("toolRun", true),
+    ] {
+        let model = looked_at(method).model();
+        let undecided = model.undecided(&ecosystems);
+        assert_eq!(undecided.iter().any(|one| one.intent == rust()), is_undecided, "{method}");
+    }
+}
+
+#[test]
 fn a_check_against_an_older_atlas_makes_a_held_intent_need_attention() {
     let observation = |name: &str, atlas: &str| {
         format!(
@@ -772,6 +813,74 @@ fn adopting_a_shared_intent_writes_the_codebases_own_intent_and_not_the_catalogu
 }
 
 #[test]
+fn an_intent_of_the_codebase_itself_cannot_use_a_shared_claim() {
+    let mut world = World::records(
+        "intent:local.sample.own a i:Intent ; dcterms:title 'Ship on Fridays' ;
+           i:appliesIn codebase:sample ; i:stance i:adopted .",
+    );
+    let shared = world
+        .apply(Command::CreateClaim(Box::new(NewClaim {
+            key: "delivery/late".into(),
+            kind: ClaimKind::Threat,
+            text: "Work waits.".into(),
+            case_of: vec![],
+            cases: vec![],
+        })))
+        .unwrap();
+    assert_eq!(
+        world.refusal(Command::UseClaim {
+            intent: own(),
+            claim: shared,
+        }),
+        "'Ship on Fridays' is this codebase's own, and only an intent of the catalogue can use a shared claim."
+    );
+}
+
+#[test]
+fn what_is_said_of_an_intent_of_the_codebase_itself_is_kept_in_its_records_alone() {
+    let mut world = World::records(
+        "intent:local.sample.own a i:Intent ; dcterms:title 'Ship on Fridays' ;
+           i:appliesIn codebase:sample ; i:stance i:adopted .",
+    );
+    let catalogue = files_in(&world.files, atlas());
+    let evidence = world
+        .apply(Command::AddEvidence {
+            intent: own(),
+            input: EvidenceInput {
+                kind: "review".into(),
+                description: "There is a release each Friday.".into(),
+                required: None,
+            },
+        })
+        .unwrap();
+    world.apply(Command::SetIntentText {
+        intent: own(),
+        field: IntentField::Capability,
+        text: "People know when to look.".into(),
+    });
+    // A decision about it is a change of that intent, and makes no second one.
+    let decided = world.apply(decide(own(), Decision::Declined, Some("Nobody is there.")));
+    assert_eq!(decided, Some(own()));
+
+    assert_eq!(files_in(&world.files, atlas()), catalogue);
+    world.reopen();
+    let standings = world.model().codebase().unwrap().standings.clone();
+    let told: Vec<_> = standings.iter().map(|one| (one.title.as_str(), one.kind)).collect();
+    assert_eq!(told, [("Ship on Fridays", StandingKind::Declined)]);
+    let view = world.model().intent(&own()).unwrap();
+    assert_eq!(view.capability.unwrap().value, "People know when to look.");
+    assert_eq!(view.evidence.len(), 1);
+    assert_eq!(view.evidence[0].required, None);
+
+    world.apply(Command::RemoveEvidence {
+        intent: own(),
+        evidence,
+    });
+    assert!(!world.file("records.ttl").contains("each Friday"));
+    assert_eq!(files_in(&world.files, atlas()), catalogue);
+}
+
+#[test]
 fn recording_an_unrecorded_hold_says_it_was_read_from_the_check() {
     let mut world = World::fixture();
     world.apply(adopt(general()));
@@ -823,6 +932,10 @@ fn a_decision_against_an_intent_needs_a_reason_and_a_repeat_is_refused() {
     assert_eq!(standing.stance, Some(Decision::Adopted));
     assert!(standing.expectations.is_empty());
     assert_eq!(world.file("intents.ttl").matches("i:stance").count(), 1);
+
+    world.apply(decide(sparse(), Decision::Deferred, Some("After the rewrite.")));
+    let message = world.refusal(decide(sparse(), Decision::Deferred, None));
+    assert!(message.contains("already recorded as put off for later"), "{message}");
 
     let nobody = Command::TakeStance {
         intent: rust(),
@@ -1218,6 +1331,48 @@ fn an_observation_recorded_by_hand_keeps_its_note_measures_and_findings() {
     for class in ["o:Observation", "o:Measure", "o:Finding"] {
         assert!(!text.contains(class), "{text}");
     }
+}
+
+#[test]
+fn text_with_marks_of_its_own_is_read_back_as_it_was_written() {
+    let mut world = World::with(&[]);
+    let note = "In C:\\rates\\new:\r\n\t\"pricing\" # 'tax' <b>\u{e9}\u{7f}";
+    world.apply(Command::RecordObservation {
+        intent: rust(),
+        outcome: Outcome::BorneOut,
+        note: Some(note.into()),
+        measures: vec![Measure {
+            name: "adherence".into(),
+            value: MeasureValue::Number("0.5".into()),
+        }],
+        findings: vec![],
+        by: "Stacey Vetzal".into(),
+        at: noon(4),
+    });
+    let live = world.standing(&rust());
+    world.reopen();
+    assert_eq!(world.standing(&rust()), live);
+    let observation = live.observation.unwrap();
+    assert_eq!(observation.note.as_deref(), Some(note));
+    assert_eq!(observation.measures[0].words(), "adherence: 0.5");
+}
+
+#[test]
+fn a_new_observation_never_joins_one_of_another_intent_that_has_its_name() {
+    // The name is the one for the general intent, and a person made it of another.
+    let mut world = World::records(
+        "observation:sample.craftsperson.isolate-functional-core a o:Observation ;
+           o:of intent:craftsperson.rust.sparse ; o:inCodebase codebase:sample ;
+           o:found o:notBorneOut ; o:note 'Of the other one.' ;
+           o:observedAt '2026-12-02T10:00:00Z'^^xsd:dateTime .",
+    );
+    assert_eq!(world.standing(&sparse()).kind, StandingKind::NotHeld { drifted: false });
+    world.apply(looked(general(), Outcome::BorneOut, 4));
+    world.reopen();
+    let observation = world.standing(&general()).observation.unwrap();
+    assert_eq!((observation.outcome, observation.note), (Some(Outcome::BorneOut), None));
+    assert_eq!(world.standing(&general()).kind, StandingKind::HeldUnrecorded);
+    assert_eq!(world.standing(&sparse()).kind, StandingKind::NoRecord);
 }
 
 #[test]
