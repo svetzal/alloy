@@ -1,22 +1,22 @@
 [package]
 name = "alloy-workbench"
 version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 description = "What the front ends that work beside the code share: the catalogue, the codebase and its settings"
-license = "LicenseRef-Proprietary"
-publish = false
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-alloy-graph = { path = "../alloy-graph" }
-anyhow = "1"
-clap = { version = "4", features = ["derive", "env"] }
+alloy-graph.workspace = true
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
 jiff.workspace = true
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 strsim = "0.11"
-tempfile = "3"
-toml = "1"
+tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

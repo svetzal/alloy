@@ -1,22 +1,22 @@
 [package]
 name = "assay"
 version.workspace = true
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 description = "Checks whether a codebase's code holds its engineering intents, and keeps its .intent records"
-license = "LicenseRef-Proprietary"
-publish = false
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-alloy-graph = { path = "../../crates/alloy-graph" }
-alloy-workbench = { path = "../../crates/alloy-workbench" }
-anyhow = "1"
-clap = { version = "4", features = ["derive", "env"] }
-clap_complete = "4"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tempfile = "3"
-toml = "1"
+alloy-graph.workspace = true
+alloy-workbench.workspace = true
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+clap_complete.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+toml.workspace = true
 tree-sitter = "0.27"
 tree-sitter-elixir = "0.3"
 

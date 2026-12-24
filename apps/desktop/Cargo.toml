@@ -1,17 +1,17 @@
 [package]
 name = "alloy-desktop"
 version.workspace = true
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 description = "Desktop app to read a catalogue of intents and decide about them in a codebase"
-license = "LicenseRef-Proprietary"
-publish = false
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-alloy-graph = { path = "../../crates/alloy-graph" }
-alloy-workbench = { path = "../../crates/alloy-workbench" }
-anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+alloy-graph.workspace = true
+alloy-workbench.workspace = true
+anyhow.workspace = true
+clap.workspace = true
 # On Linux the window libraries are loaded when the app starts, so building and
 # testing need no system packages.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
@@ -25,7 +25,7 @@ winit = { version = "0.30", default-features = false }
 # no GPU. Leave out the feature snapshot: with it, every window of a test looks on disk
 # for the settings of snapshots.
 egui_kittest = { version = "0.38", features = ["wgpu"] }
-tempfile = "3"
+tempfile.workspace = true
 
 [lints]
 workspace = true

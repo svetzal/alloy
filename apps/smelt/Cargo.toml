@@ -1,23 +1,23 @@
 [package]
 name = "smelt"
 version.workspace = true
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 description = "Turns what a codebase decided about its engineering intents into guidance for coding agents"
-license = "LicenseRef-Proprietary"
-publish = false
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-alloy-graph = { path = "../../crates/alloy-graph" }
-alloy-workbench = { path = "../../crates/alloy-workbench" }
-anyhow = "1"
-clap = { version = "4", features = ["derive", "env"] }
-clap_complete = "4"
-serde_json = "1"
+alloy-graph.workspace = true
+alloy-workbench.workspace = true
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+clap_complete.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 
 [lints]
 workspace = true
