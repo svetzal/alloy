@@ -133,6 +133,15 @@ impl Method {
         Self::ALL.into_iter().find(|method| method.node() == *node)
     }
 
+    /// True when a person says what was found, with or without the help of a tool. No
+    /// check code stands behind that.
+    fn is_the_word_of_a_person(self) -> bool {
+        match self {
+            Self::ToolRun => false,
+            Self::Review | Self::AssistedReview => true,
+        }
+    }
+
     /// The verb for who looked.
     fn verb(self) -> &'static str {
         match self {
@@ -354,8 +363,9 @@ pub struct ObservationView {
     pub pointer_notes: Vec<String>,
     /// True when the check code this was made with is not the check code of
     /// the atlas loaded now, or the two cannot be compared and the atlas was
-    /// read at a different commit. Never true when a person said that the intent
-    /// does not apply, because no check code stands behind that.
+    /// read at a different commit. Never true when a person said what was found,
+    /// because no check code stands behind that. An observation that does not say
+    /// how it was made counts as the work of a tool.
     pub stale: bool,
     /// True when the atlas was read at exactly what is loaded now: the same
     /// commit, with nothing waiting to be committed then or now.
@@ -589,13 +599,14 @@ impl From<StandingKind> for StandingState {
 pub enum StandingGroup {
     /// The intent changed since it was checked, not held, drifted, held but
     /// not recorded, could not tell, or checked with older check code. A check
-    /// with older code that found that the intent does not apply is here too.
+    /// with older code that found that the intent does not apply is here too. An
+    /// intent that is retired and not adopted never is.
     NeedsAttention,
     /// Adopted and held.
     Held,
     /// Adopted, not yet looked at.
     Planned,
-    /// Declined or deferred.
+    /// Declined or deferred, or retired and not adopted.
     SetAside,
     /// Does not apply, by the check code of now or by the word of a person.
     DoesNotApply,
@@ -620,7 +631,7 @@ impl StandingGroup {
             Self::NeedsAttention => "Needs attention",
             Self::Held => "Adopted and held",
             Self::Planned => "Adopted, not yet checked",
-            Self::SetAside => "Declined or put off",
+            Self::SetAside => "Declined, put off or retired",
             Self::DoesNotApply => "Does not apply here",
         }
     }
@@ -655,6 +666,10 @@ pub struct Standing {
     /// True when the observation was made with check code that is not the
     /// check code of the atlas loaded now, as [`ObservationView::stale`] says.
     pub stale: bool,
+    /// True when the status of the intent says that it should no longer guide work,
+    /// and the codebase did not adopt it. Whatever was found of it, nobody has to do
+    /// anything about it.
+    pub retired: bool,
     /// The recorded decision.
     pub stance: Option<Decision>,
     /// Who recorded the decision.
@@ -696,6 +711,17 @@ impl Standing {
     /// # }
     /// ```
     pub fn sentence(&self) -> String {
+        let mut text = self.what_stands();
+        if self.retired && self.observation.is_some() {
+            text.push_str(
+                " Its status says that it should no longer guide work, and this codebase has not adopted it.",
+            );
+        }
+        text
+    }
+
+    /// The standing, without what the status of the intent says about it.
+    fn what_stands(&self) -> String {
         let recorded = self.local.is_some();
         const CHANGED: &str = "The intent has changed since this was checked.";
         match self.kind {
@@ -721,12 +747,14 @@ impl Standing {
             StandingKind::NotHeld { drifted: true } => {
                 "Drifted. It was held here before, and the latest check found it is not."
             }
+            StandingKind::NotHeld { drifted: false } if self.retired => "Not held here.",
             StandingKind::NotHeld { drifted: false } if recorded => {
                 "Adopted here, but the latest check found it is not held."
             }
             StandingKind::NotHeld { drifted: false } => {
                 "Not held here. No decision about it is recorded."
             }
+            StandingKind::HeldUnrecorded if self.retired => "Held here.",
             StandingKind::HeldUnrecorded => "Held here. Not yet recorded as adopted.",
             StandingKind::Undetermined => {
                 "The latest check could not tell whether this is held here."
@@ -742,9 +770,12 @@ impl Standing {
     /// The group the codebase page puts it in.
     ///
     /// What a tool found with older check code needs attention, whether it was
-    /// that the intent is held or that it does not apply. When a person said that
-    /// it does not apply, no check code stands behind that, so nothing they said is
-    /// older than the check code and the intent stays with what does not apply.
+    /// that the intent is held or that it does not apply. No check code stands
+    /// behind the word of a person, so an intent stays where that word puts it when
+    /// the check code changes.
+    ///
+    /// An intent that is [retired](Self::retired) is set aside whatever was found of
+    /// it, or stays with what does not apply.
     ///
     /// ```
     /// # use alloy_graph::domain::{CodebaseView, StandingGroup};
@@ -761,6 +792,8 @@ impl Standing {
     /// ```
     pub fn group(&self) -> StandingGroup {
         match self.kind {
+            StandingKind::DoesNotApply if self.retired => StandingGroup::DoesNotApply,
+            _ if self.retired => StandingGroup::SetAside,
             StandingKind::IntentChanged { .. }
             | StandingKind::NotHeld { .. }
             | StandingKind::HeldUnrecorded
@@ -823,13 +856,10 @@ impl Standing {
         }
     }
 
-    /// What was recorded here that makes a run of every check leave the intent
-    /// out, when something does. What a tool found is never a reason: the code a
-    /// check had nothing to say about can change, so the check runs again.
-    ///
-    /// A standing does not know the status of the intent, so this never gives
-    /// [`LeftOut::Retired`]. [`DomainModel::left_out`] is the whole answer, for
-    /// whoever chooses what to run.
+    /// Why a run of every check leaves the intent out, when it does: what was
+    /// recorded here, or else that the intent is [retired](Self::retired). What a tool
+    /// found is never a reason: the code a check had nothing to say about can change,
+    /// so the check runs again.
     ///
     /// ```
     /// # use alloy_graph::domain::Standing;
@@ -846,14 +876,16 @@ impl Standing {
             StandingKind::DoesNotApply => self
                 .observation
                 .as_ref()
-                .is_some_and(|latest| ruled_out_by_a_person(latest.outcome, latest.method))
+                .and_then(|latest| latest.method)
+                .is_some_and(Method::is_the_word_of_a_person)
                 .then_some(LeftOut::DoesNotApply),
             _ => None,
         }
+        .or_else(|| self.retired.then_some(LeftOut::Retired))
     }
 
     /// True when the standing rests on a check made with older check code and
-    /// that matters: the intent is in use here.
+    /// that matters: the intent is in use here, and not declined, put off or retired.
     ///
     /// ```
     /// # use alloy_graph::domain::CodebaseView;
@@ -864,7 +896,9 @@ impl Standing {
     /// # }
     /// ```
     pub fn needs_recheck(&self) -> bool {
-        self.stale && !matches!(self.kind, StandingKind::Deferred | StandingKind::Declined)
+        self.stale
+            && !self.retired
+            && !matches!(self.kind, StandingKind::Deferred | StandingKind::Declined)
     }
 }
 
@@ -903,12 +937,6 @@ impl CodebaseView {
             .iter()
             .filter(|standing| standing.group() == StandingGroup::NeedsAttention)
     }
-}
-
-/// True when a person, and not a tool, said that an intent has no bearing on the
-/// codebase. No check stands behind that, and none runs to look again.
-fn ruled_out_by_a_person(outcome: Option<Outcome>, method: Option<Method>) -> bool {
-    outcome == Some(Outcome::DoesNotApply) && method != Some(Method::ToolRun)
 }
 
 fn number(model: &DomainModel, subject: &NamedNode, predicate: &NamedNode) -> Option<u64> {
@@ -1110,7 +1138,6 @@ impl DomainModel {
         });
         let intent_fingerprint = words(self, iri, &T.intent_fingerprint);
         let intent_changed = !self.made_of_what_is_asked(iri);
-        let outcome = node(&T.found).and_then(Outcome::from_node);
         let method = node(&T.method).and_then(Method::from_node);
         let mut measures: Vec<(String, Measure)> = self
             .nodes(iri, &T.has_measure)
@@ -1152,7 +1179,7 @@ impl DomainModel {
         findings.sort_by_key(|finding| natural_key(&finding.0));
         ObservationView {
             iri: iri.clone(),
-            outcome,
+            outcome: node(&T.found).and_then(Outcome::from_node),
             held_before: flag(self, iri, &T.held_before) == Some(true),
             when: self.observed_at(iri),
             by: node(&T.observed_by)
@@ -1160,7 +1187,7 @@ impl DomainModel {
             method,
             revision: pointer(self, iri, &T.at_revision, &T.next_after_revision),
             fingerprint: words(self, iri, &T.tree_fingerprint),
-            stale: !ruled_out_by_a_person(outcome, method)
+            stale: !method.is_some_and(Method::is_the_word_of_a_person)
                 && self.check_code_differs(atlas_revision.as_ref(), atlas_fingerprint.as_deref()),
             atlas_uncommitted: !atlas_matched
                 && atlas_revision.as_ref().is_some_and(|read| !read.is_clean()),
@@ -1281,6 +1308,7 @@ impl DomainModel {
             local: local.cloned(),
             kind,
             stale: observation.as_ref().is_some_and(|observation| observation.stale),
+            retired: stance != Some(Decision::Adopted) && !self.guides_work(intent),
             stance,
             decided_by: local.and_then(|local| self.decided_by(local)),
             decided_on: local.and_then(|local| self.decided_on(local)),

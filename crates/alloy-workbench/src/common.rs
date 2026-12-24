@@ -1,5 +1,5 @@
 //! The options that say which codebase and which catalogue.
-use crate::{Error, computer::Computer};
+use crate::{Error, computer::Computer, error::NAME_THE_CODEBASE};
 use alloy_graph::repository;
 use clap::Args;
 use std::{
@@ -169,7 +169,7 @@ impl Places {
         let root = files.resolve(named).map_err(|source| unreadable(named, source))?;
         if !files.is_folder(&root) {
             return Err(Error::CodebaseNotFound(format!(
-                "{} is not a folder. Name the folder of the codebase with --repo DIR",
+                "{} is not a folder. {NAME_THE_CODEBASE}",
                 named.display()
             )));
         }
@@ -205,6 +205,7 @@ impl Places {
 fn repository_here(computer: &dyn Computer) -> Result<Option<PathBuf>, Error> {
     let here = computer.current_folder().map_err(|source| Error::Folder {
         folder: "the current folder".into(),
+        next: NAME_THE_CODEBASE,
         source,
     })?;
     let Some(top) = computer.checkout_around(&here) else {
@@ -220,6 +221,7 @@ fn repository_here(computer: &dyn Computer) -> Result<Option<PathBuf>, Error> {
 fn unreadable(folder: &Path, source: io::Error) -> Error {
     Error::Folder {
         folder: format!("the folder {}", folder.display()),
+        next: NAME_THE_CODEBASE,
         source,
     }
 }

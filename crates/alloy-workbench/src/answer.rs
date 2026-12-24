@@ -112,10 +112,14 @@ impl Printed {
     /// // An error is printed with everything that led to it, and there is no answer.
     /// let printed = Printed::of(Err(Error::Folder {
     ///     folder: "the current folder".into(),
+    ///     next: "Go to another folder",
     ///     source: ErrorKind::NotFound.into(),
     /// }));
     /// assert_eq!(printed.out, "");
-    /// assert_eq!(printed.err, "error: the current folder cannot be read: entity not found\n");
+    /// assert_eq!(
+    ///     printed.err,
+    ///     "error: the current folder cannot be read. Go to another folder: entity not found\n"
+    /// );
     /// assert_eq!(printed.code, 2);
     /// ```
     pub fn of(answer: Result<Answer, impl Into<Box<dyn Error>>>) -> Self {

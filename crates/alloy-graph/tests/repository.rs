@@ -614,8 +614,12 @@ fn a_tools_word_that_an_intent_does_not_apply_needs_attention_once_the_check_cod
     assert_eq!(stale.left_out(), None);
     assert_eq!(attention(&world), 1);
 
+    // Nothing says that a person made this one, so it counts as a check.
+    let unsaid = World::records(&observation("older999", "")).standing(&general());
+    assert_eq!((unsaid.needs_recheck(), unsaid.left_out()), (true, None));
+
     // No check code stands behind the word of a person, and no run looks again.
-    for how in ["o:method o:review ;", ""] {
+    for how in ["o:method o:review ;", "o:method o:assistedReview ;"] {
         let world = World::records(&observation("older999", how));
         let said = world.standing(&general());
         assert_eq!(said.kind, StandingKind::DoesNotApply, "{how}");
@@ -626,6 +630,73 @@ fn a_tools_word_that_an_intent_does_not_apply_needs_attention_once_the_check_cod
         let latest = said.observation.unwrap();
         assert!(!latest.stale, "{how}");
         assert_eq!(latest.doubts(), [], "{how}");
+    }
+}
+
+#[test]
+fn what_a_person_found_does_not_rest_on_check_code_whatever_it_was() {
+    let found = |found: &str, method: &str| {
+        World::records(&format!(
+            "observation:a a o:Observation ; o:of intent:craftsperson.isolate-functional-core ;
+               o:inCodebase codebase:sample ; o:found o:{found} ; o:method o:{method} ;
+               o:atAtlasRevision 'older999' .
+             intent:local.sample.x a i:Intent ; i:appliesIn codebase:sample ;
+               i:specializes intent:craftsperson.isolate-functional-core ; i:stance i:adopted ."
+        ))
+        .standing(&general())
+    };
+    for outcome in Outcome::ALL {
+        let word = match outcome {
+            Outcome::BorneOut => "borneOut",
+            Outcome::NotBorneOut => "notBorneOut",
+            Outcome::Undetermined => "undetermined",
+            Outcome::DoesNotApply => "doesNotApply",
+        };
+        assert!(found(word, "toolRun").needs_recheck(), "{word}");
+        for method in ["review", "assistedReview"] {
+            let standing = found(word, method);
+            assert!(!standing.needs_recheck(), "{word}, {method}");
+            assert_eq!(standing.observation.unwrap().doubts(), [], "{word}, {method}");
+        }
+    }
+    assert_eq!(found("borneOut", "review").group(), StandingGroup::Held);
+    assert_eq!(found("borneOut", "toolRun").group(), StandingGroup::NeedsAttention);
+}
+
+#[test]
+fn a_retired_intent_needs_nothing_whatever_older_check_code_found_unless_it_is_adopted() {
+    let stands = |status: &str, found: &str, stance: &str| {
+        let files = codebase_with(&[(
+            "records.ttl",
+            &format!(
+                "{PREFIXES}observation:a a o:Observation ; o:of intent:craftsperson.isolate-functional-core ;
+                   o:inCodebase codebase:sample ; o:method o:toolRun ; o:found o:{found} ;
+                   o:atAtlasRevision 'older999' .
+                 intent:local.sample.x a i:Intent ; i:appliesIn codebase:sample ;
+                   i:specializes intent:craftsperson.isolate-functional-core {stance} ."
+            ),
+        )]);
+        let path = common::atlas().join("intents/craftsperson/isolate-functional-core.toml");
+        let text = files.read(&path).unwrap();
+        files.put(&path, text.replace("\"hypothesized\"", &format!("\"{status}\"")));
+        World::open(files, FixedRevision::at(Some("abc123"))).standing(&general())
+    };
+    const ADOPTED: &str = "; i:stance i:adopted";
+    let put = |standing: Standing| (standing.group(), standing.needs_recheck());
+    for (found, group) in [
+        ("borneOut", StandingGroup::SetAside),
+        ("notBorneOut", StandingGroup::SetAside),
+        ("undetermined", StandingGroup::SetAside),
+        ("doesNotApply", StandingGroup::DoesNotApply),
+    ] {
+        assert_eq!(put(stands("deprecated", found, "")), (group, false), "{found}");
+        for (status, stance) in [("active", ""), ("deprecated", ADOPTED)] {
+            assert_eq!(
+                put(stands(status, found, stance)),
+                (StandingGroup::NeedsAttention, true),
+                "{found}, {status}, {stance}"
+            );
+        }
     }
 }
 

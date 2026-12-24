@@ -55,7 +55,7 @@ fn a_catalogue_that_is_not_there_is_refused_by_name() {
     let computer: Arc<dyn Computer> = Arc::new(MemoryComputer::default());
     let opened = Catalogue::open(Path::new("/nowhere"), &State::WorkingFiles, &computer);
     let error = opened.err().unwrap().to_string();
-    assert_eq!(error, "the catalogue folder /nowhere cannot be read");
+    assert!(error.starts_with("the catalogue folder /nowhere cannot be read. "), "{error}");
 }
 
 fn git(folder: &Path, arguments: &[&str]) {

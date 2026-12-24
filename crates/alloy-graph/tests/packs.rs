@@ -10,7 +10,8 @@ mod common;
 use alloy_graph::{
     DomainModel, Draft, Environment, GraphStore, Inputs, Revision, Statement, TreeEntry,
     domain::{
-        Decision, EvidenceView, Guide, NoRecordReason, Outcome, Standing, StandingKind,
+        Decision, EvidenceView, Guide, NoRecordReason, Standing, StandingKind,
+        check::{self, Verdict},
         commands::{Command, IntentField, stage},
     },
     files::{FileGateway, FileKind, MemoryFiles},
@@ -19,8 +20,10 @@ use alloy_graph::{
     vocab::{self, Kind},
 };
 use common::{
-    CountingIds, FixedRevision, ask, environment_on, evidence, new_intent, project, sentences,
+    CountingIds, FixedRevision, ask, environment_on, evidence, found, new_intent, project, run,
+    sentences,
 };
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -196,9 +199,10 @@ impl World {
         draft
     }
 
-    /// Adopt the general intent and record that it was seen held.
+    /// Adopt the general intent and record that a check found it held.
     fn hold(&self) {
-        self.save(&[adopt(GENERAL), seen_held(GENERAL)]);
+        self.save(&[adopt(GENERAL)]);
+        check_held(&mut self.store(), GENERAL);
     }
 
     /// How the general intent stands with the catalogue at a commit.
@@ -253,16 +257,11 @@ fn adopt(key: &str) -> Command {
     }
 }
 
-fn seen_held(key: &str) -> Command {
-    Command::RecordObservation {
-        intent: intent(key),
-        outcome: Outcome::BorneOut,
-        note: None,
-        measures: vec![],
-        findings: vec![],
-        by: "Robin Example".into(),
-        at: "2026-12-04T12:00:00Z".parse().unwrap(),
-    }
+/// Record that a check found an intent held.
+fn check_held(store: &mut GraphStore, key: &str) {
+    let reports = [found(key, Verdict::Held, Value::Null)];
+    let (draft, _) = check::draft(&reports, &store.domain().unwrap(), &run(4)).unwrap();
+    store.commit(&draft).unwrap();
 }
 
 /// Each piece of evidence as "description, language, pack".
@@ -392,9 +391,7 @@ fn a_pack_that_comes_changes_or_goes_leaves_the_intent_unchanged() {
 fn what_is_written_beside_a_pack_does_not_make_a_check_older() {
     let world = World::with_packs();
     world.save(&[adopt(GENERAL)]);
-    let mut store = world.store_at(catalogue_at("bbb222"));
-    let draft = world.draft(&store, &[seen_held(GENERAL)]);
-    store.commit(&draft).unwrap();
+    check_held(&mut world.store_at(catalogue_at("bbb222")), GENERAL);
     // The words and the samples of a pack came, and then its text changed.
     assert!(!world.standing_at("ccc333").stale);
     assert!(world.standing_at("ddd444").stale);
@@ -572,7 +569,8 @@ fn no_intent_can_have_the_folder_of_the_packs_as_its_first() {
 fn a_record_that_moves_to_a_pack_is_the_record_of_the_same_intent() {
     let world = World::new();
     world.write(&record(RUST), &specific(RUST));
-    world.save(&[adopt(RUST), seen_held(RUST), adopt(GENERAL)]);
+    world.save(&[adopt(RUST), adopt(GENERAL)]);
+    check_held(&mut world.store(), RUST);
     let seen = |world: &World| {
         let model = world.model();
         let standing = model.standing(&intent(RUST)).unwrap();
@@ -734,9 +732,8 @@ fn an_edit_of_a_record_in_a_pack_does_not_make_checks_older() {
         ],
         ..FixedRevision::at(Some("abc123"))
     };
-    let mut store = world.store_at(at("aaa111"));
-    let draft = world.draft(&store, &[adopt(GENERAL), seen_held(GENERAL)]);
-    store.commit(&draft).unwrap();
+    world.save(&[adopt(GENERAL)]);
+    check_held(&mut world.store_at(at("aaa111")), GENERAL);
     let stale = |commit: &str| {
         let model = world.store_at(at(commit)).domain().unwrap();
         model.standing(&intent(GENERAL)).unwrap().stale

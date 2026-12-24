@@ -194,7 +194,7 @@ fn the_answer_is_on_standard_output_and_the_exit_code_says_how_it_went() {
     let (code, answer, error) = all_of(&world.run(&["status", "--catalogue", "/nowhere"]));
     assert_eq!((code, answer.as_str()), (Some(2), ""));
     assert!(
-        error.starts_with("error: the catalogue folder /nowhere cannot be read: "),
+        error.starts_with("error: the catalogue folder /nowhere cannot be read. "),
         "{error}"
     );
 }

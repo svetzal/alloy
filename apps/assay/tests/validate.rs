@@ -761,7 +761,10 @@ fn a_catalogue_that_cannot_be_looked_at_ends_with_2() {
 
     files.put_folder("/work/empty");
     let empty = ["--catalogue", "/work/empty"];
-    assert!(refused(&empty).contains("has no intents folder"));
+    assert_eq!(
+        refused(&empty),
+        "error: the catalogue has no intents folder, so it is not a catalogue of intents. Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one\n"
+    );
     files.put_folder("/work/empty/intents");
     assert!(refused(&empty).contains("has no records"));
     assert!(refused(&["--catalogue", "nowhere"]).contains("cannot be read"));

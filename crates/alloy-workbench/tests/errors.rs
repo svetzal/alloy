@@ -81,13 +81,14 @@ fn said(error: impl Into<Box<dyn std::error::Error>>) -> String {
 #[test]
 fn a_folder_that_cannot_be_read_says_which_and_keeps_what_the_computer_said() {
     let nowhere = || Some("/nowhere".into());
-    for (places, folder) in [
+    for (places, folder, next) in [
         (
             Places {
                 repo: nowhere(),
                 ..places()
             },
             "the folder /nowhere",
+            "Name the folder of the codebase with --repo DIR",
         ),
         (
             Places {
@@ -95,15 +96,16 @@ fn a_folder_that_cannot_be_read_says_which_and_keeps_what_the_computer_said() {
                 ..places()
             },
             "the catalogue folder /nowhere",
+            "Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one",
         ),
     ] {
         let error = open(places, &computer()).err().unwrap();
         assert!(matches!(&error, Error::Folder { folder: named, .. } if named == folder));
-        assert_eq!(error.to_string(), format!("{folder} cannot be read"));
+        assert_eq!(error.to_string(), format!("{folder} cannot be read. {next}"));
         let source = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
         assert_eq!(source.kind(), io::ErrorKind::NotFound);
         let source = source.to_string();
-        assert_eq!(said(error), format!("error: {folder} cannot be read: {source}\n"));
+        assert_eq!(said(error), format!("error: {folder} cannot be read. {next}: {source}\n"));
     }
 }
 
@@ -239,7 +241,7 @@ fn a_reading_that_failed_says_where_it_looked() {
     ] {
         let reading = Reading::of_working_files(&nowhere(repo), no_repo, &shared);
         let error = reading.session.err().unwrap();
-        assert_eq!(error.to_string(), format!("{unread} cannot be read"));
+        assert!(error.to_string().starts_with(&format!("{unread} cannot be read. ")), "{error}");
         let looked = |folder: Option<alloy_workbench::Folder>| folder.map(|one| one.short);
         assert_eq!(looked(reading.folders.catalogue).as_deref(), Some("/nowhere"));
         assert_eq!(looked(reading.folders.codebase).as_deref(), codebase);

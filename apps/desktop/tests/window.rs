@@ -455,7 +455,7 @@ relations = [{ type = \"supersedes\", target = \"craftsperson/isolate-functional
         }
         let mut window = world.window();
         window.click("Show them all in This codebase");
-        window.expect("Declined or put off");
+        window.expect("Declined, put off or retired");
     }
 }
 
@@ -981,7 +981,7 @@ mod deciding {
             "Core crate with an I/O dependency: pricing, in crates/pricing/Cargo.toml:14 (depends on reqwest). And 1 more.",
             "Adopted, not yet checked",
             "Adopted here. Nobody has checked it yet.",
-            "Declined or put off",
+            "Declined, put off or retired",
             "What we expect here: This service has one record type, so the rule has nothing to act on.",
             "Applies to crates/pricing.",
             "Adopted and held",
@@ -1043,6 +1043,27 @@ mod deciding {
         let intents = world.record("intents.ttl");
         assert!(intents.contains("prov:wasAttributedTo agent:test-author"), "{intents}");
         assert!(intents.contains("dcterms:date \"2026-12-01\"^^xsd:date"), "{intents}");
+    }
+
+    #[test]
+    fn an_intent_that_was_held_before_it_was_retired_is_not_offered_for_adoption() {
+        let world = World::new();
+        let key = "craftsperson/isolate-functional-core";
+        world.teach(key, &world.intent(key).replace("\"hypothesized\"", "\"superseded\""));
+        let mut window = world.window();
+        window.expect("2 intents need attention in Sample service");
+        window.go_to("This codebase");
+        const SAID: &str = "Held here. Its status says that it should no longer guide work, and this codebase has not adopted it.";
+        window.expect(SAID);
+        window.expect("Retired");
+        assert!(!window.shows("Record as adopted"));
+
+        // Its own page is where a person can still choose it, as `assay adopt INTENT` does.
+        window.open_intent(GENERAL);
+        window.expect(SAID);
+        assert!(!window.shows("Record as adopted"));
+        window.click("Adopt here");
+        window.expect("Adopted and held here.");
     }
 
     #[test]

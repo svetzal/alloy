@@ -38,6 +38,10 @@ fn capitalised(text: &str) -> String {
 /// The few words that name a standing on a badge.
 fn badge_words(standing: &Standing) -> &'static str {
     match standing.kind {
+        StandingKind::Deferred => "Put off",
+        StandingKind::Declined => "Declined",
+        StandingKind::DoesNotApply => "Does not apply",
+        _ if standing.retired => "Retired",
         StandingKind::IntentChanged { .. } => "Intent changed",
         StandingKind::NotHeld { drifted: true } => "Drifted",
         StandingKind::NotHeld { drifted: false } => "Not held",
@@ -45,9 +49,6 @@ fn badge_words(standing: &Standing) -> &'static str {
         StandingKind::Undetermined => "Could not tell",
         StandingKind::Held => "Held",
         StandingKind::NotObserved => "Not checked yet",
-        StandingKind::Deferred => "Put off",
-        StandingKind::Declined => "Declined",
-        StandingKind::DoesNotApply => "Does not apply",
         StandingKind::NoRecord => "No record",
     }
 }
@@ -196,12 +197,13 @@ fn actions(ui: &mut Ui, standing: &Standing, p: Palette) -> Option<Act> {
     layouts::cluster(ui, |ui| {
         let adopted = standing.stance == Some(Decision::Adopted);
         if !adopted {
-            let label = if standing.kind == StandingKind::HeldUnrecorded {
-                "Record as adopted"
-            } else {
-                "Adopt here"
+            // Nobody is asked to adopt an intent that is retired, and a person still can.
+            let (label, style) = match standing.kind {
+                _ if standing.retired => ("Adopt here", ActionStyle::Secondary),
+                StandingKind::HeldUnrecorded => ("Record as adopted", ActionStyle::Primary),
+                _ => ("Adopt here", ActionStyle::Primary),
             };
-            if atoms::action(ui, label, ActionStyle::Primary, true, p).clicked() {
+            if atoms::action(ui, label, style, true, p).clicked() {
                 act = Some(adopt(intent));
             }
         }
@@ -339,9 +341,11 @@ fn row(ui: &mut Ui, standing: &Standing, p: Palette) -> Option<Act> {
                     atoms::badge(ui, OLDER_CHECK_CODE, Tone::Warning, p).on_hover_text(RECHECK);
                 }
             });
-            // What the latest check found is of the earlier intent, so the
-            // row says that first.
-            if matches!(standing.kind, StandingKind::IntentChanged { .. }) {
+            // What the latest check found is of the earlier intent, or of one that is
+            // retired, so the row says that first.
+            if standing.observation.is_some()
+                && (standing.retired || matches!(standing.kind, StandingKind::IntentChanged { .. }))
+            {
                 atoms::body(ui, &standing.sentence());
             }
             match &standing.observation {
@@ -376,7 +380,7 @@ fn row(ui: &mut Ui, standing: &Standing, p: Palette) -> Option<Act> {
             if !standing.paths.is_empty() {
                 atoms::muted(ui, &format!("Applies to {}.", standing.paths.join(", ")), p);
             }
-            if standing.kind == StandingKind::HeldUnrecorded {
+            if standing.kind == StandingKind::HeldUnrecorded && !standing.retired {
                 layouts::compact_cluster(ui, |ui| {
                     atoms::muted(ui, "Held here. Not yet recorded as adopted.", p);
                     if atoms::small_action(
@@ -436,7 +440,12 @@ pub(crate) fn page(ui: &mut Ui, codebase: &CodebaseView, p: Palette) -> Option<A
         molecules::stat_tile(ui, in_group(StandingGroup::NeedsAttention), "Need attention", p);
         molecules::stat_tile(ui, in_group(StandingGroup::Held), "Adopted and held", p);
         molecules::stat_tile(ui, in_group(StandingGroup::Planned), "Not yet checked", p);
-        molecules::stat_tile(ui, in_group(StandingGroup::SetAside), "Declined or put off", p);
+        molecules::stat_tile(
+            ui,
+            in_group(StandingGroup::SetAside),
+            "Declined, put off or retired",
+            p,
+        );
     });
     if codebase.standings.is_empty() {
         ui.add_space(foundations::SECTION);

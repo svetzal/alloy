@@ -5,7 +5,7 @@
 //! commit's files are written to a folder in the user's cache, named for what they
 //! hold. Each run compares the folder with the commit first, and writes it again when
 //! they differ. Git is only read.
-use crate::{Error, computer::Computer};
+use crate::{Error, computer::Computer, error::NAME_THE_CATALOGUE};
 use alloy_graph::{Revision, Scope, TreeEntry, env::RevisionGateway};
 use std::{
     path::{Path, PathBuf},
@@ -69,6 +69,7 @@ impl Catalogue {
     ) -> Result<Self, Error> {
         let checkout = computer.files().resolve(checkout).map_err(|source| Error::Folder {
             folder: format!("the catalogue folder {}", checkout.display()),
+            next: NAME_THE_CATALOGUE,
             source,
         })?;
         let State::Commit(named) = state else {
@@ -166,6 +167,48 @@ impl Catalogue {
             .revisions()
             .revision(self.checkout(), Scope::Only(&READ))
             .is_some_and(|revision| !revision.is_clean())
+    }
+
+    /// Refuse a folder that is no catalogue, because it has no folder of intents.
+    ///
+    /// Opening a catalogue does not look, so that whoever only needs its folder can
+    /// have it. [`Session`](crate::Session) looks before it reads one.
+    ///
+    /// ```
+    /// use alloy_workbench::{
+    ///     catalogue::{Catalogue, State},
+    ///     computer::{Computer, MemoryComputer},
+    /// };
+    /// use std::{path::Path, sync::Arc};
+    ///
+    /// let memory = MemoryComputer::default();
+    /// memory.files.put("/work/notes/README.md", "");
+    /// let computer: Arc<dyn Computer> = Arc::new(memory);
+    /// let notes = Catalogue::open(Path::new("/work/notes"), &State::WorkingFiles, &computer)?;
+    /// let error = notes.must_have_intents().unwrap_err().to_string();
+    /// assert!(error.starts_with("the catalogue has no intents folder"));
+    /// // It says what to do next.
+    /// assert!(error.contains("--catalogue DIR"));
+    /// # Ok::<(), alloy_workbench::Error>(())
+    /// ```
+    pub fn must_have_intents(&self) -> Result<(), Error> {
+        if self.computer.files().is_folder(&self.folder.join("intents")) {
+            return Ok(());
+        }
+        Err(Error::NotACatalogue(format!(
+            "the catalogue has no intents folder, so it is not a catalogue of intents. {NAME_THE_CATALOGUE}{}",
+            self.only_committed()
+        )))
+    }
+
+    /// What to add when a catalogue that was read at a commit holds nothing to use. The
+    /// files on disk can hold it already.
+    pub(crate) fn only_committed(&self) -> &'static str {
+        if self.is_working_files() {
+            ""
+        } else {
+            ". Only what is committed was read. To read the files as they are, add --working-files"
+        }
     }
 
     /// What to tell a person whose changes are not read.

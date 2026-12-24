@@ -156,7 +156,7 @@ Each intent has:
 | `key`, `title` | Its name |
 | `group` | `adopted_not_held` (broken or not held yet), `adopted_could_not_tell`, `adopted_not_checked`, `undecided_not_held`, `undecided_could_not_tell`, `undecided_held`, `adopted_held`, `does_not_apply` or `set_aside` |
 | `standing`, `sentence` | How it stands, in a word and in a sentence |
-| `needs_recheck` | True when it rests on older check code. Never true when a person said that the intent does not apply |
+| `needs_recheck` | True when it rests on older check code. Never true when a person said what was found, or when the intent is retired |
 | `decision` | `choice`, `by` and `on`, or `null` |
 | `expectations`, `paths` | This codebase's own terms |
 | `observation` | `found`, `by`, `at`, `revision`, `catalogue_revision`, `required`, `note`, `measures`, `findings`, `doubts` and `pointer_notes`, or `null` |
@@ -172,7 +172,9 @@ Each intent has:
 `status` gives `codebase`, `catalogue`, `intents` and `no_record`. There, `group`
 is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`. What a
 tool found held or not to apply with older check code is in `needs_attention`. What a
-person said does not apply stays in `does_not_apply`.
+person found stays where it is, whatever the check code is now. An intent that is
+[retired](../guide/checking-code.md) and not adopted is in `set_aside`, or in
+`does_not_apply`, whatever was found of it.
 `no_record` is the whole list with or without `--all`, and `null` when it is not
 known what the codebase is written in.
 `show` gives one `intent` with its reasons, its `evidence` and the `settings` of

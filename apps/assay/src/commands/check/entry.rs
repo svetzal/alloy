@@ -158,6 +158,7 @@ pub mod tests {
                 local: None,
                 kind: StandingKind::NoRecord,
                 stale: false,
+                retired: false,
                 stance: None,
                 decided_by: None,
                 decided_on: None,

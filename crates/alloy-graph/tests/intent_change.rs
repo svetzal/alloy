@@ -13,7 +13,7 @@ use alloy_graph::{
     Draft, GraphStore, Revision, Statement, TreeEntry,
     domain::{
         ClaimKind, Decision, DomainModel, Outcome, Standing, StandingGroup, StandingKind, Status,
-        check,
+        check::{self, Report},
         commands::{Command, IntentField, stage},
         resolve::Verdict,
     },
@@ -23,9 +23,10 @@ use alloy_graph::{
     vocab::{self, Kind},
 };
 use common::{
-    CountingIds, FixedRevision, build_to_edit, codebase_with, files_in, reports, run, sample,
+    CountingIds, FixedRevision, build_to_edit, codebase_with, files_in, found, reports, run, sample,
 };
 use jiff::Timestamp;
+use serde_json::Value;
 
 const GENERAL: &str = "craftsperson/isolate-functional-core";
 const RUST: &str = "craftsperson/rust/isolate-functional-core";
@@ -111,8 +112,12 @@ impl World {
 
     /// Record what the five checks of the fixture found.
     fn observe(&mut self) {
-        let model = self.model();
-        let (draft, _) = check::draft(&reports(&model), &model, &run(4)).unwrap();
+        self.observe_what(&reports(&self.model()));
+    }
+
+    /// Record what these checks found.
+    fn observe_what(&mut self, reports: &[Report]) {
+        let (draft, _) = check::draft(reports, &self.model(), &run(4)).unwrap();
         self.store.commit(&draft).unwrap();
     }
 }
@@ -784,7 +789,7 @@ fn a_check_on_the_next_atlas_commit_keeps_a_fingerprint_of_the_check_code_alone(
         ..atlas_at("aaa111")
     };
     let mut world = World::standing_as(pending.clone());
-    world.apply(looked(GENERAL, Outcome::BorneOut, 2));
+    world.observe_what(&[found(GENERAL, check::Verdict::Held, Value::Null)]);
     assert!(world.observations().contains(
         "    o:nextAfterAtlasRevision \"aaa111\" ;\n    o:atlasTreeFingerprint \"sha256:"
     ));

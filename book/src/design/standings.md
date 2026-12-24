@@ -86,12 +86,17 @@ check that can no longer be trusted. The rules are the same in every front end, 
 - `DomainModel::left_out` says which intents a run of every check leaves out, and why:
   what was declined or put off, what a person said does not apply, and what its status
   says should no longer guide work (`LeftOut::Retired`), unless the codebase adopted it.
-  What a tool found is never a reason. `Standing::left_out` knows only what was
-  recorded here and not the status, so do not choose what to run with it.
+  What a tool found is never a reason.
+- An intent whose status says that it should no longer guide work, and that the codebase
+  did not adopt, is retired (`Standing::retired`). It never needs attention and nobody is
+  asked to adopt it, whatever was found of it earlier. It is set aside, or stays with what
+  does not apply. A person can still adopt it by name. The status is read each time, and
+  nothing about it goes in the records.
 - What a tool found with older check code needs attention (`Standing::group`), whether it
-  found the intent held or found that it does not apply. The word of a person that an
-  intent does not apply stays with what does not apply, whatever the check code is now.
-  No check code stands behind it, so `ObservationView::stale` is never true for it.
+  found the intent held or found that it does not apply. No check code stands behind the
+  word of a person, so `ObservationView::stale` is never true for it, whatever they found.
+  An observation that does not say how it was made counts as the work of a tool. Every
+  one that Alloy writes says so.
 - A check that finds nothing wrong and cannot show that the intent is held
   (`Verdict::FoundNoFault`) is recorded as "could not tell", with its measures
   and its note, like a check that gave no verdict (`Verdict::NoVerdict`). The
@@ -121,6 +126,15 @@ check that can no longer be trusted. The rules are the same in every front end, 
   only the check code: what is in `checks` and `packs`, without the records in
   `packs/*/intents`, and without documentation (`.md`) and `fixtures`, which cannot
   change a verdict. A folder called `intents` deeper in the code of a check is code. Each scope is one constant in `store.rs`.
+- Known limits of how a "next after" pointer is settled when its commit was rewritten:
+  - After a rebase onto other work, the rewritten commit has the files of that work too.
+    Its fingerprint is not the one that was kept, so the pointer is said not to be
+    resolved, although the change that was looked at can still be to come.
+  - When git no longer has the named commit, nothing says who wrote it or when, so no
+    commit is found to follow it. The pointer reads as still waiting for the next commit.
+    To say more would need another verdict, and there is none on purpose.
+  - A rewritten commit is recognized by its author and author time. Two commits of one
+    author in the same second cannot be told apart.
 - Git is read, never written. The gateway in `git.rs` runs git with
   `--no-optional-locks`, uses `hash-object` without `-w`, and never stashes,
   writes a tree or uses a temporary index. This holds for the open repository

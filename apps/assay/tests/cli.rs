@@ -750,6 +750,43 @@ fn an_intent_that_should_no_longer_guide_work_is_adopted_only_by_name() {
 }
 
 #[test]
+fn an_intent_that_was_checked_before_it_was_retired_needs_no_attention() {
+    let world = World::described();
+    let record = |status: &str, check: &str| {
+        format!(
+            "status = \"{status}\"\nevidence = [{{ language = \"rust\", run = \"checks/{check}.sh\" }}]"
+        )
+    };
+    let teach = |status: &str| {
+        world.teach(&[
+            ("team/was-held", &record(status, "pass")),
+            ("team/was-not-held", &record(status, "fail")),
+        ]);
+    };
+    teach("active");
+    world.ok(&["check", "team/was-held", "team/was-not-held", "--apply"]);
+    let group =
+        |key: &str| entry(&world.json(&["status"]).1, key)["group"].as_str().unwrap().to_owned();
+    assert_eq!(group("team/was-held"), "needs_attention");
+
+    teach("deprecated");
+    for key in ["team/was-held", "team/was-not-held"] {
+        assert_eq!(group(key), "set_aside", "{key}");
+    }
+    let text = world.ok(&["status"]);
+    const RETIRED: &str = "Its status says that it should no longer guide work, and this codebase has not adopted it.";
+    assert!(text.contains("\nDeclined, put off or retired (2)\n"), "{text}");
+    assert!(text.contains(&format!("    Held here. {RETIRED}\n")), "{text}");
+    assert!(text.contains(&format!("    Not held here. {RETIRED}\n")), "{text}");
+    assert!(!text.contains("Needs attention"), "{text}");
+    assert_eq!(changed(&world.json(&["adopt", "--held"]).1), [""; 0]);
+
+    // Whoever names it can still adopt it, and then it counts like any other.
+    world.ok(&["adopt", "team/was-held", "--apply"]);
+    assert_eq!(group("team/was-held"), "held");
+}
+
+#[test]
 fn status_is_told_whatever_the_codebase_is_written_in() {
     let world = World::adopting(&["fails"]);
     world.remove("Cargo.toml");
@@ -983,6 +1020,18 @@ fn what_cannot_be_opened_says_what_to_name_in_its_place() {
     assert_eq!(
         world.refused(&["status", "--repo", &file]),
         format!("error: {file} is not a folder. Name the folder of the codebase with --repo DIR\n")
+    );
+    let said = world.refused(&["status", "--repo", "/nowhere"]);
+    assert!(
+        said.starts_with(
+            "error: the folder /nowhere cannot be read. Name the folder of the codebase with --repo DIR: "
+        ),
+        "{said}"
+    );
+    let said = world.refused(&["status", "--catalogue", "/nowhere"]);
+    assert!(
+        said.starts_with("error: the catalogue folder /nowhere cannot be read. Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one: "),
+        "{said}"
     );
 
     let files = &world.computer().files;

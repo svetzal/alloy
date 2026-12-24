@@ -3,6 +3,13 @@
 use crate::{names::NameError, session::NO_RECORDS, settings::FILE};
 use std::{io, path::PathBuf};
 
+/// What to do when the codebase that was named is not one.
+pub(crate) const NAME_THE_CODEBASE: &str = "Name the folder of the codebase with --repo DIR";
+
+/// What to do when the catalogue that was named is not one.
+pub(crate) const NAME_THE_CATALOGUE: &str =
+    "Name a checkout of the catalogue with --catalogue DIR, or set ALLOY_CATALOGUE_DIR to one";
+
 /// Why something in this library could not be done.
 ///
 /// Each variant is a thing that a caller can tell apart, and its message is written
@@ -21,17 +28,22 @@ use std::{io, path::PathBuf};
 ///     catalogue: None,
 /// };
 /// let error = nowhere.codebase(&MemoryComputer::default()).unwrap_err();
-/// assert_eq!(error.to_string(), "the folder /work/nowhere cannot be read");
+/// assert_eq!(
+///     error.to_string(),
+///     "the folder /work/nowhere cannot be read. Name the folder of the codebase with --repo DIR"
+/// );
 /// assert!(error.source().is_some());
 /// assert!(matches!(error, Error::Folder { .. }));
 /// ```
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// A folder that a person named, or started the program in, cannot be read.
-    #[error("{folder} cannot be read")]
+    #[error("{folder} cannot be read. {next}")]
     Folder {
         /// The folder, as a person knows it, such as "the current folder".
         folder: String,
+        /// What to do about it, as a sentence with no stop at its end.
+        next: &'static str,
         /// What the computer said.
         source: io::Error,
     },

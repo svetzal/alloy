@@ -42,6 +42,7 @@ pub fn run(common: &Common, computer: &Arc<dyn Computer>) -> Result<Answer> {
     };
     let state = common.catalogue_revision.clone().map_or(State::WorkingFiles, State::Commit);
     let catalogue = Catalogue::open(&checkout, &state, computer)?;
+    catalogue.must_have_intents()?;
     let examined = examine(&*files, &catalogue.folder)?;
     let revision = catalogue.revision();
     let code = if examined.problems.is_empty() {

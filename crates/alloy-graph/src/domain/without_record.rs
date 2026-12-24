@@ -9,8 +9,7 @@
 //! The intents that nobody decided about are here too, whatever was found, and so
 //! is which intents a run of every check leaves out.
 use super::{
-    Decision, DomainModel, EvidenceView, IntentRow, LeftOut, Standing, StandingKind, Status, T,
-    intent_key,
+    DomainModel, EvidenceView, IntentRow, LeftOut, Standing, StandingKind, Status, T, intent_key,
 };
 use crate::ecosystems::{self, Project};
 use oxigraph::model::NamedNode;
@@ -153,17 +152,16 @@ impl DomainModel {
 
     /// True when the status of an intent does not say that it should no longer
     /// guide work.
-    fn guides_work(&self, intent: &NamedNode) -> bool {
+    pub(super) fn guides_work(&self, intent: &NamedNode) -> bool {
         let status = self.string(intent, &T.status).and_then(|word| Status::from_word(&word));
         status.is_none_or(Status::guides_work)
     }
 
     /// Why a run of every check leaves an intent out, when it does.
     ///
-    /// It is what was recorded here, as [`Standing::left_out`] says, or else that
-    /// the status of the intent says that it should no longer guide work. An
-    /// intent that this codebase adopted is checked whatever its status is.
-    /// Nothing need be recorded about the intent.
+    /// It is what [`Standing::left_out`] says. An intent that this codebase adopted is
+    /// checked whatever its status is. Nothing need be recorded about the intent, and
+    /// no codebase need be open.
     ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
@@ -184,14 +182,10 @@ impl DomainModel {
     /// # Ok::<(), alloy_graph::Error>(())
     /// ```
     pub fn left_out(&self, intent: &NamedNode) -> Option<LeftOut> {
-        let standing = self.standing(intent);
-        let adopted = standing
-            .as_ref()
-            .is_some_and(|standing| standing.stance == Some(Decision::Adopted));
-        let retired = !adopted && !self.guides_work(intent);
-        standing
-            .and_then(|standing| standing.left_out())
-            .or_else(|| retired.then_some(LeftOut::Retired))
+        match self.standing(intent) {
+            Some(standing) => standing.left_out(),
+            None => (!self.guides_work(intent)).then_some(LeftOut::Retired),
+        }
     }
 
     /// Every standing of an intent that the latest check found held and that
@@ -215,9 +209,7 @@ impl DomainModel {
         self.codebase()
             .into_iter()
             .flat_map(|codebase| &codebase.standings)
-            .filter(|standing| {
-                standing.kind == StandingKind::HeldUnrecorded && self.guides_work(&standing.intent)
-            })
+            .filter(|standing| standing.kind == StandingKind::HeldUnrecorded && !standing.retired)
     }
 
     /// True when the catalogue has a check of an intent for one of these
