@@ -538,5 +538,19 @@ cargo +nightly fuzz run -s none time fuzz/corpus/time fuzz/seeds/time -- -max_to
 - `fuzz/` is a workspace of its own with its own lock file, so the gates need no nightly
   compiler and do not look at its dependencies.
 
+### Benchmarks
+
+`benches/reading.rs` measures how long it takes to read a catalogue of 600 records, which
+it makes in memory. No gate runs it. Run it before and after a change to `projection`,
+to how the store is built or to `GraphStore::domain`:
+
+```bash
+cargo bench -p alloy-graph --bench reading -- --save-baseline before
+cargo bench -p alloy-graph --bench reading -- --baseline before
+```
+
+Do not run it while something else keeps the computer busy. It does not measure git, which
+takes most of the time of a command such as `assay status`.
+
 Read the crate sources in `~/.cargo/registry` before you write against the
 Oxigraph API. It changed in recent releases.
