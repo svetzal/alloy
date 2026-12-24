@@ -1127,6 +1127,44 @@ mod deciding {
     }
 
     #[test]
+    fn what_was_counted_and_where_it_was_seen_are_recorded_and_can_be_taken_back() {
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(SPARSE);
+        window.click("Record what you found");
+        window.click("Add a count");
+        window.fill(Role::TextInput, "What you counted", "a mistake");
+        window.click("Remove");
+        assert!(!window.shows("What you counted"));
+        window.click("Add a count");
+        window.fill(Role::TextInput, "What you counted", "record types");
+        window.click("Add a place");
+        window.fill(Role::TextInput, "What", "a mistake");
+        window.click("Remove");
+        assert!(!window.shows("Kind of thing"));
+        // The count is still there.
+        assert_eq!(window.value(Role::TextInput, "What you counted"), "record types");
+        window.click("Add a place");
+        window.fill(Role::TextInput, "Kind of thing", "record");
+        window.fill(Role::TextInput, "What", " parcel ");
+        window.click("Record it");
+        window.expect("What was counted");
+        window.expect("record types");
+
+        window.save("Save 1 change");
+        let observations = world.record("observations.ttl");
+        for line in [
+            "o:name \"record types\"",
+            "o:kind \"record\"",
+            "o:value \"parcel\"",
+        ] {
+            assert!(observations.contains(line), "{line} in {observations}");
+        }
+        // A box that was left empty says nothing.
+        assert_eq!(observations.matches("o:path").count(), 2, "{observations}");
+    }
+
+    #[test]
     fn an_intent_changed_since_its_check_says_so_until_it_is_checked_again() {
         let mut window = World::new().window();
         window.open_intent(DOCUMENTED);
