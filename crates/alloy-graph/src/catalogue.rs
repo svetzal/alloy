@@ -338,143 +338,26 @@ fn look_at(
     ecosystems: Option<Text>,
     check_fault: &dyn Fn(&str) -> Option<(String, String)>,
 ) -> Examined {
-    let Layout {
-        bare_packs,
-        record_packs,
-        unused,
-    } = layout;
-    let mut found: Vec<(String, Fault)> =
-        unused.into_iter().map(|(file, fault)| (file.path(), fault)).collect();
-    let mut read: Vec<(&str, Record)> = vec![];
-    let mut homes = RecordHomes::new(record_packs);
-    for file in files.keys().filter(|file| matches!(file, CatalogueFile::Intent { .. })) {
-        // No two of these have one key.
-        found.extend(homes.take(file).err().map(|fault| (file.path(), fault)));
-    }
-    let path_of = |key: &str| homes.file(key).path();
-    let mut claims = Claims::default();
-    let mut packs: BTreeMap<&str, Vec<PackCheck>> = BTreeMap::new();
-    let mut keys: BTreeSet<&str> = BTreeSet::new();
-    for (file, text) in files {
-        let faults = match file {
-            CatalogueFile::Intent { key, .. } => {
-                keys.insert(key);
-                found.extend(homes.fault(file).map(|fault| (file.path(), fault)));
-                let (record, faults) = match text {
-                    Ok(text) => read_record(text),
-                    Err(why) => (None, vec![unreadable(why)]),
-                };
-                read.extend(record.map(|record| (key.as_str(), record)));
-                faults
-            }
-            CatalogueFile::Claim(key) => {
-                let (claim, faults) = match text {
-                    Ok(text) => read_claim(key, text),
-                    Err(why) => (None, vec![unreadable(why)]),
-                };
-                claims.files.insert(key, claim);
-                faults
-            }
-            CatalogueFile::Pack(pack) => {
-                let read = match text {
-                    Ok(text) => pack_files::read(pack, text),
-                    Err(why) => Err(unreadable(why)),
-                };
-                let (checks, faults) = read.unwrap_or_else(|fault| (vec![], vec![fault]));
-                packs.insert(pack, checks);
-                faults
-            }
-        };
-        found.extend(faults.into_iter().map(|fault| (file.path(), fault)));
-    }
-    let in_declaration = |fault| (ecosystems::FILE.to_owned(), fault);
-    let declared = match ecosystems {
-        None => {
-            found.extend(no_declaration(&keys, &read, &packs).map(in_declaration));
-            None
-        }
-        Some(text) => {
-            let examined =
-                text.map_err(|why| unreadable(&why)).and_then(|text| ecosystems::examine(&text));
-            match examined {
-                Ok((declared, faults)) => {
-                    let use_of_them = use_of_ecosystems(&declared, &keys, &read, &packs);
-                    found.extend(faults.into_iter().chain(use_of_them).map(in_declaration));
-                    Some(declared)
-                }
-                Err(fault) => {
-                    found.push(in_declaration(fault));
-                    None
-                }
-            }
-        }
-    };
-
+    let mut found: Found =
+        layout.unused.into_iter().map(|(file, fault)| (file.path(), fault)).collect();
+    let (contents, faults) = Contents::read(files, layout.record_packs);
+    found.extend(faults);
+    let (declared, faults) = contents.declared(ecosystems);
+    found.extend(faults);
     if let Some(declared) = &declared {
-        for key in &keys {
-            let faults = undeclared_folders(key, declared);
-            found.extend(faults.map(|fault| (path_of(key), fault)));
-        }
-        let undeclared = bare_packs.iter().filter(|pack| !declared.names.contains(*pack));
-        found
-            .extend(undeclared.map(|pack| (format!("packs/{pack}"), pack_files::undeclared(pack))));
+        found.extend(contents.undeclared(declared, &layout.bare_packs));
     }
-    let known = Known {
-        homes: homes.clone(),
-        ecosystems: declared.as_ref().map(|declared| declared.names.clone()),
-    };
-    for (pack, checks) in &packs {
-        let projected = pack_files::project(pack, checks, &known);
-        let faults = projected
-            .refused
-            .into_iter()
-            .chain(projected.skipped)
-            .chain(checks.iter().flat_map(|check| pack_check_faults(check, check_fault)));
-        let path = CatalogueFile::Pack((*pack).into()).path();
-        found.extend(faults.map(|fault| (path.clone(), fault)));
-    }
-    let users: BTreeMap<&str, &Record> = read.iter().map(|(key, record)| (*key, record)).collect();
-    for (key, claim) in &claims.files {
-        let Some(claim) = claim else { continue };
-        let faults = claims
-            .faults_of_links(key, claim)
-            .into_iter()
-            .chain(faults_of_rewording(key, claim, &keys, &users));
-        let path = CatalogueFile::Claim((*key).into()).path();
-        found.extend(faults.map(|fault| (path.clone(), fault)));
-    }
-    let all = Together::of(&keys, &homes, &read);
-    for (key, record) in &read {
-        let projected = projection::project(key, &path_of(key), record);
-        let faults = projected
-            .refused
-            .into_iter()
-            .chain(projected.skipped)
-            .chain(claims.faults_of_use(record))
-            .chain(all.faults(key, record))
-            .chain(status_fault(record))
-            .chain(evidence_faults(key, record, declared.as_ref(), check_fault))
-            .chain(declared.iter().flat_map(|declared| example_faults(record, declared)));
-        found.extend(faults.map(|fault| (path_of(key), fault)));
-    }
+    found.extend(contents.faults_of_packs(declared.as_ref(), check_fault));
+    found.extend(contents.faults_of_claims());
+    found.extend(contents.faults_of_records(declared.as_ref(), check_fault));
 
     // Stable, so the problems of one file stay in the order they were found.
     found.sort_by(|(one, _), (other, _)| one.cmp(other));
     Examined {
-        records: keys.len(),
-        claims: claims.files.len(),
-        packs: packs
-            .keys()
-            .copied()
-            .chain(homes.packs().map(String::as_str))
-            .collect::<BTreeSet<_>>()
-            .len(),
-        checks: read
-            .iter()
-            .flat_map(|(_, record)| &record.evidence)
-            .chain(packs.values().flatten().map(|check| &check.evidence))
-            .filter(|entry| entry.check().is_some())
-            .count(),
+        records: contents.keys.len(),
+        claims: contents.claims.files.len(),
+        packs: contents.packs_in_use(),
+        checks: contents.checks(),
         ecosystems: declared.map_or(0, |declared| declared.names.len()),
         problems: found
             .into_iter()
@@ -485,6 +368,205 @@ fn look_at(
                 fix: fault.fix,
             })
             .collect(),
+    }
+}
+
+/// Faults, each with the path of the file it is in.
+type Found = Vec<(String, Fault)>;
+
+/// What the files of a catalogue say, as far as they can be read.
+struct Contents<'a> {
+    homes: RecordHomes,
+    /// The key of every record, also of those that cannot be read.
+    keys: BTreeSet<&'a str>,
+    records: Vec<(&'a str, Record)>,
+    claims: Claims<'a>,
+    packs: BTreeMap<&'a str, Vec<PackCheck>>,
+}
+
+impl<'a> Contents<'a> {
+    /// Read every file, with what is wrong in each of them alone and with
+    /// where it is.
+    fn read(files: &'a Texts, record_packs: BTreeSet<String>) -> (Self, Found) {
+        let mut found = vec![];
+        let mut homes = RecordHomes::new(record_packs);
+        for file in files.keys().filter(|file| matches!(file, CatalogueFile::Intent { .. })) {
+            // No two of these have one key.
+            found.extend(homes.take(file).err().map(|fault| (file.path(), fault)));
+        }
+        let mut contents = Self {
+            homes,
+            keys: BTreeSet::new(),
+            records: vec![],
+            claims: Claims::default(),
+            packs: BTreeMap::new(),
+        };
+        for (file, text) in files {
+            let faults = match file {
+                CatalogueFile::Intent { key, .. } => {
+                    contents.keys.insert(key);
+                    found.extend(contents.homes.fault(file).map(|fault| (file.path(), fault)));
+                    let (record, faults) = match text {
+                        Ok(text) => read_record(text),
+                        Err(why) => (None, vec![unreadable(why)]),
+                    };
+                    contents.records.extend(record.map(|record| (key.as_str(), record)));
+                    faults
+                }
+                CatalogueFile::Claim(key) => {
+                    let (claim, faults) = match text {
+                        Ok(text) => read_claim(key, text),
+                        Err(why) => (None, vec![unreadable(why)]),
+                    };
+                    contents.claims.files.insert(key, claim);
+                    faults
+                }
+                CatalogueFile::Pack(pack) => {
+                    let read = match text {
+                        Ok(text) => pack_files::read(pack, text),
+                        Err(why) => Err(unreadable(why)),
+                    };
+                    let (checks, faults) = read.unwrap_or_else(|fault| (vec![], vec![fault]));
+                    contents.packs.insert(pack, checks);
+                    faults
+                }
+            };
+            found.extend(faults.into_iter().map(|fault| (file.path(), fault)));
+        }
+        (contents, found)
+    }
+
+    /// The path of the file that the record of this key is in.
+    fn path_of(&self, key: &str) -> String {
+        self.homes.file(key).path()
+    }
+
+    /// The ecosystems that the catalogue declares, with what is wrong in the
+    /// declaration and with how the files use it.
+    fn declared(&self, declaration: Option<Text>) -> (Option<Declared>, Found) {
+        let Self {
+            keys,
+            records,
+            packs,
+            ..
+        } = self;
+        let (declared, faults) = match declaration {
+            None => (None, no_declaration(keys, records, packs).into_iter().collect()),
+            Some(text) => match text
+                .map_err(|why| unreadable(&why))
+                .and_then(|text| ecosystems::examine(&text))
+            {
+                Ok((declared, mut faults)) => {
+                    faults.extend(use_of_ecosystems(&declared, keys, records, packs));
+                    (Some(declared), faults)
+                }
+                Err(fault) => (None, vec![fault]),
+            },
+        };
+        let in_declaration = |fault| (ecosystems::FILE.to_owned(), fault);
+        (declared, faults.into_iter().map(in_declaration).collect())
+    }
+
+    /// The folders that are named after an ecosystem nobody declared: those of
+    /// records, and those for a pack that have no `pack.toml`.
+    fn undeclared(&self, declared: &Declared, bare_packs: &[String]) -> Found {
+        let mut found = vec![];
+        for key in &self.keys {
+            let faults = undeclared_folders(key, declared);
+            found.extend(faults.map(|fault| (self.path_of(key), fault)));
+        }
+        let undeclared = bare_packs.iter().filter(|pack| !declared.names.contains(*pack));
+        found
+            .extend(undeclared.map(|pack| (format!("packs/{pack}"), pack_files::undeclared(pack))));
+        found
+    }
+
+    /// What is wrong with the checks of the packs.
+    fn faults_of_packs(
+        &self,
+        declared: Option<&Declared>,
+        check_fault: &dyn Fn(&str) -> Option<(String, String)>,
+    ) -> Found {
+        let known = Known {
+            homes: self.homes.clone(),
+            ecosystems: declared.map(|declared| declared.names.clone()),
+        };
+        let mut found = vec![];
+        for (pack, checks) in &self.packs {
+            let projected = pack_files::project(pack, checks, &known);
+            let faults = projected
+                .refused
+                .into_iter()
+                .chain(projected.skipped)
+                .chain(checks.iter().flat_map(|check| pack_check_faults(check, check_fault)));
+            let path = CatalogueFile::Pack((*pack).into()).path();
+            found.extend(faults.map(|fault| (path.clone(), fault)));
+        }
+        found
+    }
+
+    /// What is wrong with the links between claim files, and between them and
+    /// the intents that they say had other words.
+    fn faults_of_claims(&self) -> Found {
+        let users: BTreeMap<&str, &Record> =
+            self.records.iter().map(|(key, record)| (*key, record)).collect();
+        let mut found = vec![];
+        for (key, claim) in &self.claims.files {
+            let Some(claim) = claim else { continue };
+            let faults = self
+                .claims
+                .faults_of_links(key, claim)
+                .into_iter()
+                .chain(faults_of_rewording(key, claim, &self.keys, &users));
+            let path = CatalogueFile::Claim((*key).into()).path();
+            found.extend(faults.map(|fault| (path.clone(), fault)));
+        }
+        found
+    }
+
+    /// What is wrong with each record that can be read, beside what kept a
+    /// field from being read.
+    fn faults_of_records(
+        &self,
+        declared: Option<&Declared>,
+        check_fault: &dyn Fn(&str) -> Option<(String, String)>,
+    ) -> Found {
+        let all = Together::of(&self.keys, &self.homes, &self.records);
+        let mut found = vec![];
+        for (key, record) in &self.records {
+            let projected = projection::project(key, &self.path_of(key), record);
+            let faults = projected
+                .refused
+                .into_iter()
+                .chain(projected.skipped)
+                .chain(self.claims.faults_of_use(record))
+                .chain(all.faults(key, record))
+                .chain(status_fault(record))
+                .chain(evidence_faults(key, record, declared, check_fault))
+                .chain(declared.iter().flat_map(|declared| example_faults(record, declared)));
+            found.extend(faults.map(|fault| (self.path_of(key), fault)));
+        }
+        found
+    }
+
+    /// The number of packs with a `pack.toml` or a folder of records.
+    fn packs_in_use(&self) -> usize {
+        self.packs
+            .keys()
+            .copied()
+            .chain(self.homes.packs().map(String::as_str))
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    /// The number of checks that the records and the packs name.
+    fn checks(&self) -> usize {
+        self.records
+            .iter()
+            .flat_map(|(_, record)| &record.evidence)
+            .chain(self.packs.values().flatten().map(|check| &check.evidence))
+            .filter(|entry| entry.check().is_some())
+            .count()
     }
 }
 
