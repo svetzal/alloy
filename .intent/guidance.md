@@ -282,6 +282,7 @@ Cache Cargo registry and git sources plus target artifacts keyed by Cargo.lock a
 - What it gives: Nontrivial Rust projects receive timely CI feedback without rebuilding unchanged dependencies on every run.
 - What it costs: Build caches consume storage, require invalidation policy, and can occasionally mask environment-sensitive build issues.
 - How it is judged: CI logs show cache hits for unchanged lockfile and toolchain inputs and materially reduced warm-build duration.
+- How it is judged: Each workflow job that compiles the code for a change has a cache for what Cargo downloads and builds, from a cache action or sccache.
 - In the catalogue: `craftsperson/rust/cache-rust-ci-artifacts`
 
 ### Deliver in vertical slices
@@ -397,6 +398,7 @@ Treat the declared Rust edition and workspace resolver as invariants, including 
 - What it gives: The project continues to compile and resolve dependencies under its intentionally selected Rust language and Cargo semantics.
 - What it costs: The project may defer useful edition improvements until they can be handled as a deliberate migration.
 - How it is judged: Feature changes leave edition and resolver declarations unchanged unless explicitly authorized.
+- How it is judged: A workspace whose packages have edition 2024 resolves its dependencies with resolver 3.
 - In the catalogue: `craftsperson/rust/preserve-edition-and-resolver`
 
 ### Preserve the minimum supported Rust version
@@ -407,6 +409,7 @@ Detect package.rust-version, preserve it during ordinary work, recommend declari
 - What it gives: Downstream users can continue building the crate with the project's promised minimum Rust toolchain.
 - What it costs: Supporting an older compiler can restrict language features and dependency upgrades.
 - How it is judged: The project builds and tests on its declared minimum supported Rust version.
+- How it is judged: The gates build and test the project on the Rust version that each rust-version declares, and no rust-toolchain.toml puts another in its place.
 - In the catalogue: `craftsperson/rust/preserve-msrv`
 
 ### Work directly on the main line
@@ -466,6 +469,7 @@ Run cargo audit and cargo deny check as the minimum dependency-security and poli
 - What it gives: The dependency graph remains free of known advisories and complies with license, source, ban, and duplication policy.
 - What it costs: Policy gates can block delivery on upstream issues outside the project's direct control.
 - How it is judged: cargo audit and cargo deny check complete successfully against the committed dependency graph.
+- How it is judged: The gates run cargo audit and cargo deny check, with its parts on bans, licenses and sources, for a change or on a timetable, and a failure stops them.
 - In the catalogue: `craftsperson/rust/audit-dependencies-and-policy`
 
 ### Centralize dependency versions across workspaces
@@ -476,6 +480,7 @@ Declare versions in workspace.dependencies and have members opt in with dep.work
 - What it gives: Workspace members share one coherent dependency policy and can be upgraded together.
 - What it costs: Centralization can couple crates that would otherwise evolve dependency versions independently.
 - How it is judged: Shared workspace dependencies have a single version declaration at the workspace root.
+- How it is judged: A dependency that two crates of the workspace use has its version in [workspace.dependencies], and each crate takes it from there with workspace = true.
 - In the catalogue: `craftsperson/rust/centralize-workspace-dependencies`
 
 ### Minimize dependency surface
@@ -522,6 +527,7 @@ Commit Cargo.lock for binaries and applications while expressing library depende
 - What it gives: Applications build reproducibly while libraries remain compatible with downstream dependency resolution.
 - What it costs: Mixed workspaces require nuanced policy and may surprise contributors expecting one universal lockfile rule.
 - How it is judged: Lockfile policy and dependency requirements match whether the package is deployed or consumed as a library.
+- How it is judged: A program has a Cargo.lock that git does not ignore, and a published library asks for no exact version of a package that is not its own.
 - In the catalogue: `craftsperson/rust/use-lockfiles-and-semver-ranges-by-artifact`
 
 ## Design
@@ -583,6 +589,7 @@ Do not introduce async-std; flag existing usage to the user for a deliberate mig
 - What it gives: Async code depends on an actively supported runtime ecosystem.
 - What it costs: Avoiding async-std may require adapting examples, selecting a less familiar runtime, or deferring migration of existing code.
 - How it is judged: New dependency graphs and source imports contain no newly introduced async-std usage.
+- How it is judged: No Cargo.toml in the project names async-std, under its own name or another, and the Cargo.lock does not have it.
 - Also adopted, and covered by this: Use language and ecosystem idioms deliberately.
 - In the catalogue: `craftsperson/rust/avoid-new-async-std-usage`
 
@@ -934,6 +941,8 @@ Require a SAFETY comment on every unsafe block that states required invariants a
 - What it gives: Reviewers and maintainers can verify the invariants that make each unsafe operation sound.
 - What it costs: Safety comments add maintenance burden and can become misleading if not updated with code changes.
 - How it is judged: Every unsafe block is immediately accompanied by a specific SAFETY rationale covering its invariants.
+- How it is judged: Clippy refuses an unsafe block or an unsafe impl without a SAFETY comment.
+- Rules of clippy that carry it: `undocumented_unsafe_blocks`.
 - Also adopted, and covered by this: Use comments to preserve rationale.
 - In the catalogue: `craftsperson/rust/document-every-unsafe-contract`
 
@@ -1099,6 +1108,7 @@ Run Clippy for all targets and features with warnings denied after selecting an 
 - What it gives: New compiler and Clippy diagnostics remain visible and actionable instead of accumulating as background noise.
 - What it costs: Toolchain upgrades can unexpectedly block CI on newly introduced lints.
 - How it is judged: cargo clippy --all-targets --all-features -- -D warnings succeeds.
+- How it is judged: The gates run Clippy with warnings denied, for all targets and for the features that are off by default, and a failure stops them.
 - In the catalogue: `craftsperson/rust/enforce-zero-curated-warnings`
 
 ### Keep the main line green
@@ -1129,6 +1139,7 @@ Run cargo fmt --check and align rustfmt style_edition with the project's declare
 - What it gives: Formatting checks produce stable, reviewable diffs across toolchain and edition changes.
 - What it costs: Pinning formatting behavior delays adoption of newer formatting improvements.
 - How it is judged: cargo fmt --check succeeds and feature diffs contain no unexplained repository-wide reformatting.
+- How it is judged: The gates run cargo fmt --check, and a style_edition in the settings of rustfmt is the edition of the packages.
 - In the catalogue: `craftsperson/rust/prevent-formatting-edition-churn`
 
 ### Run a complete default Rust quality gate
@@ -1139,6 +1150,7 @@ Default to cargo fmt --check, Clippy with denied warnings, cargo test, cargo doc
 - What it gives: A Rust change is checked for formatting, static correctness, behavior, documentation, coverage, vulnerabilities, and dependency policy before delivery.
 - What it costs: The full gate is slow and requires several auxiliary tools that small projects may not already install.
 - How it is judged: All applicable default commands complete successfully or each omission has a stated repository-specific reason.
+- How it is judged: The gates run cargo fmt --check, Clippy with warnings denied, cargo test, cargo doc, cargo llvm-cov, cargo audit and cargo deny check, or the project writes about each one that they leave out.
 - In the catalogue: `craftsperson/rust/run-complete-default-quality-gate`
 
 ### Run doctests alongside cargo nextest
@@ -1149,6 +1161,7 @@ Run cargo test --doc separately whenever cargo nextest is the primary test comma
 - What it gives: Documentation examples remain compiled and behaviorally verified when the project uses a faster test runner.
 - What it costs: A separate doctest invocation adds CI time and another command to maintain.
 - How it is judged: CI configuration using nextest includes an explicit successful doctest step.
+- How it is judged: Where the gates run cargo nextest and a crate has a library, they also run the doctests.
 - Also adopted, and covered by this: Require passing tests before completion.
 - In the catalogue: `craftsperson/rust/run-doctests-alongside-nextest`
 
