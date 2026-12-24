@@ -12,10 +12,9 @@
 //! codebase mints names that are local to it, and the store sends everything
 //! said about such a name to the repository's own records.
 use super::{
-    ClaimKind, Decision, DomainModel, Measure, MeasureValue, Method, Outcome, StandingKind, Status,
-    T,
+    ClaimKind, Decision, DomainModel, Measure, MeasureValue, Method, Outcome, Status, T,
     new_intent::{EvidenceInput, NewIntent},
-    shared::{NewClaim, stands_alone},
+    shared::NewClaim,
 };
 use crate::{
     Revision,
@@ -632,15 +631,13 @@ fn check_confidence(confidence: Option<f64>) -> Result<(), Error> {
     Ok(())
 }
 
-const NO_CODEBASE: &str = "No repository is open, so there is nowhere to record this.";
-
 pub(super) struct Stager<'a> {
     pub(super) model: &'a DomainModel,
-    ids: &'a dyn IdSource,
+    pub(super) ids: &'a dyn IdSource,
     draft: Draft,
     /// The codebase's own intent this command created, which the model does
     /// not know yet.
-    fresh_local: Option<NamedNode>,
+    pub(super) fresh_local: Option<NamedNode>,
 }
 
 impl Stager<'_> {
@@ -754,6 +751,39 @@ impl Stager<'_> {
         Ok(())
     }
 
+    fn edit_evidence(&mut self, evidence: &NamedNode, input: &EvidenceInput) -> Result<(), Error> {
+        if !self.model.is_evidence(evidence) {
+            return refuse("That is not a piece of evidence.");
+        }
+        // A record that has no kind for it may go on without one.
+        let kind = if input.kind.trim().is_empty()
+            && self.model.literal(evidence, &T.evidence_type).is_none()
+        {
+            None
+        } else {
+            Some(text_literal(&required_text(&input.kind, "The kind of the evidence")?))
+        };
+        let description = required_text(&input.description, "The description of the evidence")?;
+        self.set(evidence, &T.evidence_type, kind);
+        self.set(evidence, &T.evidence_description, Some(text_literal(&description)));
+        self.set(
+            evidence,
+            &T.evidence_required,
+            input.required.map(|required| Literal::from(required).into()),
+        );
+        Ok(())
+    }
+
+    fn remove_evidence(&mut self, intent: &NamedNode, evidence: &NamedNode) -> Result<(), Error> {
+        let title = self.intent(intent)?;
+        if !self.linked(intent, &T.requires_evidence, evidence) {
+            return refuse(format!("'{title}' does not ask for that evidence."));
+        }
+        self.remove(intent, &T.requires_evidence, evidence.clone());
+        self.erase(evidence);
+        Ok(())
+    }
+
     fn create_intent(&mut self, new: &NewIntent) -> Result<NamedNode, Error> {
         let title = required_text(&new.title, "A title")?;
         let intent = self.model.check_new_key(&new.key)?;
@@ -812,115 +842,38 @@ impl Stager<'_> {
         self.add(intent, &T.pursues, capability);
     }
 
-    fn codebase(&self) -> Result<NamedNode, Error> {
-        self.model
-            .codebase_iri()
-            .cloned()
-            .ok_or_else(|| Error::Command(NO_CODEBASE.into()))
-    }
-
-    /// The open codebase's own intent for an intent, when it has one.
-    fn local(&self, intent: &NamedNode) -> Result<NamedNode, Error> {
-        self.codebase()?;
-        let title = self.intent(intent)?;
-        self.model.local_intent(intent).ok_or_else(|| {
-            Error::Command(format!(
-                "Nothing is decided about '{title}' in this codebase yet. Adopt it here first."
-            ))
-        })
-    }
-
-    /// The open codebase's own intent for an intent, created when there is
-    /// none. It says only what differs: that it applies here and what it
-    /// specializes.
-    fn ensure_local(&mut self, intent: &NamedNode) -> Result<NamedNode, Error> {
-        let codebase = self.codebase()?;
-        self.intent(intent)?;
-        if let Some(local) = self.model.local_intent(intent) {
-            return Ok(local);
-        }
-        let key =
-            vocab::key(intent, Kind::Intent).unwrap_or_else(|| self.ids.next_id().to_string());
-        let local = vocab::local(Kind::Intent, &codebase, &[&key]);
-        self.add(&local, &T.rdf_type, T.intent.clone());
-        self.add(&local, &T.applies_in, codebase);
-        self.add(&local, &T.specializes, intent.clone());
-        self.fresh_local = Some(local.clone());
-        Ok(local)
-    }
-
-    fn take_stance(
-        &mut self,
+    /// What a person found who looked at an intent as it is shown now, with
+    /// nothing counted, pointed at or written yet.
+    fn review(
+        &self,
         intent: &NamedNode,
-        stance: Decision,
-        reason: Option<&str>,
+        outcome: Outcome,
         by: &str,
         at: Timestamp,
-    ) -> Result<NamedNode, Error> {
-        let title = self.intent(intent)?;
-        if by.trim().is_empty() {
-            return refuse("A decision needs the name of who made it.");
-        }
-        // An intent found held here with no decision recorded counts as
-        // adopted. Recording that says which observation it was read from.
-        let inferred_from = self
-            .model
-            .standing(intent)
-            .filter(|standing| {
-                stance == Decision::Adopted && standing.kind == StandingKind::HeldUnrecorded
-            })
-            .and_then(|standing| standing.observation.map(|observation| observation.iri));
-        let local = self.ensure_local(intent)?;
-        let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
-        let current = self.model.nodes(&local, &T.stance).find_map(Decision::from_node);
-        if current == Some(stance) && reason.is_none() {
-            return refuse(format!(
-                "'{title}' is already recorded as {} in this codebase.",
-                stance.words().to_lowercase()
-            ));
-        }
-        if stance != Decision::Adopted && reason.is_none() {
-            return refuse(
-                "Say why. A decision against an intent, or to put it off, needs a reason.",
-            );
-        }
-        if current.is_some_and(|current| current != stance) {
-            self.drop_expectations(&local);
-        }
-        self.set(&local, &T.stance, Some(stance.node().into()));
-        self.set(&local, &T.derived_from, inferred_from.map(Term::from));
-        let agent = observer(by, false);
-        self.set(&local, &T.attributed_to, Some(agent.clone().into()));
-        self.set(
-            &local,
-            &T.decided_on,
-            Some(Literal::new_typed_literal(time::date_in_utc(at), vocab::xsd("date")).into()),
-        );
-        if self.model.facts(&agent).is_empty() {
-            self.add(&agent, &T.rdf_type, T.agent.clone());
-            self.add(&agent, &T.label, text_literal(by.trim()));
-        }
-        if let Some(reason) = reason {
-            let claim = self.new_claim(reason, ClaimKind::Expectation, &local)?;
-            self.add(&local, &T.rests_on, claim);
-        }
-        Ok(local)
-    }
-
-    /// Take out what the codebase expects of an intent. A claim that something
-    /// else uses, or that has a file in the catalogue, stays.
-    fn drop_expectations(&mut self, local: &NamedNode) {
-        let model = self.model;
-        let expectations = model
-            .nodes(local, &T.rests_on)
-            .filter(|claim| model.claim_kind(claim) == Some(ClaimKind::Expectation));
-        for claim in expectations {
-            self.remove(local, &T.rests_on, claim.clone());
-            let used_elsewhere = model.incoming(claim).iter().any(|(user, _)| user != local);
-            if !used_elsewhere && !stands_alone(claim) {
-                self.erase_claim(claim);
-            }
-        }
+    ) -> Result<ObservationRecord, Error> {
+        let codebase = self.codebase()?;
+        let context = self.model.context();
+        Ok(ObservationRecord {
+            iri: observation_name(self.model, &codebase, intent),
+            of: intent.clone(),
+            codebase,
+            revision: context.codebase.as_ref().and_then(|c| c.revision.clone()),
+            fingerprint: context.codebase.as_ref().and_then(|c| c.fingerprint.clone()),
+            atlas_revision: context.atlas_revision.clone(),
+            atlas_fingerprint: context.atlas_fingerprint.clone(),
+            intent_fingerprint: self.model.intent_fingerprint(intent),
+            answers: None,
+            required: None,
+            outcome,
+            held_before: false,
+            by: by.to_owned(),
+            by_tool: false,
+            method: Method::Review,
+            at,
+            note: None,
+            measures: vec![],
+            findings: vec![],
+        })
     }
 
     fn record_observation(
@@ -979,7 +932,7 @@ impl Stager<'_> {
 
     /// A new claim, first recorded for the intent `home`, which decides
     /// whether the claim is local to the codebase.
-    fn new_claim(
+    pub(super) fn new_claim(
         &mut self,
         text: &str,
         kind: ClaimKind,
@@ -1044,42 +997,45 @@ impl Stager<'_> {
         Ok(())
     }
 
-    fn set_specializes(
+    /// Give an intent, or a codebase's own intent, one more reason.
+    fn add_reason(
+        &mut self,
+        of: &NamedNode,
+        text: &str,
+        kind: ClaimKind,
+    ) -> Result<NamedNode, Error> {
+        if kind == ClaimKind::Cost {
+            return refuse("A cost is not a reason. Record it as a cost instead.");
+        }
+        let claim = self.new_claim(text, kind, of)?;
+        self.add(of, &T.rests_on, claim.clone());
+        Ok(claim)
+    }
+
+    /// Give an intent, or a codebase's own intent, a cost that it accepts.
+    fn record_cost(&mut self, of: &NamedNode, text: &str) -> Result<NamedNode, Error> {
+        let claim = self.new_claim(text, ClaimKind::Cost, of)?;
+        self.add(of, &T.accepts, claim.clone());
+        Ok(claim)
+    }
+
+    fn set_claim_text(&mut self, claim: &NamedNode, text: &str) -> Result<(), Error> {
+        self.claim(claim)?;
+        let text = required_text(text, "The text of a claim")?;
+        self.set(claim, &T.statement, Some(text_literal(&text)));
+        Ok(())
+    }
+
+    fn set_status(
         &mut self,
         intent: &NamedNode,
-        parent: Option<&NamedNode>,
+        status: Option<Status>,
+        confidence: Option<f64>,
     ) -> Result<(), Error> {
-        let title = self.intent(intent)?;
-        if let Some(parent) = parent {
-            let parent_title = self.intent(parent)?;
-            if parent == intent {
-                return refuse("An intent cannot specialize itself.");
-            }
-            if self.linked(intent, &T.specializes, parent)
-                && self.model.nodes(intent, &T.specializes).count() == 1
-            {
-                return refuse(format!("'{title}' already specializes '{parent_title}'."));
-            }
-            // Walk up from the parent. Meeting the intent would close a loop.
-            let mut seen = vec![parent.clone()];
-            let mut next = 0;
-            while next < seen.len() {
-                let above: Vec<NamedNode> =
-                    self.model.nodes(&seen[next], &T.specializes).cloned().collect();
-                for node in above {
-                    if node == *intent {
-                        return refuse(format!(
-                            "'{parent_title}' already specializes '{title}', so this would go in a circle."
-                        ));
-                    }
-                    if !seen.contains(&node) {
-                        seen.push(node);
-                    }
-                }
-                next += 1;
-            }
-        }
-        self.set(intent, &T.specializes, parent.map(|parent| parent.clone().into()));
+        self.intent(intent)?;
+        check_confidence(confidence)?;
+        self.set(intent, &T.status, status.map(|status| text_literal(status.word())));
+        self.set(intent, &T.confidence, confidence.map(|value| Literal::from(value).into()));
         Ok(())
     }
 
@@ -1099,18 +1055,11 @@ impl Stager<'_> {
             } => self.set_intent_text(intent, *field, text)?,
             Command::AddReason { intent, text, kind } => {
                 self.intent(intent)?;
-                if *kind == ClaimKind::Cost {
-                    return refuse("A cost is not a reason. Record it as a cost instead.");
-                }
-                let claim = self.new_claim(text, *kind, intent)?;
-                self.add(intent, &T.rests_on, claim.clone());
-                return Ok(Some(claim));
+                return self.add_reason(intent, text, *kind).map(Some);
             }
             Command::RecordCost { intent, text } => {
                 self.intent(intent)?;
-                let claim = self.new_claim(text, ClaimKind::Cost, intent)?;
-                self.add(intent, &T.accepts, claim.clone());
-                return Ok(Some(claim));
+                return self.record_cost(intent, text).map(Some);
             }
             Command::AddEvidence { intent, input } => {
                 self.intent(intent)?;
@@ -1118,93 +1067,18 @@ impl Stager<'_> {
                 self.add_evidence(intent, &evidence, input)?;
                 return Ok(Some(evidence));
             }
-            Command::EditEvidence { evidence, input } => {
-                if !self.model.is_evidence(evidence) {
-                    return refuse("That is not a piece of evidence.");
-                }
-                // A record that has no kind for it may go on without one.
-                let kind = if input.kind.trim().is_empty()
-                    && self.model.literal(evidence, &T.evidence_type).is_none()
-                {
-                    None
-                } else {
-                    Some(text_literal(&required_text(&input.kind, "The kind of the evidence")?))
-                };
-                let description =
-                    required_text(&input.description, "The description of the evidence")?;
-                self.set(evidence, &T.evidence_type, kind);
-                self.set(evidence, &T.evidence_description, Some(text_literal(&description)));
-                self.set(
-                    evidence,
-                    &T.evidence_required,
-                    input.required.map(|required| Literal::from(required).into()),
-                );
-            }
+            Command::EditEvidence { evidence, input } => self.edit_evidence(evidence, input)?,
             Command::RemoveEvidence { intent, evidence } => {
-                let title = self.intent(intent)?;
-                if !self.linked(intent, &T.requires_evidence, evidence) {
-                    return refuse(format!("'{title}' does not ask for that evidence."));
-                }
-                self.remove(intent, &T.requires_evidence, evidence.clone());
-                self.erase(evidence);
+                self.remove_evidence(intent, evidence)?;
             }
             Command::SetSpecializes { intent, parent } => {
                 self.set_specializes(intent, parent.as_ref())?;
             }
-            Command::MarkRelated { intent, other } => {
-                self.intent(intent)?;
-                self.intent(other)?;
-                if intent == other {
-                    return refuse("An intent cannot be related to itself.");
-                }
-                if self.linked(intent, &T.related, other) || self.linked(other, &T.related, intent)
-                {
-                    return refuse("Those two are already marked as related.");
-                }
-                self.add(intent, &T.related, other.clone());
-            }
-            Command::UnmarkRelated { intent, other } => {
-                self.intent(intent)?;
-                self.intent(other)?;
-                let ends = [(intent, other), (other, intent)];
-                let said: Vec<_> =
-                    ends.into_iter().filter(|(a, b)| self.linked(a, &T.related, b)).collect();
-                if said.is_empty() {
-                    return refuse("Those two are not marked as related.");
-                }
-                for (one, related) in said {
-                    self.remove(one, &T.related, related.clone());
-                }
-            }
-            Command::UndoReplacement { old, new } => {
-                let old_title = self.intent(old)?;
-                let new_title = self.intent(new)?;
-                if !self.linked(new, &T.supersedes, old) {
-                    return refuse(format!("'{new_title}' does not replace '{old_title}'."));
-                }
-                self.remove(new, &T.supersedes, old.clone());
-            }
-            Command::ReplaceIntent { old, new } => {
-                let old_title = self.intent(old)?;
-                let new_title = self.intent(new)?;
-                if old == new {
-                    return refuse("An intent cannot replace itself.");
-                }
-                if self.linked(new, &T.supersedes, old) {
-                    return refuse(format!("'{new_title}' already replaces '{old_title}'."));
-                }
-                if self.linked(old, &T.supersedes, new) {
-                    return refuse(format!(
-                        "'{old_title}' already replaces '{new_title}', so this would go in a circle."
-                    ));
-                }
-                self.add(new, &T.supersedes, old.clone());
-            }
-            Command::SetClaimText { claim, text } => {
-                self.claim(claim)?;
-                let text = required_text(text, "The text of a claim")?;
-                self.set(claim, &T.statement, Some(text_literal(&text)));
-            }
+            Command::MarkRelated { intent, other } => self.mark_related(intent, other)?,
+            Command::UnmarkRelated { intent, other } => self.unmark_related(intent, other)?,
+            Command::UndoReplacement { old, new } => self.undo_replacement(old, new)?,
+            Command::ReplaceIntent { old, new } => self.replace_intent(old, new)?,
+            Command::SetClaimText { claim, text } => self.set_claim_text(claim, text)?,
             Command::MarkCaseOf { threat, broader } => self.mark_case_of(threat, broader)?,
             Command::UnmarkCaseOf { threat, broader } => self.unmark_case_of(threat, broader)?,
             Command::CreateClaim(new) => return self.create_claim(new).map(Some),
@@ -1220,16 +1094,7 @@ impl Stager<'_> {
                 intent,
                 status,
                 confidence,
-            } => {
-                self.intent(intent)?;
-                check_confidence(*confidence)?;
-                self.set(intent, &T.status, status.map(|status| text_literal(status.word())));
-                self.set(
-                    intent,
-                    &T.confidence,
-                    confidence.map(|value| Literal::from(value).into()),
-                );
-            }
+            } => self.set_status(intent, *status, *confidence)?,
             Command::TakeStance {
                 intent,
                 stance,
@@ -1237,45 +1102,15 @@ impl Stager<'_> {
                 by,
                 at,
             } => return self.take_stance(intent, *stance, reason.as_deref(), by, *at).map(Some),
-            Command::SetLocalStrategy { intent, text } => {
-                let local = self.local(intent)?;
-                let text = text.trim();
-                self.set(&local, &T.strategy, (!text.is_empty()).then(|| text_literal(text)));
-            }
+            Command::SetLocalStrategy { intent, text } => self.set_local_strategy(intent, text)?,
             Command::AddLocalReason { intent, text, kind } => {
                 let local = self.local(intent)?;
-                if *kind == ClaimKind::Cost {
-                    return refuse("A cost is not a reason. Record it as a cost instead.");
-                }
-                let claim = self.new_claim(text, *kind, &local)?;
-                self.add(&local, &T.rests_on, claim.clone());
-                return Ok(Some(claim));
+                return self.add_reason(&local, text, *kind).map(Some);
             }
-            Command::SetLocalScope { intent, paths } => {
-                let local = self.local(intent)?;
-                let wanted: Vec<Term> = paths
-                    .iter()
-                    .map(|path| path.trim())
-                    .filter(|path| !path.is_empty())
-                    .map(text_literal)
-                    .collect();
-                let current: Vec<Term> = self
-                    .model
-                    .objects(&local, &T.scope_path)
-                    .map(|fact| fact.object.clone())
-                    .collect();
-                for old in current.iter().filter(|old| !wanted.contains(old)) {
-                    self.remove(&local, &T.scope_path, old.clone());
-                }
-                for new in wanted.iter().filter(|new| !current.contains(new)) {
-                    self.add(&local, &T.scope_path, new.clone());
-                }
-            }
+            Command::SetLocalScope { intent, paths } => self.set_local_scope(intent, paths)?,
             Command::RecordLocalCost { intent, text } => {
                 let local = self.local(intent)?;
-                let claim = self.new_claim(text, ClaimKind::Cost, &local)?;
-                self.add(&local, &T.accepts, claim.clone());
-                return Ok(Some(claim));
+                return self.record_cost(&local, text).map(Some);
             }
             Command::RecordObservation {
                 intent,
@@ -1286,46 +1121,16 @@ impl Stager<'_> {
                 by,
                 at,
             } => {
-                let codebase = self.codebase()?;
-                let context = self.model.context();
                 let record = ObservationRecord {
-                    iri: observation_name(self.model, &codebase, intent),
-                    of: intent.clone(),
-                    codebase,
-                    revision: context.codebase.as_ref().and_then(|c| c.revision.clone()),
-                    fingerprint: context.codebase.as_ref().and_then(|c| c.fingerprint.clone()),
-                    atlas_revision: context.atlas_revision.clone(),
-                    atlas_fingerprint: context.atlas_fingerprint.clone(),
-                    // A person looks at the intent as it is shown now.
-                    intent_fingerprint: self.model.intent_fingerprint(intent),
-                    answers: None,
-                    required: None,
-                    outcome: *outcome,
-                    held_before: false,
-                    by: by.clone(),
-                    by_tool: false,
-                    method: Method::Review,
-                    at: *at,
                     note: note.clone(),
                     measures: measures.clone(),
                     findings: findings.clone(),
+                    ..self.review(intent, *outcome, by, *at)?
                 };
                 return self.record_observation(intent, record).map(Some);
             }
             Command::DescribeCodebase { title, description } => {
-                let codebase = self.codebase()?;
-                let title = title.trim();
-                if title.is_empty() {
-                    return refuse("A codebase needs a name.");
-                }
-                let description = description.trim();
-                self.set(&codebase, &T.rdf_type, Some(T.codebase.clone().into()));
-                self.set(&codebase, &T.title, Some(text_literal(title)));
-                self.set(
-                    &codebase,
-                    &T.description,
-                    (!description.is_empty()).then(|| text_literal(description)),
-                );
+                self.describe_codebase(title, description)?;
             }
             Command::RemoveObservation { observation } => self.remove_observation(observation)?,
         }
