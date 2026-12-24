@@ -789,6 +789,100 @@ fn a_claim_is_removed_with_its_file_once_nothing_uses_it() {
 }
 
 #[test]
+fn a_claim_that_an_intent_cannot_use_or_give_up_is_refused_and_says_why() {
+    let mut desk = Desk::new();
+    desk.save(&[uses(GENERAL, PURPOSE)]);
+    // A person can leave the text out of a file.
+    desk.put("claims/general/no-text.toml", "kind = \"threat\"\n");
+    desk.reopen();
+    let share = |claim, with| Command::ShareClaim {
+        claim,
+        key: "testing/tangled-logic".into(),
+        with,
+    };
+    let use_own = |key: &str, claim| Command::UseClaim {
+        intent: intent(key),
+        claim,
+    };
+    let rust_threat = "'Async and I/O types leak into domain functions.'";
+    let purpose = "'A reader cannot tell what the code is for.'";
+    let cases = [
+        (
+            use_own(GENERAL, shared(PURPOSE)),
+            "'Isolate the functional core' uses that already.".to_owned(),
+        ),
+        (
+            use_own(SPARSE, own(RUST, "threat")),
+            format!("{rust_threat} is in the words of one intent. Share those words first."),
+        ),
+        (uses(RUST, "general/no-text"), "A claim with no text cannot be used.".to_owned()),
+        (
+            share(shared("general/no-text"), vec![]),
+            "A claim with no text has no words to share.".to_owned(),
+        ),
+        (
+            share(own(RUST, "threat"), vec![shared(PURPOSE)]),
+            format!("{purpose} is not in the words of one intent."),
+        ),
+        (
+            share(own(RUST, "threat"), vec![own(GENERAL, "tradeoff")]),
+            "'Data must be passed in and out of the core explicitly.' is a cost, not a threat."
+                .to_owned(),
+        ),
+        (
+            Command::UseOwnWords {
+                intent: intent(RUST),
+                kind: ClaimKind::Threat,
+                text: "Tangled.".into(),
+            },
+            "'Isolate the functional core in Rust' does not use a shared claim for a threat."
+                .to_owned(),
+        ),
+        (
+            Command::RemoveClaim {
+                claim: own(RUST, "threat"),
+            },
+            format!("{rust_threat} is a part of an intent. Change it there."),
+        ),
+    ];
+    let mut draft = desk.stage(&[reword(PURPOSE, "A reader is lost.")]).unwrap();
+    let kept = draft.clone();
+    let saved = desk.store.domain().unwrap();
+    for (command, why) in cases {
+        let refused = stage(&command, &saved, &desk.ids, &mut draft).unwrap_err();
+        assert_eq!(refused.to_string(), why);
+        // Some of these are refused half way. No part of one stays among the
+        // edits that the next save writes.
+        assert_eq!(draft, kept, "{why}");
+    }
+}
+
+#[test]
+fn a_claim_file_with_a_name_that_no_claim_can_have_is_reported_and_left_as_it_is() {
+    for (file, key) in [
+        ("claims/purpose.toml", "purpose"),
+        ("claims/comprehension/not this.toml", "comprehension/not this"),
+    ] {
+        let mut desk = Desk::new();
+        desk.put(file, PURPOSE_TEXT);
+        desk.reopen();
+        assert_eq!(
+            told(&desk.problems()),
+            [[
+                file,
+                "",
+                format!("'{key}' cannot be the key of a claim.").as_str(),
+                "Put it in a folder under claims, and use letters, digits, '_' and '-' only in the names.",
+            ]]
+        );
+        desk.store
+            .commit(&desk.stage(&[reword(PURPOSE, "A reader is lost.")]).unwrap())
+            .unwrap();
+        assert_eq!(desk.text(file), PURPOSE_TEXT);
+    }
+}
+
+#[test]
 fn a_claim_needs_a_name_in_a_folder_that_is_free() {
     let desk = Desk::new();
     let no_folder = "A new claim has to be in a folder, so say which folder it is in.";
