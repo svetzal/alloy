@@ -557,6 +557,104 @@ fn relations(ui: &mut Ui, view: &IntentView, p: Palette) -> Option<Act> {
     act
 }
 
+/// Why the intent exists: its threats and its expectations.
+fn reasons(
+    ui: &mut Ui,
+    model: &DomainModel,
+    view: &IntentView,
+    editor: &mut Editor,
+    p: Palette,
+) -> Option<Act> {
+    let mut act = None;
+    if view.reasons.is_empty() {
+        atoms::muted(ui, "No reason recorded yet. Nothing says why this intent exists.", p);
+    }
+    for card in &view.reasons {
+        act = act.take().or(reason_card(ui, model, &view.iri, card, editor, p));
+    }
+    for (kind, words) in [
+        (ClaimKind::Threat, "What goes wrong otherwise is not recorded."),
+        (ClaimKind::Expectation, "What we expect to be true is not recorded."),
+    ] {
+        if !view.reasons.iter().any(|card| card.kind == kind) {
+            act = act.take().or(missing_claim(ui, model, &view.iri, kind, words, p));
+        }
+    }
+    act
+}
+
+/// What the intent costs.
+fn costs(
+    ui: &mut Ui,
+    model: &DomainModel,
+    view: &IntentView,
+    editor: &mut Editor,
+    p: Palette,
+) -> Option<Act> {
+    let mut act = None;
+    for card in &view.costs {
+        act = act.take().or(reason_card(ui, model, &view.iri, card, editor, p));
+    }
+    if view.costs.is_empty() {
+        let words = "No cost recorded yet. Most choices have one.";
+        act = act.take().or(missing_claim(ui, model, &view.iri, ClaimKind::Cost, words, p));
+    }
+    act
+}
+
+/// What would show that the intent is held.
+fn evidence(ui: &mut Ui, view: &IntentView, p: Palette) -> Option<Act> {
+    let mut act = None;
+    if view.evidence.is_empty() {
+        atoms::muted(ui, "No evidence asked for yet.", p);
+    }
+    for evidence in &view.evidence {
+        act = act.take().or(evidence_card(ui, &view.iri, evidence, p));
+    }
+    if atoms::action(ui, "Add evidence", ActionStyle::Secondary, true, p).clicked() {
+        act = Some(Act::Ask(Dialog::Evidence {
+            intent: view.iri.clone(),
+            editing: None,
+            input: new_evidence(),
+        }));
+    }
+    act
+}
+
+/// Code that keeps to the intent and code that does not, for each language.
+fn examples(ui: &mut Ui, view: &IntentView, p: Palette) {
+    for example in &view.examples {
+        ui.label(atoms::emphasis(&example.language));
+        for (label, text) in [("Good", &example.good), ("Bad", &example.bad)] {
+            if let Some(text) = text {
+                ui.label(RichText::new(label).size(foundations::SMALL_TEXT).color(p.muted));
+                atoms::code(ui, text, p);
+            }
+        }
+        ui.add_space(foundations::SPACE);
+    }
+}
+
+/// Add a link from the intent to another one.
+fn add_relation(ui: &mut Ui, intent: &NamedNode, p: Palette) -> Option<Act> {
+    let mut act = None;
+    layouts::cluster(ui, |ui| {
+        if atoms::action(ui, "Mark as related", ActionStyle::Secondary, true, p).clicked() {
+            act = Some(Act::Ask(Dialog::PickIntent {
+                purpose: IntentPurpose::Related(intent.clone()),
+                search: String::new(),
+            }));
+        }
+        if atoms::action(ui, "Replace this intent", ActionStyle::Secondary, true, p).clicked() {
+            act = Some(Act::Ask(Dialog::PickIntent {
+                purpose: IntentPurpose::Replace(intent.clone()),
+                search: String::new(),
+            }));
+        }
+    });
+    act
+}
+
 /// The page of one intent, as sections a person reads from top to bottom.
 pub(crate) fn page(
     ui: &mut Ui,
@@ -600,61 +698,19 @@ pub(crate) fn page(
     }
 
     molecules::section(ui, "Why", |ui| {
-        if view.reasons.is_empty() {
-            atoms::muted(ui, "No reason recorded yet. Nothing says why this intent exists.", p);
-        }
-        for card in &view.reasons {
-            act = act.take().or(reason_card(ui, model, intent, card, editor, p));
-        }
-        for (kind, words) in [
-            (ClaimKind::Threat, "What goes wrong otherwise is not recorded."),
-            (ClaimKind::Expectation, "What we expect to be true is not recorded."),
-        ] {
-            if !view.reasons.iter().any(|card| card.kind == kind) {
-                act = act.take().or(missing_claim(ui, model, intent, kind, words, p));
-            }
-        }
+        act = act.take().or(reasons(ui, model, view, editor, p));
     });
 
     molecules::section(ui, "What it costs", |ui| {
-        for card in &view.costs {
-            act = act.take().or(reason_card(ui, model, intent, card, editor, p));
-        }
-        if view.costs.is_empty() {
-            let words = "No cost recorded yet. Most choices have one.";
-            act = act.take().or(missing_claim(ui, model, intent, ClaimKind::Cost, words, p));
-        }
+        act = act.take().or(costs(ui, model, view, editor, p));
     });
 
     molecules::section(ui, "How we know it is held", |ui| {
-        if view.evidence.is_empty() {
-            atoms::muted(ui, "No evidence asked for yet.", p);
-        }
-        for evidence in &view.evidence {
-            act = act.take().or(evidence_card(ui, intent, evidence, p));
-        }
-        if atoms::action(ui, "Add evidence", ActionStyle::Secondary, true, p).clicked() {
-            act = Some(Act::Ask(Dialog::Evidence {
-                intent: intent.clone(),
-                editing: None,
-                input: new_evidence(),
-            }));
-        }
+        act = act.take().or(evidence(ui, view, p));
     });
 
     if !view.examples.is_empty() {
-        molecules::section(ui, "Examples", |ui| {
-            for example in &view.examples {
-                ui.label(atoms::emphasis(&example.language));
-                for (label, text) in [("Good", &example.good), ("Bad", &example.bad)] {
-                    if let Some(text) = text {
-                        ui.label(RichText::new(label).size(foundations::SMALL_TEXT).color(p.muted));
-                        atoms::code(ui, text, p);
-                    }
-                }
-                ui.add_space(foundations::SPACE);
-            }
-        });
+        molecules::section(ui, "Examples", |ui| examples(ui, view, p));
     }
 
     molecules::section(ui, "Status and confidence", |ui| {
@@ -663,20 +719,7 @@ pub(crate) fn page(
 
     molecules::section(ui, "Related", |ui| {
         act = act.take().or(relations(ui, view, p));
-        layouts::cluster(ui, |ui| {
-            if atoms::action(ui, "Mark as related", ActionStyle::Secondary, true, p).clicked() {
-                act = Some(Act::Ask(Dialog::PickIntent {
-                    purpose: IntentPurpose::Related(intent.clone()),
-                    search: String::new(),
-                }));
-            }
-            if atoms::action(ui, "Replace this intent", ActionStyle::Secondary, true, p).clicked() {
-                act = Some(Act::Ask(Dialog::PickIntent {
-                    purpose: IntentPurpose::Replace(intent.clone()),
-                    search: String::new(),
-                }));
-            }
-        });
+        act = act.take().or(add_relation(ui, intent, p));
     });
 
     molecules::section(ui, "Where this came from", |ui| provenance(ui, view, p));
