@@ -47,6 +47,22 @@ fn node(statement: &Statement) -> Option<&NamedNode> {
     }
 }
 
+/// True for the statement that something is an observation.
+fn states_observation(statement: &Statement) -> bool {
+    statement.predicate == T.rdf_type && node(statement) == Some(&T.observation)
+}
+
+/// The sentence for an observation that was recorded.
+fn recorded_as(found: Option<Outcome>, subject: &str) -> String {
+    match found {
+        Some(Outcome::BorneOut) => format!("Recorded that {subject} is held here"),
+        Some(Outcome::NotBorneOut) => format!("Recorded that {subject} is not held here"),
+        Some(Outcome::DoesNotApply) => format!("Recorded that {subject} does not apply here"),
+        Some(Outcome::Undetermined) => format!("Recorded that a check of {subject} could not tell"),
+        None => format!("Recorded an observation of {subject}"),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
     Add,
@@ -135,32 +151,24 @@ impl<'a> Change<'a> {
             })
     }
 
-    /// What the open codebase decided and what was found in it.
-    fn codebase_changes(&mut self) {
-        // What the codebase is called and what it is.
+    /// What the codebase is called and what it is.
+    fn codebase_description(&mut self) {
         if let Some(codebase) = self.model.codebase_iri().cloned()
             && self.take(Side::Add, |s| s.subject == codebase).is_some()
         {
             self.take(Side::Remove, |s| s.subject == codebase);
             self.say("Changed how this codebase is described".into());
         }
-        // Observations recorded and removed. A codebase keeps one observation
-        // of each intent, so a new one changes the one already there or takes
-        // the place of one with another name. Either way what it removes is
-        // part of recording it and is not told on its own.
-        let stated = |s: &Statement| s.predicate == T.rdf_type && node(s) == Some(&T.observation);
-        let mut observations: Vec<NamedNode> = vec![];
-        for side in [Side::Add, Side::Remove] {
-            for index in self.open(side, |s| stated(s) || self.model.is_observation(&s.subject)) {
-                let subject = &self.list(side)[index].subject;
-                if !observations.contains(subject) {
-                    observations.push(subject.clone());
-                }
-            }
-        }
+    }
+
+    /// Observations recorded and removed. A codebase keeps one observation of
+    /// each intent, so a new one changes the one already there or takes the
+    /// place of one with another name. Either way what it removes is part of
+    /// recording it and is not told on its own.
+    fn observations(&mut self) {
         let mut recorded: Vec<Option<NamedNode>> = vec![];
         let mut removed: Vec<Option<NamedNode>> = vec![];
-        for observation in observations {
+        for observation in self.observations_touched() {
             // A pointer that settled on its commit is not a new observation.
             // Nor is one that only keeps what an earlier one found, when the
             // earlier one is removed.
@@ -170,68 +178,91 @@ impl<'a> Change<'a> {
                     && s.predicate != T.at_atlas_revision
                     && s.predicate != T.held_before
             });
-            let is_gone = self.removes.iter().any(|s| s.subject == observation && stated(s))
-                && !self.adds.iter().any(|s| s.subject == observation);
+            let is_gone =
+                self.removes.iter().any(|s| s.subject == observation && states_observation(s))
+                    && !self.adds.iter().any(|s| s.subject == observation);
             if !is_new && !is_gone {
                 self.take(Side::Add, |s| s.subject == observation && s.predicate == T.held_before);
                 continue;
             }
-            let mut parts = vec![observation.clone()];
-            for statement in self.adds.iter().chain(self.removes) {
-                if statement.subject == observation
-                    && (statement.predicate == T.has_measure
-                        || statement.predicate == T.has_finding
-                        || statement.predicate == T.observed_by)
-                    && let Some(part) = node(statement)
-                {
-                    parts.push(part.clone());
-                }
-            }
-            let about = |predicate: &NamedNode| {
-                self.adds
-                    .iter()
-                    .chain(self.removes)
-                    .find(|s| s.subject == observation && s.predicate == *predicate)
-                    .and_then(node)
-                    .or_else(|| self.model.nodes(&observation, predicate).next())
-                    .cloned()
-            };
-            let of = about(&T.of);
-            let found = about(&T.found).as_ref().and_then(Outcome::from_node);
-            for side in [Side::Add, Side::Remove] {
-                // With it goes what was read from it: an adoption.
-                self.take(side, |s| {
-                    parts.contains(&s.subject)
-                        || (s.predicate == T.derived_from && node(s) == Some(&observation))
-                });
-            }
+            let of = self.value_of(&observation, &T.of);
+            let found = self.value_of(&observation, &T.found);
+            self.take_observation(&observation);
             if is_gone {
                 removed.push(of);
                 continue;
             }
-            let subject = of.as_ref().map_or_else(|| "something".into(), |of| self.name(of));
-            let text = match found {
-                Some(Outcome::BorneOut) => format!("Recorded that {subject} is held here"),
-                Some(Outcome::NotBorneOut) => format!("Recorded that {subject} is not held here"),
-                Some(Outcome::DoesNotApply) => {
-                    format!("Recorded that {subject} does not apply here")
-                }
-                Some(Outcome::Undetermined) => {
-                    format!("Recorded that a check of {subject} could not tell")
-                }
-                None => format!("Recorded an observation of {subject}"),
-            };
+            let text = recorded_as(
+                found.as_ref().and_then(Outcome::from_node),
+                &self.observed_name(of.as_ref()),
+            );
             self.say(text);
             recorded.push(of);
         }
         for of in removed {
-            if recorded.contains(&of) {
-                continue;
+            if !recorded.contains(&of) {
+                let subject = self.observed_name(of.as_ref());
+                self.say(format!("Removed an observation of {subject}"));
             }
-            let subject = of.as_ref().map_or_else(|| "something".into(), |of| self.name(of));
-            self.say(format!("Removed an observation of {subject}"));
         }
-        // Decisions.
+    }
+
+    /// Every observation that the change says something about, once.
+    fn observations_touched(&self) -> Vec<NamedNode> {
+        let mut observations: Vec<NamedNode> = vec![];
+        for side in [Side::Add, Side::Remove] {
+            for index in
+                self.open(side, |s| states_observation(s) || self.model.is_observation(&s.subject))
+            {
+                let subject = &self.list(side)[index].subject;
+                if !observations.contains(subject) {
+                    observations.push(subject.clone());
+                }
+            }
+        }
+        observations
+    }
+
+    /// The resource that a property names: from this change, then the model.
+    fn value_of(&self, subject: &NamedNode, predicate: &NamedNode) -> Option<NamedNode> {
+        self.adds
+            .iter()
+            .chain(self.removes)
+            .find(|s| s.subject == *subject && s.predicate == *predicate)
+            .and_then(node)
+            .or_else(|| self.model.nodes(subject, predicate).next())
+            .cloned()
+    }
+
+    /// Use up what is said about an observation and its parts, on both sides.
+    fn take_observation(&mut self, observation: &NamedNode) {
+        let mut parts = vec![observation.clone()];
+        for statement in self.adds.iter().chain(self.removes) {
+            if statement.subject == *observation
+                && (statement.predicate == T.has_measure
+                    || statement.predicate == T.has_finding
+                    || statement.predicate == T.observed_by)
+                && let Some(part) = node(statement)
+            {
+                parts.push(part.clone());
+            }
+        }
+        for side in [Side::Add, Side::Remove] {
+            // With it goes what was read from it: an adoption.
+            self.take(side, |s| {
+                parts.contains(&s.subject)
+                    || (s.predicate == T.derived_from && node(s) == Some(observation))
+            });
+        }
+    }
+
+    /// What an observation is of, inside a sentence.
+    fn observed_name(&self, of: Option<&NamedNode>) -> String {
+        of.map_or_else(|| "something".into(), |of| self.name(of))
+    }
+
+    /// What the open codebase decided about intents.
+    fn decisions(&mut self) {
         for index in self.open(Side::Add, |s| s.predicate == T.stance) {
             let statement = &self.adds[index];
             let local = statement.subject.clone();
@@ -239,31 +270,7 @@ impl<'a> Change<'a> {
                 continue;
             };
             self.used_adds[index] = true;
-            // Who decided, when, and what the decision was read from are part
-            // of the decision.
-            let record = |s: &Statement| {
-                s.subject == local
-                    && (s.predicate == T.stance
-                        || s.predicate == T.attributed_to
-                        || s.predicate == T.decided_on
-                        || s.predicate == T.derived_from)
-            };
-            let deciders: Vec<NamedNode> = self
-                .adds
-                .iter()
-                .filter(|s| s.subject == local && s.predicate == T.attributed_to)
-                .filter_map(node)
-                .cloned()
-                .collect();
-            self.take(Side::Remove, record);
-            self.take(Side::Add, |s| {
-                record(s)
-                    || deciders.contains(&s.subject)
-                    || (s.subject == local
-                        && (s.predicate == T.applies_in
-                            || s.predicate == T.specializes
-                            || (s.predicate == T.rdf_type && node(s) == Some(&T.intent))))
-            });
+            self.take_decision(&local);
             let name = self.name(&local);
             let text = match stance {
                 Decision::Adopted => format!("Adopted {name} in this codebase"),
@@ -272,6 +279,34 @@ impl<'a> Change<'a> {
             };
             self.say(text);
         }
+    }
+
+    /// Use up what is part of a decision, on both sides: who decided, when,
+    /// what it was read from, and the codebase's own intent that holds it.
+    fn take_decision(&mut self, local: &NamedNode) {
+        let record = |s: &Statement| {
+            s.subject == *local
+                && (s.predicate == T.stance
+                    || s.predicate == T.attributed_to
+                    || s.predicate == T.decided_on
+                    || s.predicate == T.derived_from)
+        };
+        let deciders: Vec<NamedNode> = self
+            .adds
+            .iter()
+            .filter(|s| s.subject == *local && s.predicate == T.attributed_to)
+            .filter_map(node)
+            .cloned()
+            .collect();
+        self.take(Side::Remove, record);
+        self.take(Side::Add, |s| {
+            record(s)
+                || deciders.contains(&s.subject)
+                || (s.subject == *local
+                    && (s.predicate == T.applies_in
+                        || s.predicate == T.specializes
+                        || (s.predicate == T.rdf_type && node(s) == Some(&T.intent))))
+        });
     }
 
     fn stated_type(&self, iri: &NamedNode) -> Option<&NamedNode> {
@@ -781,7 +816,9 @@ pub(crate) fn describe(
         model,
         out: vec![],
     };
-    change.codebase_changes();
+    change.codebase_description();
+    change.observations();
+    change.decisions();
     change.uses();
     change.own_words();
     change.creations();
