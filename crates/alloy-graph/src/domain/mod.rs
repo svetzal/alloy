@@ -39,7 +39,7 @@ pub use guidance::{Guidance, Guide, LintRules};
 pub use named_check::NamedCheck;
 use oxigraph::model::{NamedNode, Term};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, LazyLock},
 };
 pub(crate) use without_record::folders_of_key;
@@ -986,8 +986,11 @@ pub struct IntentRow {
     pub iri: NamedNode,
     /// Its title.
     pub title: String,
-    /// Its ecosystem.
+    /// Its ecosystem: the outermost one that it is in.
     pub ecosystem: String,
+    /// The ecosystem that it is right in, with those around it, as
+    /// [`DomainModel::ecosystems`] names one.
+    pub ecosystem_path: String,
     /// Its category.
     pub category: Option<String>,
     /// Its tags, sorted.
@@ -1000,6 +1003,30 @@ pub struct IntentRow {
     /// taken out. Its evidence, its capability and its claims in its own words
     /// are a part of it. A claim that stands on its own is not.
     pub edited: bool,
+}
+
+impl IntentRow {
+    /// True when the intent is in this ecosystem or in one inside it. The ecosystem is
+    /// named as [`DomainModel::ecosystems`] names it.
+    ///
+    /// ```
+    /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
+    ///
+    /// let intent = vocab::instance(Kind::Intent, &["handbook/elixir/phoenix/streams"]);
+    /// let mut draft = Draft::default();
+    /// draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
+    /// let model = DomainModel::default().with_draft(&draft);
+    ///
+    /// let row = &model.intent_rows()[0];
+    /// assert!(row.is_in("elixir") && row.is_in("elixir/phoenix"));
+    /// assert!(!row.is_in("rust"));
+    /// # Ok::<(), alloy_graph::Error>(())
+    /// ```
+    pub fn is_in(&self, ecosystem: &str) -> bool {
+        self.ecosystem_path
+            .strip_prefix(ecosystem)
+            .is_some_and(|inside| inside.is_empty() || inside.starts_with('/'))
+    }
 }
 
 /// A row of the claim list.
@@ -1210,6 +1237,17 @@ fn intent_key(iri: &NamedNode) -> Option<String> {
 /// [`GENERAL`] when the record sits directly in the collection.
 pub(crate) fn ecosystem_of_key(key: &str) -> String {
     folders_of_key(key).first().map_or(GENERAL, |folder| *folder).to_owned()
+}
+
+/// The ecosystem that a record is right in, after those around it, such as
+/// `elixir/phoenix`. [`GENERAL`] when the record sits directly in the collection.
+fn ecosystem_path_of_key(key: &str) -> String {
+    let folders = folders_of_key(key);
+    if folders.is_empty() {
+        GENERAL.to_owned()
+    } else {
+        folders.join("/")
+    }
 }
 
 const UNTITLED: &str = "Untitled intent";
@@ -1748,14 +1786,20 @@ impl DomainModel {
                 .any(|part| self.edited(part))
     }
 
-    fn ecosystem(&self, intent: &NamedNode) -> String {
+    /// The key of the catalogue's record that says which ecosystem an intent is in.
+    fn key_of_shared(&self, intent: &NamedNode) -> Option<String> {
         // A codebase's own intent is in the ecosystem of what it specializes.
         let shared = self
             .is_local(intent)
             .then(|| self.nodes(intent, &T.specializes).next())
             .flatten()
             .unwrap_or(intent);
-        intent_key(shared).map_or_else(|| GENERAL.to_owned(), |key| ecosystem_of_key(&key))
+        intent_key(shared)
+    }
+
+    fn ecosystem(&self, intent: &NamedNode) -> String {
+        self.key_of_shared(intent)
+            .map_or_else(|| GENERAL.to_owned(), |key| ecosystem_of_key(&key))
     }
 
     fn concept_names(&self, subject: &NamedNode, predicate: &NamedNode) -> Vec<String> {
@@ -1783,6 +1827,9 @@ impl DomainModel {
             iri: intent.clone(),
             title: self.title(intent),
             ecosystem: self.ecosystem(intent),
+            ecosystem_path: self
+                .key_of_shared(intent)
+                .map_or_else(|| GENERAL.to_owned(), |key| ecosystem_path_of_key(&key)),
             category: self.concept_names(intent, &T.category).into_iter().next(),
             tags: self.concept_names(intent, &T.tag),
             reasons: self.reasons_of(intent).count(),
@@ -2157,30 +2204,36 @@ impl DomainModel {
 
     /// Ecosystems that have intents, sorted, with [`GENERAL`] first.
     ///
+    /// A nested one is named with those around it, such as `elixir/phoenix`, and comes
+    /// after the one that holds it. One that holds only nested ones is there too.
+    /// [`IntentRow::is_in`] and [`DomainModel::key_for`] take these names.
+    ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, vocab::{self, Kind}};
     ///
     /// let mut draft = Draft::default();
-    /// for key in ["handbook/elixir/streams", "handbook/small-modules", "handbook/rust/errors"] {
+    /// for key in ["handbook/elixir/phoenix/streams", "handbook/small-modules", "handbook/rust/errors"] {
     ///     let intent = vocab::instance(Kind::Intent, &[key]);
     ///     draft.stage_add(Statement::new(intent, vocab::rdf("type"), vocab::i("Intent"))?);
     /// }
     /// let model = DomainModel::default().with_draft(&draft);
     ///
     /// // An intent right under its collection is general.
-    /// assert_eq!(model.ecosystems(), ["general", "elixir", "rust"]);
+    /// assert_eq!(model.ecosystems(), ["general", "elixir", "elixir/phoenix", "rust"]);
     /// # Ok::<(), alloy_graph::Error>(())
     /// ```
     pub fn ecosystems(&self) -> Vec<String> {
-        let mut found: Vec<String> = self
+        // Compared part by part, so nothing comes between one and those inside it.
+        let found: BTreeSet<(bool, Vec<&str>)> = self
             .intent_rows
             .iter()
-            .map(|row| row.ecosystem.clone())
-            .collect::<HashSet<_>>()
-            .into_iter()
+            .flat_map(|row| {
+                let parts: Vec<&str> = row.ecosystem_path.split('/').collect();
+                (1..=parts.len()).map(move |depth| parts[..depth].to_vec())
+            })
+            .map(|parts| (parts != [GENERAL], parts))
             .collect();
-        found.sort_by_key(|name| (name != GENERAL, name.clone()));
-        found
+        found.into_iter().map(|(_, parts)| parts.join("/")).collect()
     }
 
     /// Categories that intents use, sorted.

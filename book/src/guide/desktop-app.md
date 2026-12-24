@@ -51,6 +51,10 @@ catalogue or the codebase, the line shows the folders that it tried.
 | Intents | One intent: what we do, what it gives us, why, what it costs, how we know it is held, and what this codebase decided and found |
 | Knowledge | The claims that intents rest on, which intents depend on each, and the broader threats that gather them |
 
+The Ecosystem filter of the Intents page lists an ecosystem inside another one right under
+it, with both names, such as "elixir / phoenix". When you choose the outer one, the list has the
+intents of everything inside it too. When you choose the inner one, it has only those.
+
 ## What you can change
 
 Changes wait in a bar at the bottom of the window until you save them.
@@ -70,7 +74,8 @@ When you change a decision, what the codebase expected under the earlier one is 
 
 In the catalogue, you can:
 
-- create an intent
+- create an intent, general or for an ecosystem. For one inside another, such as
+  "elixir / phoenix", the file goes in the folder of the inner one
 - change its title, what we do, what it gives us, what goes wrong otherwise, what we
   expect to be true, and what it costs
 - add, change and remove evidence

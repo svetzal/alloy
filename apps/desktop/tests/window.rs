@@ -93,6 +93,23 @@ mod reading {
     }
 
     #[test]
+    fn a_filter_on_an_ecosystem_includes_the_ones_inside_it() {
+        let world = World::new();
+        world.teach("craftsperson/elixir/supervise", "title = \"Supervise\"\n");
+        world.teach("craftsperson/elixir/phoenix/streams", "title = \"Use streams\"\n");
+        let mut window = world.window_on_the_catalogue();
+        window.go_to("Intents");
+        window.expect("7 of 7");
+        window.click("Ecosystem");
+        window.click("elixir");
+        window.expect("2 of 7");
+        window.click("Ecosystem");
+        window.click("elixir / phoenix");
+        window.expect("1 of 7");
+        window.expect_part("Use streams, ");
+    }
+
+    #[test]
     fn with_no_codebase_open_nothing_about_one_is_shown() {
         let mut window = World::new().window_on_the_catalogue();
         assert!(!window.shows("This codebase"));
@@ -1842,6 +1859,36 @@ tradeoff = \"There are more files.\"
         window.expect_part(
             "The file is packs/rust/intents/craftsperson/rust/keep-modules-small.toml, and the id is ",
         );
+    }
+
+    #[test]
+    fn a_new_intent_for_a_nested_ecosystem_gets_its_file_inside_the_one_around_it() {
+        let world = World::new();
+        world.teach("craftsperson/elixir/phoenix/streams", "title = \"Use streams\"\n");
+        let mut window = world.window_on_the_catalogue();
+        window.go_to("Intents");
+        window.click("New intent");
+        window.fill(Role::TextInput, "Title", "Keep pages small");
+        window.click("Category");
+        window.click("architecture");
+        window.click("Ecosystem");
+        window.click("elixir / phoenix");
+        window.expect_part("The file is intents/craftsperson/elixir/phoenix/keep-pages-small.toml");
+        for name in [
+            "What we do",
+            "What it gives us",
+            "What goes wrong otherwise",
+            "What we expect to be true",
+            "What it costs",
+            "What must be shown",
+        ] {
+            window.fill(Role::MultilineTextInput, name, "Something.");
+        }
+        window.click("Create the intent");
+        window.wait();
+        window.save("Save 1 change");
+        let made = world.intent("craftsperson/elixir/phoenix/keep-pages-small");
+        assert!(made.contains("title = \"Keep pages small\"\n"), "{made}");
     }
 
     #[test]

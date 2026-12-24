@@ -1,8 +1,8 @@
 //! The Intents list and the page of one intent.
 use super::{
     Act, ClaimPurpose, Dialog, EditTarget, Editor, Field, InlineEdit, IntentFilter, IntentPurpose,
-    StatusForm, TextStyle, claims, count, editable, intent_links, new_evidence, note_on_sharing,
-    origin_mark, outside_the_catalogue,
+    StatusForm, TextStyle, claims, count, ecosystem_words, editable, intent_links, new_evidence,
+    note_on_sharing, origin_mark, outside_the_catalogue,
 };
 use crate::{
     atoms::{self, ActionStyle, Tone},
@@ -47,16 +47,22 @@ fn secondary(row: &IntentRow) -> String {
     parts.join(" · ")
 }
 
-/// One filter choice: a named list with "any" at the top.
-fn choice(ui: &mut Ui, name: &str, any: &str, value: &mut Option<String>, options: &[String]) {
+/// One filter choice: a named list with "any" at the top. `words` is how an option reads.
+fn choice(
+    ui: &mut Ui,
+    [name, any]: [&str; 2],
+    value: &mut Option<String>,
+    options: &[String],
+    words: fn(&str) -> String,
+) {
     let label = ui.label(RichText::new(name).size(foundations::SMALL_TEXT));
     egui::ComboBox::from_id_salt(name)
         .width(foundations::FILTER_WIDTH)
-        .selected_text(value.clone().unwrap_or_else(|| any.to_owned()))
+        .selected_text(value.as_deref().map_or_else(|| any.to_owned(), words))
         .show_ui(ui, |ui| {
             ui.selectable_value(value, None, any);
             for option in options {
-                ui.selectable_value(value, Some(option.clone()), option);
+                ui.selectable_value(value, Some(option.clone()), words(option));
             }
         })
         .response
@@ -89,11 +95,14 @@ pub(crate) fn list(
         .num_columns(2)
         .spacing([foundations::SPACE, foundations::SPACE / 2.0])
         .show(ui, |ui| {
-            choice(ui, "Ecosystem", "Any ecosystem", &mut filter.ecosystem, &model.ecosystems());
+            let ecosystem = &mut filter.ecosystem;
+            let names = ["Ecosystem", "Any ecosystem"];
+            choice(ui, names, ecosystem, &model.ecosystems(), ecosystem_words);
             ui.end_row();
-            choice(ui, "Category", "Any category", &mut filter.category, &model.categories());
+            let names = ["Category", "Any category"];
+            choice(ui, names, &mut filter.category, &model.categories(), str::to_owned);
             ui.end_row();
-            choice(ui, "Tag", "Any tag", &mut filter.tag, &model.tags());
+            choice(ui, ["Tag", "Any tag"], &mut filter.tag, &model.tags(), str::to_owned);
             ui.end_row();
         });
     layouts::compact_cluster(ui, |ui| {

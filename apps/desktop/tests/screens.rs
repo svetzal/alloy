@@ -166,6 +166,23 @@ fn render_edits_of_the_catalogue() {
         window.fill(Role::TextInput, "Title", "Keep modules small");
         window.click("Create the intent");
     });
+    let nested = World::new();
+    nested.teach("craftsperson/elixir/supervise", "title = \"Supervise\"\n");
+    nested.teach("craftsperson/elixir/phoenix/streams", "title = \"Use streams\"\n");
+    let shown_nested = shots(&nested);
+    shown_nested("new-intent-ecosystems", 900.0, &|window| {
+        window.go_to("Intents");
+        window.click("New intent");
+        window.click("Ecosystem");
+        window.click("elixir / phoenix");
+        window.click("Ecosystem");
+    });
+    shown_nested("intents-ecosystems", 900.0, &|window| {
+        window.go_to("Intents");
+        window.click("Ecosystem");
+        window.click("elixir / phoenix");
+        window.click("Ecosystem");
+    });
     shown("new-intent-small-window", 700.0, &|window| {
         window.go_to("Intents");
         window.click("New intent");

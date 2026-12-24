@@ -166,7 +166,7 @@ pub(crate) struct NewIntentForm {
     pub(crate) title: String,
     /// Asked for only when the catalogue does not have exactly one.
     pub(crate) collection: String,
-    /// Empty for a general intent.
+    /// Named as `DomainModel::ecosystems` does. Empty for a general intent.
     pub(crate) ecosystem: String,
     /// The name of the file. `None` while it follows the title.
     pub(crate) name: Option<String>,
@@ -329,7 +329,7 @@ pub(crate) struct IntentFilter {
 
 impl IntentFilter {
     fn passes(&self, row: &IntentRow) -> bool {
-        self.ecosystem.as_ref().is_none_or(|wanted| *wanted == row.ecosystem)
+        self.ecosystem.as_ref().is_none_or(|wanted| row.is_in(wanted))
             && self
                 .category
                 .as_ref()
@@ -385,6 +385,11 @@ impl ClaimFilter {
             .map(|(index, _)| index)
             .collect()
     }
+}
+
+/// An ecosystem as a person reads it: a nested one after those around it.
+pub(crate) fn ecosystem_words(ecosystem: &str) -> String {
+    ecosystem.replace('/', " / ")
 }
 
 /// "1 intent" or "3 intents".

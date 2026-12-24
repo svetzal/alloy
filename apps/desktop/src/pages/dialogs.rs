@@ -3,7 +3,7 @@
 //! command is refused.
 use super::{
     Act, Dialog, FoundForm, IntentPurpose, LocalText, NewIntentForm, StatusForm, claims, count,
-    matches,
+    ecosystem_words, matches,
 };
 use crate::{
     atoms::{self, ActionStyle, Tone},
@@ -380,8 +380,8 @@ fn classification(ui: &mut Ui, form: &mut NewIntentForm, model: &DomainModel) {
             GENERAL
         } else {
             form.ecosystem.as_str()
-        }
-        .to_owned();
+        };
+        let shown = ecosystem_words(shown);
         choose(ui, "new-intent-ecosystem", "Ecosystem", &shown, |ui| {
             for name in model.ecosystems() {
                 let value = if name == GENERAL {
@@ -389,10 +389,14 @@ fn classification(ui: &mut Ui, form: &mut NewIntentForm, model: &DomainModel) {
                 } else {
                     name.clone()
                 };
-                ui.selectable_value(&mut form.ecosystem, value, name);
+                let words = ecosystem_words(&name);
+                ui.selectable_value(&mut form.ecosystem, value, words);
             }
         });
         category(ui, form, model);
+    });
+    // In a row of its own, so that long names above it do not part it from its label.
+    layouts::cluster(ui, |ui| {
         choose(ui, "new-intent-status", "Status", form.status.name(), |ui| {
             for choice in Status::ALL {
                 ui.selectable_value(&mut form.status, choice, choice.name())

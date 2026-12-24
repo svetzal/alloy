@@ -178,7 +178,9 @@ impl DomainModel {
     /// That is the folder with the name of the ecosystem, also when it is
     /// nested in another one or holds only nested ones. When there are several,
     /// it is the least nested, and of those the first in order of name. When
-    /// there is none, it is a new folder right in the collection.
+    /// there is none, it is a new folder right in the collection. A nested
+    /// ecosystem can be named with those around it, as [`Self::ecosystems`] does.
+    /// That tells it apart from another of the same name.
     ///
     /// ```
     /// use alloy_graph::{DomainModel, Draft, Statement, domain::GENERAL, vocab::{self, Kind}};
@@ -190,6 +192,7 @@ impl DomainModel {
     ///
     /// assert_eq!(model.key_for("team", "elixir", "say-why"), "team/elixir/say-why");
     /// assert_eq!(model.key_for("team", "phoenix", "say-why"), "team/elixir/phoenix/say-why");
+    /// assert_eq!(model.key_for("safety", "elixir/phoenix", "x"), "safety/elixir/phoenix/x");
     ///
     /// // The collection has nothing for Rust yet.
     /// assert_eq!(model.key_for("team", "rust", "say-why"), "team/rust/say-why");
@@ -202,13 +205,14 @@ impl DomainModel {
         if ecosystem == GENERAL || ecosystem.is_empty() {
             return format!("{collection}/{name}");
         }
+        let wanted: Vec<&str> = ecosystem.split('/').collect();
         let folder = self
             .shared_keys()
             .filter(|(_, key)| key.split('/').next() == Some(collection))
             .filter_map(|(_, key)| {
                 let folders = folders_of_key(&key);
-                let depth = folders.iter().position(|folder| *folder == ecosystem)?;
-                Some((depth, folders[..=depth].join("/")))
+                let depth = folders.windows(wanted.len()).position(|part| part == wanted)?;
+                Some((depth, folders[..depth + wanted.len()].join("/")))
             })
             .min()
             .map_or_else(|| ecosystem.to_owned(), |(_, folder)| folder);
@@ -372,6 +376,73 @@ mod tests {
             ]);
             assert_eq!(model.key_for("team", "web", "x"), "team/elixir/web/x");
             assert_eq!(model.key_for("team", "lustre", "x"), "team/javascript/lustre/x");
+        }
+    }
+
+    #[test]
+    fn a_nested_ecosystem_named_with_those_around_it_is_the_same_in_every_collection() {
+        let model = catalogue(&[
+            ("team/elixir/phoenix/a", "A"),
+            ("team/python/web/a", "B"),
+            ("team/elixir/web/a", "C"),
+            ("safety/say-why", "D"),
+        ]);
+        for (collection, ecosystem, key) in [
+            ("team", "elixir/phoenix", "team/elixir/phoenix/x"),
+            // The last part alone does not say which one.
+            ("team", "python/web", "team/python/web/x"),
+            ("team", "elixir/web", "team/elixir/web/x"),
+            // This collection has nothing for it yet.
+            ("safety", "elixir/phoenix", "safety/elixir/phoenix/x"),
+        ] {
+            assert_eq!(model.key_for(collection, ecosystem, "x"), key);
+        }
+    }
+
+    #[test]
+    fn each_nested_ecosystem_is_listed_right_under_the_one_that_holds_it() {
+        let model = catalogue(&[
+            ("team/elixir-tools/a", "A"),
+            ("team/say-why", "B"),
+            ("safety/elixir/phoenix/live/a", "C"),
+            ("team/elixir/ash/a", "D"),
+            ("team/rust/a", "E"),
+        ]);
+        assert_eq!(
+            model.ecosystems(),
+            [
+                "general",
+                // Nothing is in this one itself.
+                "elixir",
+                "elixir/ash",
+                "elixir/phoenix",
+                "elixir/phoenix/live",
+                "elixir-tools",
+                "rust"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_intent_is_in_its_ecosystem_and_in_those_around_it() {
+        let model = catalogue(&[
+            ("team/elixir/phoenix/a", "A"),
+            ("team/elixir/b", "B"),
+            ("team/elixir-tools/c", "C"),
+            ("team/python/phoenix/d", "D"),
+            ("team/e", "E"),
+        ]);
+        for (ecosystem, titles) in [
+            ("elixir", &["A", "B"][..]),
+            ("elixir/phoenix", &["A"]),
+            ("elixir-tools", &["C"]),
+            (GENERAL, &["E"]),
+            ("phoenix", &[]),
+        ] {
+            let rows = model.intent_rows().iter().filter(|row| row.is_in(ecosystem));
+            let mut found: Vec<&str> = rows.map(|row| row.title.as_str()).collect();
+            found.sort_unstable();
+            assert_eq!(found, titles, "{ecosystem}");
         }
     }
 
