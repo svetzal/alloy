@@ -209,6 +209,75 @@ fn settings_that_cannot_be_used_keep_what_is_wrong_with_them() {
 }
 
 #[test]
+fn a_commit_with_no_files_is_no_catalogue_to_read() {
+    let computer = MemoryComputer::default();
+    computer.files.put_folder(CATALOGUE);
+    computer.commit(CATALOGUE);
+    let error = open_commit("HEAD", &computer).err().unwrap();
+    assert!(matches!(error, Error::NoCommit(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "the files of 'HEAD' in /work/catalogue cannot be read from git"
+    );
+}
+
+#[test]
+fn a_reading_that_failed_says_where_it_looked() {
+    let computer = computer();
+    computer.files.put("/work/rates/.intent/intents.ttl", "");
+    computer.start_checkout(CODEBASE);
+    computer.go_to(CODEBASE);
+    let shared: Arc<dyn Computer> = Arc::new(computer);
+    let nowhere = |repo| Places {
+        repo,
+        catalogue: Some("/nowhere".into()),
+    };
+    for (repo, no_repo, codebase) in [
+        (None, false, Some(CODEBASE)),
+        (Some("/work/other".into()), false, Some("/work/other")),
+        (Some(CODEBASE.into()), true, None),
+    ] {
+        let reading = Reading::of_working_files(&nowhere(repo), no_repo, &shared);
+        assert!(reading.session.is_err());
+        let looked = |folder: Option<alloy_workbench::Folder>| folder.map(|one| one.short);
+        assert_eq!(looked(reading.folders.catalogue).as_deref(), Some("/nowhere"));
+        assert_eq!(looked(reading.folders.codebase).as_deref(), codebase);
+    }
+}
+
+#[test]
+fn a_check_is_given_each_sort_of_setting_as_it_is_written() {
+    let files = MemoryComputer::default().files;
+    files.put(
+        "/work/rates/assay.toml",
+        "[check.prefer-fakes]
+name = \"rates\"
+most = 3
+share = 0.5
+strict = true
+since = 2026-12-04
+folders = [\"src\", \"tests\"]
+limits = { pricing = 2 }
+",
+    );
+    let model = named_model();
+    let settings = Settings::read(&files, Path::new(CODEBASE), &model).unwrap();
+    let intent = vocab::instance(vocab::Kind::Intent, &["team/rust/prefer-fakes"]);
+    assert_eq!(
+        serde_json::Value::Object(settings.of(&intent)),
+        serde_json::json!({
+            "name": "rates",
+            "most": 3,
+            "share": 0.5,
+            "strict": true,
+            "since": "2026-12-04",
+            "folders": ["src", "tests"],
+            "limits": {"pricing": 2},
+        })
+    );
+}
+
+#[test]
 fn settings_that_cannot_be_read_keep_what_the_computer_said() {
     let computer = MemoryComputer::default();
     computer.files.put_folder("/work/rates/assay.toml");
