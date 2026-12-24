@@ -92,10 +92,10 @@ pub(crate) const TEXTS: [&str; 9] = [
 /// the reason as the end of a sentence, when the text cannot be changed
 /// without changing the rest of it.
 pub(crate) fn edited(text: &str, before: &Content, after: &Content) -> Result<String, String> {
-    changed(text, |record| {
+    changed(text, |record, windows| {
         for field in TEXTS {
             if before.said(field) != after.said(field) {
-                set_field(record, field, after.said(field))?;
+                set_field(record, field, after.said(field), windows)?;
             }
         }
         if before.threat_case_of != after.threat_case_of {
@@ -119,7 +119,7 @@ pub(crate) fn edited(text: &str, before: &Content, after: &Content) -> Result<St
             set_relations(record, &after.relations)?;
         }
         if before.evidence != after.evidence {
-            set_evidence(record, &before.evidence, &after.evidence)?;
+            set_evidence(record, &before.evidence, &after.evidence, windows)?;
         }
         Ok(())
     })
@@ -132,13 +132,13 @@ pub(crate) fn edited_claim(
     before: &ClaimFile,
     after: &ClaimFile,
 ) -> Result<String, String> {
-    changed(text, |file| {
+    changed(text, |file, windows| {
         for (field, old, new) in [
             ("kind", &before.kind, &after.kind),
             ("text", &before.text, &after.text),
         ] {
             if old != new {
-                set_field(file, field, new.clone().map(Reason::Own).as_ref())?;
+                set_field(file, field, new.clone().map(Reason::Own).as_ref(), windows)?;
             }
         }
         let names = |claim: &ClaimFile| claim.case_of.iter().cloned().collect::<BTreeSet<_>>();
@@ -146,17 +146,18 @@ pub(crate) fn edited_claim(
             set_names(file, CASE_OF, &names(after))?;
         }
         if before.reworded != after.reworded {
-            set_reworded(file, &before.reworded, &after.reworded)?;
+            set_reworded(file, &before.reworded, &after.reworded, windows)?;
         }
         Ok(())
     })
 }
 
 /// A text after a change to its fields, with its line ends and the layout of
-/// everything else as they were.
+/// everything else as they were. The change is told whether every line ends as on
+/// Windows. The fields it is given end each line with `\n` all the same.
 fn changed(
     text: &str,
-    change: impl FnOnce(&mut Table) -> Result<(), String>,
+    change: impl FnOnce(&mut Table, bool) -> Result<(), String>,
 ) -> Result<String, String> {
     // Line ends are put back as they were, when all of them are the same.
     let breaks = text.matches('\n').count();
@@ -174,7 +175,7 @@ fn changed(
         return Err("its layout cannot be kept".into());
     }
 
-    change(document.as_table_mut())?;
+    change(document.as_table_mut(), windows)?;
 
     let mut out = document.to_string();
     if no_last_break && out.ends_with('\n') {
@@ -252,10 +253,13 @@ fn replace(old: &mut Value, mut new: Value) {
     *old = new;
 }
 
+/// Make a field say a text, or go away. `windows` says that a line break in the
+/// quotes will be `\r\n` in the file.
 fn set_text(
     fields: &mut dyn TableLike,
     field: &'static str,
     text: Option<&str>,
+    windows: bool,
 ) -> Result<(), String> {
     let Some(text) = text else {
         fields.remove(field);
@@ -265,20 +269,36 @@ fn set_text(
         Some(Value::String(old)) => old.display_repr().into_owned(),
         _ => String::new(),
     };
-    set_value(fields, field, parsed(&quoted(text, &like))?);
+    let over_lines = like.starts_with("\"\"\"") || like.starts_with("'''");
+    let written = if windows && over_lines {
+        if text.replace("\r\n", "").contains('\n') {
+            // In these quotes it would be another line break than the text has.
+            quoted(text, "")
+        } else {
+            quoted(&text.replace("\r\n", "\n"), &like)
+        }
+    } else {
+        quoted(text, &like)
+    };
+    set_value(fields, field, parsed(&written)?);
     Ok(())
 }
 
 /// Make a field say a text, name a claim file, or go away.
-fn set_field(fields: &mut Table, field: &'static str, said: Option<&Reason>) -> Result<(), String> {
+fn set_field(
+    fields: &mut Table,
+    field: &'static str,
+    said: Option<&Reason>,
+    windows: bool,
+) -> Result<(), String> {
     let is_new = !fields.contains_key(field);
     match said {
         Some(Reason::Shared(key)) => {
             let named = parsed(&format!("{{ {CLAIM} = {} }}", quoted(key, "")))?;
             set_value(fields, field, named);
         }
-        Some(Reason::Own(text)) => set_text(fields, field, Some(text))?,
-        None => set_text(fields, field, None)?,
+        Some(Reason::Own(text)) => set_text(fields, field, Some(text), windows)?,
+        None => set_text(fields, field, None, windows)?,
     }
     if is_new && said.is_some() {
         put_in_place(fields, field);
@@ -554,7 +574,12 @@ fn set_names(
 
 /// Make the entries about reworded intents the wanted ones. An entry is told
 /// by its intent, and one that stays is left as it is.
-fn set_reworded(file: &mut Table, before: &[Reworded], after: &[Reworded]) -> Result<(), String> {
+fn set_reworded(
+    file: &mut Table,
+    before: &[Reworded],
+    after: &[Reworded],
+    windows: bool,
+) -> Result<(), String> {
     if !file.contains_key(REWORDED) {
         file.insert(REWORDED, Item::ArrayOfTables(ArrayOfTables::new()));
         put_in_place(file, REWORDED);
@@ -568,7 +593,7 @@ fn set_reworded(file: &mut Table, before: &[Reworded], after: &[Reworded]) -> Re
         list.change(index, |entry| {
             for (field, old, new) in [("was", &old.was, &new.was), ("as", &old.now, &new.now)] {
                 if old != new {
-                    set_text(entry, field, new.as_deref())?;
+                    set_text(entry, field, new.as_deref(), windows)?;
                 }
             }
             Ok(())
@@ -615,7 +640,7 @@ fn set_relations(record: &mut Table, wanted: &BTreeSet<(String, String)>) -> Res
         match missing.iter().position(|(other, _)| *other == kind) {
             Some(found) => {
                 let (_, target) = missing.remove(found);
-                list.change(index, |entry| set_text(entry, "target", Some(target)))?;
+                list.change(index, |entry| set_text(entry, "target", Some(target), false))?;
             }
             None => list.remove(index),
         }
@@ -635,7 +660,12 @@ fn set_relations(record: &mut Table, wanted: &BTreeSet<(String, String)>) -> Res
     Ok(())
 }
 
-fn set_evidence(record: &mut Table, before: &[Entry], after: &[Entry]) -> Result<(), String> {
+fn set_evidence(
+    record: &mut Table,
+    before: &[Entry],
+    after: &[Entry],
+    windows: bool,
+) -> Result<(), String> {
     let mut list = List::of(record, "evidence")?;
     for (index, old) in before.iter().enumerate().rev() {
         let Some(new) = after.iter().find(|entry| entry.number == old.number) else {
@@ -651,7 +681,7 @@ fn set_evidence(record: &mut Table, before: &[Entry], after: &[Entry]) -> Result
                 ("description", &old.description, &new.description),
             ] {
                 if old != new {
-                    set_text(entry, field, new.as_deref())?;
+                    set_text(entry, field, new.as_deref(), windows)?;
                 }
             }
             match new.required {

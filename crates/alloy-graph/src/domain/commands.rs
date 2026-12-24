@@ -598,15 +598,19 @@ fn around(text: &str) -> (&str, &str) {
 }
 
 /// A new text in the place of an old one, with the space that the old one has
-/// around its words. A text over several lines often ends in a line break,
-/// which is a matter of layout and not of what is said.
+/// around its words, and with its line ends. A text over several lines often ends in
+/// a line break, which is a matter of layout and not of what is said.
 fn in_place_of(old: &Term, new: Term) -> Term {
     match (old, &new) {
         (Term::Literal(old), Term::Literal(text))
             if [old, text].iter().all(|one| one.datatype() == xsd::STRING) =>
         {
             let (before, after) = around(old.value());
-            text_literal(&[before, text.value(), after].concat())
+            let mut words = text.value().to_owned();
+            if old.value().contains("\r\n") {
+                words = words.replace("\r\n", "\n").replace('\n', "\r\n");
+            }
+            text_literal(&[before, &words, after].concat())
         }
         _ => new,
     }

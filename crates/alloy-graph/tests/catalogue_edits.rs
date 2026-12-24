@@ -776,6 +776,32 @@ fn windows_line_ends_stay() {
     );
 }
 
+#[test]
+fn a_text_over_several_lines_is_edited_in_a_file_with_windows_line_ends() {
+    let windows = |text: &str| text.replace('\n', "\r\n");
+    let mut desk = Desk::new();
+    desk.write(COMMENTED, &windows(COMMENTED_TEXT));
+    let strategy = |text: &str| Command::SetIntentText {
+        intent: intent(COMMENTED),
+        field: IntentField::Strategy,
+        text: text.into(),
+    };
+    let old = "Write down why.\n\nLeave out what the code says itself.\n";
+    for new in ["Say why.\nSay it once.", "Say why.\r\nSay it.", "Say why."] {
+        desk.save(&[strategy(new)]);
+        let expected = COMMENTED_TEXT.replace(old, &format!("{}\n", new.replace('\r', "")));
+        assert_eq!(desk.text(COMMENTED), windows(&expected), "{new:?}");
+    }
+    // This one had no line end in it to say what a line end is.
+    let capability = Command::SetIntentText {
+        intent: intent(COMMENTED),
+        field: IntentField::Capability,
+        text: "One\ntwo".into(),
+    };
+    desk.save(&[capability]);
+    assert!(desk.text(COMMENTED).contains("capability = \"One\\ntwo\"\r\n"));
+}
+
 /// Every edit that can be taken back by another, for one intent: what it is
 /// called, the edit, and the one that takes it back.
 fn edits(model: &DomainModel, key: &str, other: &str) -> Vec<(&'static str, Command, Command)> {
