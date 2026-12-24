@@ -7,6 +7,8 @@
 //!
 //! `claim_files` does the same for the claims that have a file of
 //! their own, and `pack_files` for the checks of language packs.
+mod record;
+
 use crate::{
     catalogue::{self, Fault},
     claim_files,
@@ -19,6 +21,7 @@ use crate::{
     vocab::{self, Kind},
 };
 use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
+pub(crate) use record::project;
 use serde::{
     Deserialize, Deserializer,
     de::{Error as _, MapAccess, Visitor},
@@ -557,183 +560,6 @@ pub(crate) fn evidence_requirement(out: &mut Emitter, node: &NamedNode, evidence
     out.text(node, vocab::i("evidenceTool"), evidence.tool.as_ref());
     for rule in evidence.rules.iter().flatten() {
         out.text(node, vocab::i("evidenceRule"), Some(rule));
-    }
-}
-
-/// Project a record that was read. It goes on after a fault, to find them all.
-pub(crate) fn project(key: &str, path: &str, record: &Record) -> Projected {
-    let (mut refused, mut skipped) = (vec![], vec![]);
-    let refuse = |field: Option<String>, error: &Error, fix: &str| Fault {
-        field,
-        what: format!("{error}."),
-        fix: fix.into(),
-    };
-    // A record whose key is refused is read on under a name that is safe, to
-    // find what else is wrong with it.
-    let key = match intent_iri(key) {
-        Ok(_) => key,
-        Err(error) => {
-            refused.push(refuse(None, &error, "Rename the file or its folder."));
-            "refused"
-        }
-    };
-    // The key is safe here, so these names are the ones `vocab::mint` gives.
-    let mint = vocab::instance;
-    let intent = mint(Kind::Intent, &[key]);
-    let graph = vocab::import_graph(key);
-    let mut out = Emitter::new(graph.clone());
-    let rdf_type = || vocab::rdf("type");
-
-    out.add(&intent, rdf_type(), vocab::i("Intent"));
-    out.text(&intent, vocab::dcterms("title"), record.title.as_ref());
-    out.text(&intent, vocab::dcterms("identifier"), record.id.as_ref());
-    out.text(&intent, vocab::i("strategy"), record.strategy.as_ref());
-    out.text(&intent, vocab::i("status"), record.status.as_ref());
-    if let Some(confidence) = &record.confidence {
-        out.add(&intent, vocab::i("confidence"), confidence.literal());
-    }
-    if let Some(category) = &record.category {
-        match out.concept("category", category) {
-            Ok(concept) => out.add(&intent, vocab::i("category"), concept),
-            Err(error) => {
-                refused.push(refuse(Some("category".into()), &error, "Rename the category."));
-            }
-        }
-    }
-    for (index, tag) in record.tags.iter().enumerate() {
-        match out.concept("tag", tag) {
-            Ok(concept) => out.add(&intent, vocab::i("tag"), concept),
-            Err(error) => {
-                let field = format!("tags[{}]", index + 1);
-                refused.push(refuse(Some(field), &error, "Rename the tag."));
-            }
-        }
-    }
-    if let Some(scope) = &record.scope {
-        out.text(&intent, vocab::i("scopeProject"), scope.project.as_ref());
-        for path in &scope.paths {
-            out.text(&intent, vocab::i("scopePath"), Some(path));
-        }
-    }
-
-    if let Some(capability) = &record.capability {
-        let node = mint(Kind::Capability, &[key]);
-        out.add(&node, rdf_type(), vocab::i("Capability"));
-        out.text(&node, vocab::dcterms("description"), Some(capability));
-        out.add(&intent, vocab::i("pursues"), node);
-    }
-    for kind in ClaimKind::ALL {
-        let link = match kind {
-            ClaimKind::Threat | ClaimKind::Expectation => vocab::i("restsOn"),
-            ClaimKind::Cost => vocab::i("accepts"),
-        };
-        match record.reason(kind) {
-            Some(Reason::Own(text)) => {
-                let claim = own_claim(key, kind);
-                out.add(&claim, rdf_type(), kind.class());
-                out.text(&claim, vocab::k("statement"), Some(text));
-                out.add(&intent, link, claim);
-            }
-            Some(Reason::Shared(claim)) => {
-                match shared_claim(format!("{}.{CLAIM}", slot(kind)), claim) {
-                    Ok(claim) => out.add(&intent, link, claim),
-                    Err(fault) => skipped.push(fault),
-                }
-            }
-            None => {}
-        }
-    }
-    if !record.threat_case_of.is_empty() {
-        if matches!(record.threat, Some(Reason::Own(_))) {
-            let (broader, faults) = shared_claims(THREAT_CASE_OF, &record.threat_case_of);
-            skipped.extend(faults);
-            for threat in broader {
-                out.add(&own_claim(key, ClaimKind::Threat), vocab::k("caseOf"), threat);
-            }
-        } else {
-            let (what, fix) = match &record.threat {
-                Some(Reason::Shared(claim)) => (
-                    "It is for a threat in the record's own words, and this record uses a claim that has a file of its own.",
-                    format!(
-                        "Take it out, and say it with case_of in {}.",
-                        CatalogueFile::Claim(claim.clone()).path()
-                    ),
-                ),
-                _ => (
-                    "There is no threat for it to be about.",
-                    "Add threat = \"TEXT\", or take it out.".into(),
-                ),
-            };
-            skipped.push(Fault::in_field(THREAT_CASE_OF, what, fix));
-        }
-    }
-
-    for (index, relation) in record.relations.iter().enumerate() {
-        let field = |name: &str| Some(format!("relations[{}].{name}", index + 1));
-        let predicate = match relation.kind.as_str() {
-            SPECIALIZES => vocab::i("specializes"),
-            "supersedes" => vocab::i("supersedes"),
-            "serves" => vocab::i("serves"),
-            "related-to" => vocab::skos("related"),
-            other => {
-                skipped.push(Fault {
-                    field: field("type"),
-                    what: format!("'{other}' is not a type of relation."),
-                    fix: format!("Use one of these: {}.", RELATIONS.join(", ")),
-                });
-                continue;
-            }
-        };
-        match intent_iri(&relation.target) {
-            Ok(target) => out.add(&intent, predicate, target),
-            Err(_) => skipped.push(Fault {
-                field: field("target"),
-                what: format!("'{}' is not the key of a record.", relation.target),
-                fix: TARGET.into(),
-            }),
-        }
-    }
-
-    for (index, evidence) in record.evidence.iter().enumerate() {
-        let node = mint(Kind::Evidence, &[key, &(index + 1).to_string()]);
-        evidence_requirement(&mut out, &node, evidence);
-        out.add(&intent, vocab::i("requiresEvidence"), node);
-    }
-
-    for (index, source) in record.sources.iter().enumerate() {
-        let node = mint(Kind::Source, &[key, &(index + 1).to_string()]);
-        out.add(&node, rdf_type(), vocab::i("Source"));
-        out.text(&node, vocab::i("sourceType"), source.kind.as_ref());
-        out.text(&node, vocab::i("sourceRef"), source.reference.as_ref());
-        out.text(&node, vocab::i("sourceSummary"), source.summary.as_ref());
-        if let Some(confidence) = &source.confidence {
-            out.add(&node, vocab::i("sourceConfidence"), confidence.literal());
-        }
-        out.add(&intent, vocab::prov("wasDerivedFrom"), node);
-    }
-
-    for (language, example) in &record.examples {
-        let node = match vocab::mint(Kind::Example, &[key, language]) {
-            Ok(node) => node,
-            Err(error) => {
-                let field = format!("examples.{language}");
-                refused.push(refuse(Some(field), &error, "Rename the table."));
-                continue;
-            }
-        };
-        out.add(&node, rdf_type(), vocab::i("Example"));
-        out.text(&node, vocab::i("exampleLanguage"), Some(language));
-        out.text(&node, vocab::i("exampleGood"), example.good.as_ref());
-        out.text(&node, vocab::i("exampleBad"), example.bad.as_ref());
-        out.add(&intent, vocab::i("hasExample"), node);
-    }
-
-    out.provenance(&graph, path.to_owned());
-
-    Projected {
-        quads: out.quads,
-        refused,
-        skipped,
     }
 }
 
