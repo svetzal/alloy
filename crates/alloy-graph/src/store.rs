@@ -3,22 +3,22 @@
 //!
 //! Nothing here is the source of truth. Dropping the store and building it
 //! again from the same inputs gives the same quads.
+mod homes;
+mod saving;
+
 use crate::{
     catalogue::Texts,
-    catalogue_files::{self, Change, Changes},
     domain::{
-        self, DomainModel, T,
+        self, DomainModel,
         resolve::{self, Candidate, Resolution, Tree},
     },
     edit::Draft,
     env::Environment,
     error::Error,
-    files,
-    projection::{self, AtlasProjection, CatalogueFile, ParseFailure},
+    projection::{self, AtlasProjection, ParseFailure},
     record_homes::RecordHomes,
     repository::{self, RecordFile},
     revision::{self, Revision, Scope},
-    statement::Statement,
     time,
     vocab::{self, Kind},
 };
@@ -31,7 +31,7 @@ use oxigraph::{
 };
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
@@ -122,72 +122,6 @@ struct OpenRepository {
     revision: Option<Revision>,
     fingerprint: Option<String>,
     files: Vec<RecordFile>,
-}
-
-/// The edits of a draft, by what holds what they are about.
-#[derive(Default)]
-struct Homes {
-    catalogue: Changes,
-    codebase_adds: Vec<Statement>,
-    codebase_removes: Vec<Statement>,
-}
-
-/// A file to write, and how it is named to a person.
-struct FileToWrite {
-    shown: String,
-    path: PathBuf,
-    /// `None` when the file is to be removed.
-    text: Option<String>,
-}
-
-/// Everything that a save does, worked out before anything is written.
-struct SavePlan {
-    catalogue: Vec<FileToWrite>,
-    codebase: Option<RecordPlan>,
-}
-
-/// What edits do to the open repository's record files.
-#[derive(Default)]
-struct RecordPlan {
-    /// Statements taken out of a record graph.
-    lost: Vec<Quad>,
-    /// Statements put into one.
-    gained: Vec<Quad>,
-    /// Record files that do not exist yet.
-    new_files: Vec<RecordFile>,
-    /// Every file an edit touches, with the text it comes to.
-    files: Vec<PlannedFile>,
-}
-
-/// A record file that an edit touches.
-struct PlannedFile {
-    stem: String,
-    file: FileToWrite,
-    /// False when the file on disk holds this text already.
-    changes: bool,
-}
-
-fn changed_on_disk(file: &str) -> String {
-    format!(
-        "{file} changed on disk since it was read, so nothing was written. Read it again, then make the change again."
-    )
-}
-
-impl SavePlan {
-    /// The files that change.
-    fn files(&self) -> Written {
-        Written {
-            catalogue: self.catalogue.iter().map(|file| file.shown.clone()).collect(),
-            codebase: self.codebase.iter().flat_map(RecordPlan::changed).collect(),
-        }
-    }
-}
-
-impl RecordPlan {
-    fn changed(&self) -> Vec<String> {
-        let changed = self.files.iter().filter(|planned| planned.changes);
-        changed.map(|planned| planned.file.shown.clone()).collect()
-    }
 }
 
 /// The derived store, and where its files are.
@@ -324,95 +258,25 @@ impl GraphStore {
 
     fn read(inputs: &Inputs, env: Arc<Environment>) -> Result<Self, Error> {
         let store = Store::new().map_err(Error::store)?;
-        for (name, body) in [
-            ("knowledge", KNOWLEDGE_TTL),
-            ("intent", INTENT_TTL),
-            ("observation", OBSERVATION_TTL),
-        ] {
-            let turtle = format!("{}{body}", vocab::ontology_prefix_header());
-            let parser = RdfParser::from_format(RdfFormat::Turtle)
-                .without_named_graphs()
-                .with_default_graph(vocab::ontology_graph());
-            store.load_from_slice(parser, &turtle).map_err(|e| Error::Ontology {
-                name: name.into(),
-                message: e.to_string(),
-            })?;
-        }
+        load_ontology(&store)?;
 
         let atlas = inputs.atlas.as_deref();
         let projection = match atlas {
             Some(atlas) => projection::project_atlas(&*env.files, atlas)?,
             None => AtlasProjection::default(),
         };
-        let provenance = GraphName::from(vocab::provenance_graph());
-        let activity = vocab::import_activity();
-        let rdf_type = vocab::rdf("type");
         let mut quads = projection.quads;
-        let mut record = |subject: &NamedNode, predicate: NamedNode, object: Term| {
-            quads.push(Quad::new(subject.clone(), predicate, object, provenance.clone()));
-        };
-        record(&activity, rdf_type.clone(), vocab::prov("Activity").into());
-        record(
-            &activity,
-            vocab::prov("startedAtTime"),
-            timestamp_literal(env.clock.now()).into(),
-        );
+        let started = env.clock.now();
         let atlas_revision = atlas.and_then(|atlas| env.revisions.revision(atlas, Scope::Whole));
-        if let Some(revision) = &atlas_revision {
-            record(
-                &activity,
-                vocab::revision_property(revision, false),
-                text(revision.commit()).into(),
-            );
-        }
-        let concepts = vocab::concepts_graph();
-        record(&concepts, rdf_type.clone(), vocab::prov("Entity").into());
-        record(&concepts, vocab::prov("wasGeneratedBy"), activity.into());
-
-        let mut repository_failures = vec![];
+        quads.extend(import_provenance(started, atlas_revision.as_ref()));
         let mut repository = None;
-        let mut loaded: Vec<Quad> = vec![];
+        let mut repository_failures = vec![];
         if let Some(root) = &inputs.repository {
-            let records = repository::read(&*env.files, root)?;
-            let reading = vocab::repository_activity();
-            // The records are about the code. Editing them is not a change
-            // to what they describe.
-            let revision = env.revisions.revision(root, CODE);
-            let fingerprint = pending_fingerprint(&env, root, revision.as_ref(), CODE);
-            record(&reading, rdf_type.clone(), vocab::prov("Activity").into());
-            record(
-                &reading,
-                vocab::prov("startedAtTime"),
-                timestamp_literal(env.clock.now()).into(),
-            );
-            if let Some(revision) = &revision {
-                record(
-                    &reading,
-                    vocab::revision_property(revision, false),
-                    text(revision.commit()).into(),
-                );
-            }
-            for file in records.files.iter().filter(|file| file.readable) {
-                let stands = env.revisions.revision(root, Scope::Only(&[&file.relative_path()]));
-                loaded.extend(file_provenance(file, stands.as_ref()));
-            }
-            loaded.extend(records.quads);
-            repository_failures = records.failures;
-            let name = env
-                .files
-                .resolve(root)
-                .unwrap_or_else(|_| root.clone())
-                .file_name()
-                .map_or_else(|| "repository".into(), |name| name.to_string_lossy().into_owned());
-            repository = Some(OpenRepository {
-                root: root.clone(),
-                name,
-                revision,
-                fingerprint,
-                files: records.files,
-            });
+            let read = read_repository(&env, root)?;
+            quads.extend(read.quads);
+            repository = Some(read.open);
+            repository_failures = read.failures;
         }
-        quads.extend(loaded);
         store.extend(quads).map_err(Error::store)?;
 
         let atlas_checks = atlas
@@ -522,325 +386,12 @@ impl GraphStore {
         Ok(self.plan(draft)?.files())
     }
 
-    /// Write the files of a plan, the catalogue first: a decision about a new
-    /// intent is not worth much without the intent.
-    fn write(&self, plan: &SavePlan) -> Result<(), Error> {
-        let mut files: Vec<(String, &FileToWrite)> = plan
-            .catalogue
-            .iter()
-            .map(|file| (format!("{} in the catalogue", file.shown), file))
-            .collect();
-        for file in plan.codebase.iter().flat_map(|records| &records.files) {
-            if file.changes {
-                files.push((format!("{} in the codebase", file.file.shown), &file.file));
-            }
-        }
-        let names = |files: &[(String, &FileToWrite)]| {
-            files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")
-        };
-        for (index, (name, file)) in files.iter().enumerate() {
-            let done = match &file.text {
-                Some(text) => self.env.files.replace(&file.path, text),
-                None => self.env.files.remove(&file.path),
-            };
-            if let Err(why) = done {
-                return Err(Error::Command(if index == 0 {
-                    format!("{name} could not be written, so nothing was saved: {why}.")
-                } else {
-                    format!(
-                        "{name} could not be written: {why}. Written: {}. Not written: {}. Read both again before you change anything else.",
-                        names(&files[..index]),
-                        names(&files[index..])
-                    )
-                }));
-            }
-        }
-        Ok(())
-    }
-
-    /// The file that each graph of the catalogue comes from.
-    fn files_by_graph(&self) -> HashMap<NamedNode, CatalogueFile> {
-        self.texts.keys().map(|file| (file.graph(), file.clone())).collect()
-    }
-
-    /// Sort the edits of a draft by what holds the thing each is about.
-    fn homes(&self, draft: &Draft) -> Result<Homes, Error> {
-        catalogue_files::refuse_packs(draft)?;
-        let files = self.files_by_graph();
-        let ours: HashSet<NamedNode> = self.repository_graphs().into_iter().cloned().collect();
-        let mut homes = Homes::default();
-        // A statement is taken out of every place that makes it.
-        for statement in draft.removes() {
-            let held = self.store.quads_for_pattern(
-                Some((&statement.subject).into()),
-                Some((&statement.predicate).into()),
-                Some((&statement.object).into()),
-                None,
-            );
-            let mut in_codebase = false;
-            for quad in held {
-                let GraphName::NamedNode(graph) = quad.map_err(Error::store)?.graph_name else {
-                    continue;
-                };
-                if let Some(file) = files.get(&graph) {
-                    let change = homes.catalogue.files.entry(file.clone()).or_default();
-                    change.removes.push(statement.clone());
-                } else if ours.contains(&graph) {
-                    in_codebase = true;
-                } else {
-                    return Err(catalogue_files::homeless(statement));
-                }
-            }
-            if in_codebase {
-                homes.codebase_removes.push(statement.clone());
-            }
-        }
-
-        let of_codebase = self.of_codebase(draft);
-        let new_keys = catalogue_files::new_keys(draft);
-        let parts = catalogue_files::new_parts(draft);
-        let replacements = catalogue_files::replacements(draft);
-        let in_record = |subject: &NamedNode| -> Option<CatalogueFile> {
-            self.store
-                .quads_for_pattern(Some(subject.into()), None, None, None)
-                .filter_map(Result::ok)
-                .find_map(|quad| match &quad.graph_name {
-                    // A claim file keeps the old words of the claim of an
-                    // intent, and is not the home of that claim.
-                    GraphName::NamedNode(graph) => files
-                        .get(graph)
-                        .filter(|file| matches!(file, CatalogueFile::Intent { .. }))
-                        .cloned(),
-                    _ => None,
-                })
-                .or_else(|| new_keys.get(subject).map(|key| self.record_homes.file(key)))
-        };
-        // The claim file that a statement belongs in: that of the claim it is
-        // about, or the one that keeps the words it is about.
-        let in_claim_file = |statement: &Statement| -> Option<CatalogueFile> {
-            let kept = [&T.wording_at_merge, &T.reworded_as].contains(&&statement.predicate);
-            let claim = if kept {
-                replacements.get(&statement.subject)?
-            } else {
-                &statement.subject
-            };
-            vocab::shared_claim_key(claim).map(CatalogueFile::Claim)
-        };
-        let mut add = |file: CatalogueFile, statement: &Statement| {
-            let change: &mut Change = homes.catalogue.files.entry(file).or_default();
-            change.adds.push(statement.clone());
-        };
-        for statement in draft.adds() {
-            let subject = &statement.subject;
-            if of_codebase.contains(subject) {
-                homes.codebase_adds.push(statement.clone());
-            } else if let Some(file) = in_claim_file(statement).or_else(|| in_record(subject)) {
-                add(file, statement);
-            } else if let Some(file) = parts.get(subject).into_iter().flatten().find_map(&in_record)
-            {
-                add(file, statement);
-            } else if self.record_graph_of(subject).is_some() {
-                homes.codebase_adds.push(statement.clone());
-            } else if matches!(vocab::split(subject), Some((Kind::Concept, _))) {
-                homes.catalogue.concepts.push(statement.clone());
-            } else {
-                return Err(catalogue_files::homeless(statement));
-            }
-        }
-        // An intent that goes from one claim file to another takes its old
-        // words along. Where they are the same in both, the draft does not
-        // say so.
-        let left = draft.removes().iter().filter(|s| s.predicate == T.replaces);
-        for statement in left {
-            let Term::NamedNode(own) = &statement.object else {
-                continue;
-            };
-            let [Some(old), Some(new)] = [Some(&statement.subject), replacements.get(own)]
-                .map(|claim| vocab::shared_claim_key(claim?).map(CatalogueFile::Claim))
-            else {
-                continue;
-            };
-            for property in [&T.wording_at_merge, &T.reworded_as] {
-                for quad in self.store.quads_for_pattern(
-                    Some(own.into()),
-                    Some(property.into()),
-                    None,
-                    Some(old.graph().as_ref().into()),
-                ) {
-                    let object = quad.map_err(Error::store)?.object;
-                    let kept = Statement::new(own.clone(), property.clone(), object)?;
-                    if !draft.removes().contains(&kept) {
-                        let files = &mut homes.catalogue.files;
-                        files.entry(old.clone()).or_default().removes.push(kept.clone());
-                        files.entry(new.clone()).or_default().adds.push(kept);
-                    }
-                }
-            }
-        }
-        Ok(homes)
-    }
-
-    /// The subjects in a draft that can only be the open codebase's: every
-    /// codebase, observation, measure and finding, everything minted as local
-    /// to a codebase, and an agent that one of those names.
-    fn of_codebase(&self, draft: &Draft) -> HashSet<NamedNode> {
-        let mut ours: HashSet<NamedNode> = draft
-            .adds()
-            .iter()
-            .map(|statement| &statement.subject)
-            .filter(|subject| {
-                vocab::is_local(subject)
-                    || vocab::split(subject).is_some_and(|(kind, _)| {
-                        matches!(
-                            kind,
-                            Kind::Codebase | Kind::Observation | Kind::Measure | Kind::Finding
-                        )
-                    })
-            })
-            .cloned()
-            .collect();
-        let agents: Vec<NamedNode> = draft
-            .adds()
-            .iter()
-            .filter(|statement| ours.contains(&statement.subject))
-            .filter_map(|statement| match &statement.object {
-                Term::NamedNode(node) => Some(node.clone()),
-                _ => None,
-            })
-            .filter(|node| matches!(vocab::split(node), Some((Kind::Agent, _))))
-            .collect();
-        ours.extend(agents);
-        ours
-    }
-
-    /// Work out everything that a save does. Nothing is written.
-    fn plan(&self, draft: &Draft) -> Result<SavePlan, Error> {
-        let homes = self.homes(draft)?;
-        let Changes { files, concepts } = &homes.catalogue;
-        let mut catalogue = vec![];
-        let mut renamed = HashMap::new();
-        if !(files.is_empty() && concepts.is_empty()) {
-            let Some(atlas) = &self.inputs.atlas else {
-                return Err(Error::Command(
-                    "No catalogue is open, so there is nowhere to write this.".into(),
-                ));
-            };
-            if !self.inputs.editable {
-                return Err(Error::Command(
-                    "The catalogue was read from a commit, which cannot be changed. Open its working files to edit it.".into(),
-                ));
-            }
-            let plan =
-                catalogue_files::plan(&*self.env.files, atlas, &self.texts, &homes.catalogue)?;
-            catalogue = self.catalogue_files_to_write(atlas, plan.files)?;
-            renamed = plan.renamed;
-        }
-
-        let (mut adds, removes) = (homes.codebase_adds, homes.codebase_removes);
-        if !renamed.is_empty() {
-            adds = self.with_final_names(draft, adds, &renamed)?;
-        }
-        let codebase = if adds.is_empty() && removes.is_empty() {
-            None
-        } else {
-            Some(self.plan_records(adds, &removes)?)
-        };
-        Ok(SavePlan {
-            catalogue,
-            codebase,
-        })
-    }
-
-    /// Where each planned file of the catalogue goes. A file that holds something
-    /// else than what was read is refused.
-    fn catalogue_files_to_write(
-        &self,
-        atlas: &Path,
-        planned: Vec<catalogue_files::Planned>,
-    ) -> Result<Vec<FileToWrite>, Error> {
-        let mut files = vec![];
-        for planned in planned {
-            let shown = planned.file.path();
-            let path = catalogue_files::path_of(&*self.env.files, atlas, &planned.file)?;
-            let on_disk = files::text_if_there(&*self.env.files, &path)
-                .map_err(|error| Error::io(&path, error))?;
-            let read = self.texts.get(&planned.file).and_then(|text| text.as_ref().ok());
-            if on_disk.as_ref() != read {
-                return Err(Error::Command(if read.is_none() {
-                    format!(
-                        "{shown} is there already, so nothing was written. Read the catalogue again, or choose another name for the file."
-                    )
-                } else {
-                    changed_on_disk(&shown)
-                }));
-            }
-            files.push(FileToWrite {
-                shown,
-                path,
-                text: planned.text,
-            });
-        }
-        Ok(files)
-    }
-
-    /// Edits to the codebase's records with the names that evidence has once
-    /// the catalogue's files are written. What an observation keeps about what
-    /// its intent asks covers those names too.
-    fn with_final_names(
-        &self,
-        draft: &Draft,
-        adds: Vec<Statement>,
-        names: &HashMap<NamedNode, NamedNode>,
-    ) -> Result<Vec<Statement>, Error> {
-        let shown = self.domain()?.with_draft(draft);
-        let after = shown.renamed(names);
-        let asked = |statement: &Statement| {
-            if statement.predicate != T.intent_fingerprint {
-                return None;
-            }
-            let intent = adds.iter().find_map(|s| match &s.object {
-                Term::NamedNode(of) if s.subject == statement.subject && s.predicate == T.of => {
-                    Some(of)
-                }
-                _ => None,
-            })?;
-            let now = shown.intent_fingerprint(intent)?;
-            if statement.object != Term::from(text(&now)) {
-                return None;
-            }
-            after.intent_fingerprint(intent)
-        };
-        Ok(adds
-            .iter()
-            .map(|statement| {
-                let mut renamed = catalogue_files::renamed(statement.clone(), names);
-                if let Some(asked) = asked(statement) {
-                    renamed.object = text(&asked).into();
-                }
-                renamed
-            })
-            .collect())
-    }
-
     /// The graphs of the open repository's record files that could be read.
     fn repository_graphs(&self) -> Vec<&NamedNode> {
         self.repository
             .iter()
             .flat_map(|open| open.files.iter().filter(|file| file.readable).map(|file| &file.graph))
             .collect()
-    }
-
-    /// The record file graph that already holds statements about a subject.
-    fn record_graph_of(&self, subject: &NamedNode) -> Option<NamedNode> {
-        self.repository_graphs()
-            .into_iter()
-            .find(|graph| {
-                self.store
-                    .quads_for_pattern(Some(subject.into()), None, None, Some((*graph).into()))
-                    .next()
-                    .is_some()
-            })
-            .cloned()
     }
 
     /// The codebase the open repository's records describe: the one they
@@ -870,181 +421,6 @@ impl GraphStore {
             Some(codebase) => (codebase, true),
             None => (vocab::instance(Kind::Codebase, &[&open.name]), false),
         })
-    }
-
-    /// Work out what edits do to the repository's record files. A statement
-    /// about a resource goes to the file that already describes the resource,
-    /// or to the file for its kind. Every file is rendered and checked here,
-    /// so nothing is replaced when one of them cannot be, or when one of them
-    /// holds something else than what was read.
-    fn plan_records(
-        &self,
-        mut adds: Vec<Statement>,
-        removes: &[Statement],
-    ) -> Result<RecordPlan, Error> {
-        // The first write also records the codebase itself.
-        if let Some((codebase, false)) = self.codebase()
-            && let Some(open) = &self.repository
-        {
-            let title = vocab::dcterms("title");
-            let named = adds.iter().any(|s| s.subject == codebase && s.predicate == title);
-            let class = Statement::new(codebase.clone(), vocab::rdf("type"), vocab::i("Codebase"))?;
-            if !adds.contains(&class) {
-                adds.push(class);
-            }
-            if !named {
-                adds.push(Statement::new(codebase, title, text(&open.name))?);
-            }
-        }
-        let graphs: Vec<NamedNode> = self.repository_graphs().into_iter().cloned().collect();
-        let Some(open) = &self.repository else {
-            return Err(Error::Command(
-                "No repository is open, so there is nowhere to write this.".into(),
-            ));
-        };
-
-        // What each touched graph loses and gains.
-        let mut lost: Vec<Quad> = vec![];
-        let mut gained: Vec<Quad> = vec![];
-        let mut touched: BTreeSet<NamedNode> = BTreeSet::new();
-        for statement in removes {
-            for graph in &graphs {
-                let quad = Quad::new(
-                    statement.subject.clone(),
-                    statement.predicate.clone(),
-                    statement.object.clone(),
-                    graph.clone(),
-                );
-                if self.store.contains(&quad).map_err(Error::store)? {
-                    touched.insert(graph.clone());
-                    lost.push(quad);
-                }
-            }
-        }
-        let mut new_files: Vec<RecordFile> = vec![];
-        let mut homes: HashMap<NamedNode, NamedNode> = HashMap::new();
-        for statement in adds {
-            let graph = match homes.get(&statement.subject) {
-                Some(graph) => graph.clone(),
-                None => {
-                    let held = graphs.iter().find(|graph| {
-                        self.store
-                            .quads_for_pattern(
-                                Some((&statement.subject).into()),
-                                None,
-                                None,
-                                Some((*graph).into()),
-                            )
-                            .next()
-                            .is_some()
-                    });
-                    let graph = match held {
-                        Some(graph) => graph.clone(),
-                        None => {
-                            let stem = repository::home_file(&statement.subject);
-                            let known =
-                                open.files.iter().chain(&new_files).find(|f| f.stem == stem);
-                            match known {
-                                Some(file) => file.graph.clone(),
-                                None => {
-                                    let file = RecordFile::new(stem);
-                                    let graph = file.graph.clone();
-                                    new_files.push(file);
-                                    graph
-                                }
-                            }
-                        }
-                    };
-                    homes.insert(statement.subject.clone(), graph.clone());
-                    graph
-                }
-            };
-            touched.insert(graph.clone());
-            gained.push(Quad::new(statement.subject, statement.predicate, statement.object, graph));
-        }
-
-        let mut files: Vec<PlannedFile> = vec![];
-        for graph in &touched {
-            let Some(file) = open.files.iter().chain(&new_files).find(|file| file.graph == *graph)
-            else {
-                continue;
-            };
-            if !file.readable {
-                return Err(Error::Command(format!(
-                    "{} could not be read, so it will not be overwritten. Restore it from git first.",
-                    file.relative_path()
-                )));
-            }
-            let mut quads: Vec<Quad> = self
-                .store
-                .quads_for_pattern(None, None, None, Some(graph.into()))
-                .collect::<Result<_, _>>()
-                .map_err(Error::store)?;
-            quads.retain(|quad| !lost.contains(quad));
-            for quad in gained.iter().filter(|quad| repository::in_graph(quad, graph)) {
-                if !quads.contains(quad) {
-                    quads.push(quad.clone());
-                }
-            }
-            let text = repository::render_checked(file, &quads)?;
-            // A file that would come out the same is left alone.
-            let path = repository::path_of(&*self.env.files, &open.root, &file.stem)?;
-            let on_disk = files::text_if_there(&*self.env.files, &path)
-                .map_err(|error| Error::io(&path, error))?;
-            let changes = on_disk.as_deref() != Some(text.as_str());
-            if changes && on_disk != file.text {
-                return Err(Error::Command(changed_on_disk(&file.relative_path())));
-            }
-            files.push(PlannedFile {
-                stem: file.stem.clone(),
-                file: FileToWrite {
-                    shown: file.relative_path(),
-                    path,
-                    text: Some(text),
-                },
-                changes,
-            });
-        }
-        Ok(RecordPlan {
-            lost,
-            gained,
-            new_files,
-            files,
-        })
-    }
-
-    /// Bring the store in line with record files that were written.
-    fn take_in(&mut self, plan: RecordPlan) -> Result<(), Error> {
-        let RecordPlan {
-            lost,
-            gained,
-            new_files,
-            files,
-        } = plan;
-        let Some(open) = &mut self.repository else {
-            return Ok(());
-        };
-        open.files.extend(new_files.iter().cloned());
-        open.files.sort_by(|a, b| a.stem.cmp(&b.stem));
-        for planned in files {
-            if let Some(file) = open.files.iter_mut().find(|file| file.stem == planned.stem) {
-                file.text = planned.file.text;
-            }
-        }
-
-        let mut transaction = self.store.start_transaction().map_err(Error::store)?;
-        for quad in &lost {
-            transaction.remove(quad);
-        }
-        for quad in &gained {
-            transaction.insert(quad);
-        }
-        for file in &new_files {
-            let stands =
-                self.env.revisions.revision(&open.root, Scope::Only(&[&file.relative_path()]));
-            transaction.extend(&file_provenance(file, stands.as_ref()));
-        }
-        transaction.commit().map_err(Error::store)
     }
 
     /// Read from the histories what the read model cannot work out from the
@@ -1351,6 +727,105 @@ impl GraphStore {
         };
         Ok(DomainModel::from_facts(facts, domain::Facts::new(), Arc::new(context)))
     }
+}
+
+/// Put the vocabularies in the store, in the graph of the ontology.
+fn load_ontology(store: &Store) -> Result<(), Error> {
+    for (name, body) in [
+        ("knowledge", KNOWLEDGE_TTL),
+        ("intent", INTENT_TTL),
+        ("observation", OBSERVATION_TTL),
+    ] {
+        let turtle = format!("{}{body}", vocab::ontology_prefix_header());
+        let parser = RdfParser::from_format(RdfFormat::Turtle)
+            .without_named_graphs()
+            .with_default_graph(vocab::ontology_graph());
+        store.load_from_slice(parser, &turtle).map_err(|e| Error::Ontology {
+            name: name.into(),
+            message: e.to_string(),
+        })?;
+    }
+    Ok(())
+}
+
+/// The open repository as it was read.
+struct ReadRepository {
+    open: OpenRepository,
+    /// What its records say, after where they come from.
+    quads: Vec<Quad>,
+    /// The record files that could not be read.
+    failures: Vec<ParseFailure>,
+}
+
+/// Read the records of the open repository, and where its code stands.
+fn read_repository(env: &Environment, root: &Path) -> Result<ReadRepository, Error> {
+    let records = repository::read(&*env.files, root)?;
+    // The records are about the code. Editing them is not a change to what
+    // they describe.
+    let revision = env.revisions.revision(root, CODE);
+    let fingerprint = pending_fingerprint(env, root, revision.as_ref(), CODE);
+    let mut quads =
+        activity_provenance(&vocab::repository_activity(), env.clock.now(), revision.as_ref());
+    for file in records.files.iter().filter(|file| file.readable) {
+        let stands = env.revisions.revision(root, Scope::Only(&[&file.relative_path()]));
+        quads.extend(file_provenance(file, stands.as_ref()));
+    }
+    quads.extend(records.quads);
+    let name = env
+        .files
+        .resolve(root)
+        .unwrap_or_else(|_| root.to_owned())
+        .file_name()
+        .map_or_else(|| "repository".into(), |name| name.to_string_lossy().into_owned());
+    Ok(ReadRepository {
+        open: OpenRepository {
+            root: root.to_owned(),
+            name,
+            revision,
+            fingerprint,
+            files: records.files,
+        },
+        quads,
+        failures: records.failures,
+    })
+}
+
+/// The provenance record of the import of the atlas, and of the categories
+/// that come from all of its records.
+fn import_provenance(started: Timestamp, stands: Option<&Revision>) -> Vec<Quad> {
+    let activity = vocab::import_activity();
+    let provenance = vocab::provenance_graph();
+    let concepts = vocab::concepts_graph();
+    let mut quads = activity_provenance(&activity, started, stands);
+    quads.push(Quad::new(
+        concepts.clone(),
+        vocab::rdf("type"),
+        vocab::prov("Entity"),
+        provenance.clone(),
+    ));
+    quads.push(Quad::new(concepts, vocab::prov("wasGeneratedBy"), activity, provenance));
+    quads
+}
+
+/// The provenance record of one reading of files: when it was, and the
+/// revision that they stood at.
+fn activity_provenance(
+    activity: &NamedNode,
+    started: Timestamp,
+    stands: Option<&Revision>,
+) -> Vec<Quad> {
+    let provenance = vocab::provenance_graph();
+    let quad = |predicate: NamedNode, object: Term| {
+        Quad::new(activity.clone(), predicate, object, provenance.clone())
+    };
+    let mut quads = vec![
+        quad(vocab::rdf("type"), vocab::prov("Activity").into()),
+        quad(vocab::prov("startedAtTime"), timestamp_literal(started).into()),
+    ];
+    if let Some(revision) = stands {
+        quads.push(quad(vocab::revision_property(revision, false), text(revision.commit()).into()));
+    }
+    quads
 }
 
 /// The provenance record of one repository record file.
