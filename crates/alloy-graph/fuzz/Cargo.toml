@@ -41,5 +41,6 @@ all = { level = "warn", priority = -1 }
 panic = "warn"
 todo = "warn"
 too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
 unimplemented = "warn"
 unwrap_used = "warn"
