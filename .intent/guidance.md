@@ -1400,6 +1400,16 @@ Detect and preserve the existing async runtime and require explicit authorizatio
 - How it is judged: Dependency and source diffs introduce no additional async runtime without an explicit approved decision.
 - In the catalogue: `craftsperson/rust/preserve-async-runtime`
 
+### Protect persistent data integrity
+
+Encode durable invariants in the persistence layer and use transactions or atomic operations for changes that must succeed together.
+
+- What goes wrong otherwise: Application-only checks and multi-step writes allow invalid, duplicated, or partially committed state.
+- What it gives: Persistent state remains valid across concurrent writes, retries, partial failures, and multiple application entry points.
+- What it costs: Database constraints and transactions add schema complexity, contention, and storage-specific coupling.
+- How it is judged: Persistence tests exercise conflicting, partial, and retried writes and demonstrate that durable invariants still hold.
+- In the catalogue: `craftsperson/protect-persistent-data-integrity`
+
 ### Use Result for recoverable library failures
 
 Return Result<T, E> for recoverable failures and do not stop the process for them outside tests. Where the code cannot fail, write expect or unreachable with a message that states why, such as "non-empty, checked above".
@@ -1422,7 +1432,6 @@ Send diagnostic messages, which someone reads later to find out what happened, t
 - What it costs: Structured instrumentation adds dependencies, annotations, and decisions about field cardinality and sensitive data.
 - How it is judged: Representative operations produce correlated tracing spans whose identifiers and outcomes are independently queryable fields.
 - How it is judged: Diagnostic messages are trace events, and their data is in named fields. There is no dbg, no print tagged like a log line such as [debug] or DEBUG:, and no message sent through the log crate. A library prints nothing unless a command-line program in the same workspace uses it. Ordinary output, warnings and errors that such a program prints for the person who runs it are fine.
-- Also adopted, and covered by this: Protect persistent data integrity.
 - In the catalogue: `craftsperson/rust/use-structured-tracing`
 
 ## Testing

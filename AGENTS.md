@@ -303,6 +303,7 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 - Manage resource lifetimes explicitly
 - Move data to the task that owns it
 - Preserve the project's async runtime
+- Protect persistent data integrity
 - Use Result for recoverable library failures
 - Use structured tracing for observability
 
