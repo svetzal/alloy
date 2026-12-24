@@ -3,7 +3,7 @@
 //! A run of every check tells in full only what went wrong, counts the rest and
 //! then lists the places that a person has to judge. A run of the intents a
 //! person named tells everything about each.
-use super::{Entry, Group};
+use super::entry::{Entry, Group};
 use crate::{
     checks::ToJudge,
     words::{self, FINDINGS_SHOWN, count, line},
@@ -266,38 +266,10 @@ fn place(location: &Location) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use alloy_graph::domain::{Standing, StandingKind};
+    use super::{super::entry::tests::entry, *};
 
     fn intent(name: &str) -> NamedNode {
         NamedNode::new(format!("urn:test:{name}")).unwrap()
-    }
-
-    fn entry(group: Group, gave_verdict: bool, name: &str) -> Entry {
-        Entry {
-            group,
-            gave_verdict,
-            after: Standing {
-                intent: intent(name),
-                title: format!("The {name} intent"),
-                local: None,
-                kind: StandingKind::NoRecord,
-                stale: false,
-                stance: None,
-                decided_by: None,
-                decided_on: None,
-                decided: None,
-                expectations: vec![],
-                threats: vec![],
-                paths: vec![],
-                costs: vec![],
-                strategy: None,
-                observation: None,
-            },
-            to_judge: vec![],
-            replaces: None,
-            why: None,
-        }
     }
 
     fn several(number: usize, group: Group) -> Vec<Entry> {

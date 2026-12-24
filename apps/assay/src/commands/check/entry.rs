@@ -1,0 +1,171 @@
+//! What a run of the checks comes to: each intent with what was found beside what was
+//! decided, their order, and the exit code. Nothing here reads or writes.
+use crate::checks::{Found, Selection, ToJudge};
+use alloy_graph::{
+    DomainModel,
+    domain::{Decision, Outcome, Standing, check::Verdict},
+};
+use alloy_workbench::key;
+
+/// What was found, put beside what was decided. The first matters most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    AdoptedNotHeld,
+    AdoptedCouldNotTell,
+    AdoptedNotChecked,
+    UndecidedNotHeld,
+    UndecidedCouldNotTell,
+    UndecidedHeld,
+    AdoptedHeld,
+    DoesNotApply,
+    SetAside,
+}
+
+impl Group {
+    /// The group of an intent that was checked.
+    fn of(standing: &Standing, found: Outcome) -> Self {
+        match (standing.stance, found) {
+            (Some(Decision::Declined | Decision::Deferred), _) => Self::SetAside,
+            (_, Outcome::DoesNotApply) => Self::DoesNotApply,
+            (Some(Decision::Adopted), Outcome::NotBorneOut) => Self::AdoptedNotHeld,
+            (Some(Decision::Adopted), Outcome::Undetermined) => Self::AdoptedCouldNotTell,
+            (Some(Decision::Adopted), Outcome::BorneOut) => Self::AdoptedHeld,
+            (None, Outcome::NotBorneOut) => Self::UndecidedNotHeld,
+            (None, Outcome::Undetermined) => Self::UndecidedCouldNotTell,
+            (None, Outcome::BorneOut) => Self::UndecidedHeld,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AdoptedNotHeld => "adopted_not_held",
+            Self::AdoptedCouldNotTell => "adopted_could_not_tell",
+            Self::AdoptedNotChecked => "adopted_not_checked",
+            Self::UndecidedNotHeld => "undecided_not_held",
+            Self::UndecidedCouldNotTell => "undecided_could_not_tell",
+            Self::UndecidedHeld => "undecided_held",
+            Self::AdoptedHeld => "adopted_held",
+            Self::DoesNotApply => "does_not_apply",
+            Self::SetAside => "set_aside",
+        }
+    }
+}
+
+/// One intent in the report.
+pub struct Entry {
+    pub group: Group,
+    /// False when the check could not do its work, so it says nothing.
+    pub gave_verdict: bool,
+    /// How it stands with what was found recorded.
+    pub after: Standing,
+    /// What the check leaves for a person to judge. It is of this run only, and
+    /// is not recorded: the note says it in prose.
+    pub to_judge: Vec<ToJudge>,
+    /// The earlier observation, in a sentence.
+    pub replaces: Option<String>,
+    /// Why nobody looked, when nobody did.
+    pub why: Option<String>,
+}
+
+impl Entry {
+    /// What this intent makes the exit code. A check that found nothing wrong
+    /// and cannot show that the intent is held did its work, so it is no reason
+    /// to fail a build.
+    fn code(&self) -> u8 {
+        match self.group {
+            Group::AdoptedNotHeld => 1,
+            Group::AdoptedCouldNotTell if !self.gave_verdict => 2,
+            _ => 0,
+        }
+    }
+}
+
+/// The exit code of a run. An intent that is not held is known not to be. It decides
+/// before one whose check gave no verdict.
+pub fn exit_code(entries: &[Entry]) -> u8 {
+    [1, 2]
+        .into_iter()
+        .find(|code| entries.iter().any(|entry| entry.code() == *code))
+        .unwrap_or(0)
+}
+
+/// Every intent of a run, the ones that matter most first.
+pub fn entries(
+    before: &DomainModel,
+    after: &DomainModel,
+    found: Vec<Found>,
+    selection: &Selection,
+) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = found
+        .into_iter()
+        .filter_map(|Found { report, to_judge }| {
+            let standing = after.standing(&report.intent)?;
+            Some(Entry {
+                group: Group::of(&standing, report.verdict.outcome()),
+                gave_verdict: !matches!(report.verdict, Verdict::NoVerdict(_)),
+                after: standing,
+                to_judge,
+                replaces: before
+                    .standing(&report.intent)
+                    .and_then(|standing| standing.observation)
+                    .map(|observation| observation.sentence()),
+                why: None,
+            })
+        })
+        .collect();
+    entries.extend(selection.not_checked.iter().filter_map(|(intent, why)| {
+        Some(Entry {
+            group: Group::AdoptedNotChecked,
+            gave_verdict: false,
+            after: after.standing(intent)?,
+            to_judge: vec![],
+            replaces: None,
+            why: Some(why.clone()),
+        })
+    }));
+    entries.sort_by_key(|entry| (entry.group, key(&entry.after.intent)));
+    entries
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use alloy_graph::{domain::StandingKind, model::NamedNode};
+
+    /// An intent of a run, as the tests of its text need it too.
+    pub fn entry(group: Group, gave_verdict: bool, name: &str) -> Entry {
+        Entry {
+            group,
+            gave_verdict,
+            after: Standing {
+                intent: NamedNode::new(format!("urn:test:{name}")).unwrap(),
+                title: format!("The {name} intent"),
+                local: None,
+                kind: StandingKind::NoRecord,
+                stale: false,
+                stance: None,
+                decided_by: None,
+                decided_on: None,
+                decided: None,
+                expectations: vec![],
+                threats: vec![],
+                paths: vec![],
+                costs: vec![],
+                strategy: None,
+                observation: None,
+            },
+            to_judge: vec![],
+            replaces: None,
+            why: None,
+        }
+    }
+
+    #[test]
+    fn an_intent_that_is_not_held_decides_the_exit_code_before_one_with_no_verdict() {
+        let not_held = || entry(Group::AdoptedNotHeld, true, "not-held");
+        let no_verdict = || entry(Group::AdoptedCouldNotTell, false, "no-verdict");
+        assert_eq!(exit_code(&[no_verdict(), not_held()]), 1);
+        assert_eq!(exit_code(&[no_verdict()]), 2);
+        assert_eq!(exit_code(&[entry(Group::UndecidedNotHeld, true, "undecided")]), 0);
+    }
+}

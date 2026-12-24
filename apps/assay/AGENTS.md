@@ -11,7 +11,7 @@ people use it. Keep both true when you change any of them.
 
 - **How an intent stands is not decided here.** `crates/alloy-graph/` decides it.
   `assay` asks the library and prints the answer. `Group` in
-  `src/commands/check.rs` only puts what was found beside what was decided, to
+  `src/commands/check/entry.rs` only puts what was found beside what was decided, to
   order a report.
 - **Records are written only through the library.** What checks found goes
   through `domain::check::draft`, decisions through `domain::commands`, and every

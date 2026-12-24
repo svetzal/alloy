@@ -1,0 +1,5 @@
+# The business rules of Alloy say how an intent stands. A file holds them when it relates
+# at least two of these to each other: what was decided, what was found, how the intent
+# stands, its status, and why it is left out.
+[check."craftsperson/rust/isolate-functional-core-from-effects"]
+business_rule_pattern = '\b(StandingKind|Decision|Outcome|Status|LeftOut)::'
