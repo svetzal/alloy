@@ -16,22 +16,6 @@ Jobs:
 - Turn principles into evidence, not slogans.
 - Keep intent current as the system changes.
 
-## Secondary user: engineering manager / director
-
-The engineering leader wants consistency across projects without imposing a
-single monolithic architecture. They want to see what capabilities teams are
-protecting, where agent work is drifting, and which
-[intent records](../intent-model/engineering-intent-record.md) are actually being validated by
-evidence.
-
-Jobs:
-
-- Understand codebase health through intent satisfaction rather than generic
-  scorecards.
-- See which teams are relying on undocumented engineering lore.
-- Reduce risk from agentic execution.
-- Encourage explicit engineering judgement without turning it into bureaucracy.
-
 ## Secondary user: agent/workflow designer
 
 The agent workflow designer wants to build reusable [Foundry](../ecosystem/alloy-and-foundry.md)
