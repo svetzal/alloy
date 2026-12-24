@@ -178,7 +178,7 @@ fn an_intent_is_adopted_checked_and_recorded_in_real_repositories() {
     assert!(decided.contains("Robin Example"), "{decided}");
 
     let output = world.run(&["check", "--apply", "rust/passes", "fails"]);
-    assert_eq!(output.status.code(), Some(1), "{}", said(&output.stderr));
+    assert_eq!(output.status.code(), Some(0), "{}", said(&output.stderr));
     let written = fs::read_dir(&records).unwrap().map(|file| {
         let path = file.unwrap().path();
         fs::read_to_string(path).unwrap()
@@ -196,7 +196,9 @@ fn an_intent_is_adopted_checked_and_recorded_in_real_repositories() {
     let check = world.catalogue().join("packs/rust/checks/passes.sh");
     fs::copy(world.catalogue().join("checks/fail.sh"), check).unwrap();
     commit(&world.catalogue());
-    let (_, now) = world.json(&["check", "rust/passes"]);
+    let (code, now) = world.json(&["check", "rust/passes"]);
+    // It was held before, so the program fails.
+    assert_eq!(code, Some(1));
     assert_eq!(found(&now, "team/rust/passes"), "not_held");
     let (_, before) = world.json(&["check", "rust/passes", "--catalogue-revision", "HEAD~1"]);
     assert_eq!(found(&before, "team/rust/passes"), "held");

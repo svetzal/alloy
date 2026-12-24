@@ -41,7 +41,8 @@ fn is_counted(entry: &Entry) -> bool {
     match entry.group {
         Group::AdoptedHeld | Group::UndecidedHeld | Group::DoesNotApply => true,
         Group::AdoptedCouldNotTell | Group::UndecidedCouldNotTell => entry.gave_verdict,
-        Group::AdoptedNotHeld
+        Group::AdoptedBroken
+        | Group::AdoptedNotHeld
         | Group::AdoptedNotChecked
         | Group::UndecidedNotHeld
         | Group::SetAside => false,
@@ -50,7 +51,11 @@ fn is_counted(entry: &Entry) -> bool {
 
 fn heading(entry: &Entry) -> &'static str {
     match (entry.group, entry.gave_verdict) {
-        (Group::AdoptedNotHeld, _) => "Adopted, and not held",
+        (Group::AdoptedBroken, _) => "Adopted, and broken now",
+        (Group::AdoptedNotHeld, _) => "Adopted, not held yet",
+        (Group::AdoptedCouldNotTell, false) if entry.held_before => {
+            "Adopted and held before, and the check gave no verdict"
+        }
         (Group::AdoptedCouldNotTell, false) => "Adopted, and the check gave no verdict",
         (Group::AdoptedCouldNotTell, true) => "Adopted, and nothing was found wrong",
         (Group::AdoptedNotChecked, _) => "Adopted, with no check for this codebase: nobody looked",
@@ -64,14 +69,37 @@ fn heading(entry: &Entry) -> &'static str {
     }
 }
 
+/// What the intents under a heading do to a build, and why. It is said of adopted intents
+/// with something wrong, because only those can fail one.
+fn effect(entry: &Entry) -> Option<&'static str> {
+    match entry.group {
+        Group::AdoptedBroken => Some(
+            "Each was held before, or its last recorded check could not tell. This fails the build.",
+        ),
+        Group::AdoptedCouldNotTell if !entry.gave_verdict && entry.held_before => {
+            Some("Nobody knows whether each is still held. This fails the build.")
+        }
+        Group::AdoptedNotHeld => Some(NOT_HELD_BEFORE),
+        Group::AdoptedCouldNotTell if !entry.gave_verdict => Some(NOT_HELD_BEFORE),
+        _ => None,
+    }
+}
+
+const NOT_HELD_BEFORE: &str =
+    "No record says that any of these was held, as it is asked now. This does not fail the build.";
+
 /// The chosen intents under their headings, with everything about each.
 fn in_full(entries: &[Entry], chosen: impl Fn(&Entry) -> bool) -> String {
     let mut entries: Vec<&Entry> = entries.iter().filter(|entry| chosen(entry)).collect();
-    // One with no verdict needs a person sooner than one with no fault.
-    entries.sort_by_key(|entry| (entry.group, is_counted(entry)));
+    // One with no verdict needs a person sooner than one with no fault, and one that
+    // fails the build sooner than one that does not.
+    entries.sort_by_key(|entry| (entry.group, is_counted(entry), entry.code() == 0));
     let mut text = String::new();
     for section in entries.chunk_by(|a, b| heading(a) == heading(b)) {
         text.push_str(&format!("\n{} ({})\n", heading(section[0]), section.len()));
+        if let Some(effect) = effect(section[0]) {
+            text.push_str(&format!("{effect}\n"));
+        }
         for entry in section {
             text.push_str(&one(entry));
         }
@@ -147,7 +175,10 @@ fn adopted(entries: &[Entry]) -> Option<String> {
         !is_counted(entry)
             && matches!(
                 entry.group,
-                Group::AdoptedNotHeld | Group::AdoptedCouldNotTell | Group::AdoptedNotChecked
+                Group::AdoptedBroken
+                    | Group::AdoptedNotHeld
+                    | Group::AdoptedCouldNotTell
+                    | Group::AdoptedNotChecked
             )
     });
     let all = intents(held + no_fault, "adopted", others);
@@ -356,12 +387,14 @@ mod tests {
 
     #[test]
     fn a_problem_comes_first_and_the_count_is_of_the_others() {
-        for (group, gave_verdict, counted, heading, sentence) in [
+        const NOT_YET: &str = "No record says that any of these was held, as it is asked now. This does not fail the build.\n";
+        for (group, gave_verdict, counted, heading, effect, sentence) in [
             (
                 Group::AdoptedNotHeld,
                 true,
                 Group::AdoptedHeld,
-                "Adopted, and not held",
+                "Adopted, not held yet",
+                NOT_YET,
                 "1 other adopted intent is held.",
             ),
             (
@@ -369,6 +402,7 @@ mod tests {
                 false,
                 Group::AdoptedHeld,
                 "Adopted, with no check for this codebase: nobody looked",
+                "",
                 "1 other adopted intent is held.",
             ),
             (
@@ -376,6 +410,7 @@ mod tests {
                 false,
                 Group::AdoptedCouldNotTell,
                 "Adopted, and the check gave no verdict",
+                NOT_YET,
                 "Nothing was found wrong in 1 other adopted intent. A check can look for faults in it but cannot show that it is held.",
             ),
             (
@@ -383,6 +418,7 @@ mod tests {
                 true,
                 Group::UndecidedHeld,
                 "Not decided, and not held",
+                "",
                 "1 other undecided intent is held. To see which, run `assay check --json`.",
             ),
             (
@@ -390,6 +426,7 @@ mod tests {
                 false,
                 Group::UndecidedCouldNotTell,
                 "Not decided, and the check gave no verdict",
+                "",
                 "Nothing was found wrong in 1 other undecided intent, which does not show that it is held. To see which, run `assay check --json`.",
             ),
             // What is wrong with an undecided intent says nothing about the
@@ -399,6 +436,7 @@ mod tests {
                 true,
                 Group::AdoptedHeld,
                 "Not decided, and not held",
+                "",
                 "1 adopted intent is held.",
             ),
         ] {
@@ -407,8 +445,38 @@ mod tests {
                 entry(counted, true, "good"),
             ];
             let bad = format!("{}    {}\n", "  The bad intent\n", key(&intent("bad")));
-            assert_eq!(all(&entries), format!("\n{heading} (1)\n{bad}\n{sentence}\n"));
+            assert_eq!(all(&entries), format!("\n{heading} (1)\n{effect}{bad}\n{sentence}\n"));
         }
+    }
+
+    #[test]
+    fn what_fails_the_build_is_told_before_what_does_not() {
+        let no_verdict = |name| entry(Group::AdoptedCouldNotTell, false, name);
+        let text = all(&[
+            no_verdict("a"),
+            Entry {
+                held_before: true,
+                ..no_verdict("b")
+            },
+            entry(Group::AdoptedNotHeld, true, "c"),
+            entry(Group::AdoptedBroken, true, "d"),
+        ]);
+        let told: Vec<&str> =
+            text.lines().filter(|line| !line.is_empty() && !line.starts_with(' ')).collect();
+        const NOT_YET: &str = "No record says that any of these was held, as it is asked now. This does not fail the build.";
+        assert_eq!(
+            told,
+            [
+                "Adopted, and broken now (1)",
+                "Each was held before, or its last recorded check could not tell. This fails the build.",
+                "Adopted, not held yet (1)",
+                NOT_YET,
+                "Adopted and held before, and the check gave no verdict (1)",
+                "Nobody knows whether each is still held. This fails the build.",
+                "Adopted, and the check gave no verdict (1)",
+                NOT_YET,
+            ]
+        );
     }
 
     #[test]
@@ -500,8 +568,10 @@ mod tests {
             &[],
             true,
         );
-        let headings: Vec<&str> =
-            text.lines().filter(|line| !line.is_empty() && !line.starts_with(' ')).collect();
+        let headings: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.starts_with(' ') && line.ends_with(')'))
+            .collect();
         assert_eq!(
             headings,
             [

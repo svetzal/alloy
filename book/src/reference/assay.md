@@ -57,16 +57,32 @@ These options work with every command:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | No adopted intent was found not held, and each check of one gave a verdict |
-| 1 | An adopted intent is not held |
-| 2 | The check of an adopted intent gave no verdict, or the command failed |
+| 0 | Nothing that the codebase adopted got worse |
+| 1 | An adopted intent is broken: it is not held, and it was held before or the last recorded check could not tell |
+| 2 | The check of an adopted intent that was held before gave no verdict, or the command failed |
+
+What was held before, and what the last check found, is read from the records in `.intent/`,
+of the intent as it is asked now. These do not change the code, and the report names them:
+
+- An adopted intent that is not held, when no record says that it ever was.
+- An adopted intent whose check gave no verdict, when no record says that it was held.
+- An adopted intent that asks something else than when it was last checked.
+
+So a new project can adopt every intent and still have a build that passes. An intent
+starts to count when `assay check --apply` records that it is held, or that its check could
+not tell, and the records are committed.
+
+An intent that was held stays broken until a check finds it held again or finds no fault.
+Recording that it is not held does not end that. It is different for a check that only
+looks for faults, which never says "held". A fault that it newly finds gives 1 until somebody
+records it with `--apply`. After that the code is 0, because no record says that the intent was
+ever held.
 
 A check that found nothing wrong, and cannot show that the intent is held, gave
 a verdict, so the code is 0. The report says how many intents are held, and the JSON
 says which.
 
-When one adopted intent is not held and the check of another gave no verdict,
-the code is 1. An intent that the codebase has not adopted never changes the
+When one adopted intent gives 1 and another gives 2, the code is 1. An intent that the codebase has not adopted never changes the
 code. `validate` has [its own codes](../guide/editing-a-catalogue.md#exit-codes-of-validate). Every other command
 ends with 0, or with 2 when it fails.
 
@@ -138,7 +154,7 @@ Each intent has:
 | Field | Holds |
 | --- | --- |
 | `key`, `title` | Its name |
-| `group` | `adopted_not_held`, `adopted_could_not_tell`, `adopted_not_checked`, `undecided_not_held`, `undecided_could_not_tell`, `undecided_held`, `adopted_held`, `does_not_apply` or `set_aside` |
+| `group` | `adopted_not_held` (broken or not held yet), `adopted_could_not_tell`, `adopted_not_checked`, `undecided_not_held`, `undecided_could_not_tell`, `undecided_held`, `adopted_held`, `does_not_apply` or `set_aside` |
 | `standing`, `sentence` | How it stands, in a word and in a sentence |
 | `needs_recheck` | True when it rests on older check code. Never true when a person said that the intent does not apply |
 | `decision` | `choice`, `by` and `on`, or `null` |

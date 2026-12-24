@@ -172,12 +172,17 @@ apply, and what is retired: deprecated, contradicted or superseded, and not adop
 here. An intent that you name is always checked.
 
 Exit codes:
-  0  no adopted intent was found not held, and each check of one gave a verdict
-  1  an adopted intent is not held
-  2  the check of an adopted intent gave no verdict, or the run itself failed
+  0  nothing that was adopted got worse
+  1  an adopted intent is broken: it is not held, and it was held before or the
+     last recorded check could not tell
+  2  the check of an adopted intent that was held before gave no verdict, or the
+     run itself failed
+An adopted intent that no record shows as held is reported, and the exit code
+stays 0. So a new project can adopt everything before its code holds it. What was
+held before is read from the records, so record what the checks find with --apply.
 A check that finds nothing wrong, and cannot show that the intent is held, gave
 a verdict. The report says that nothing was found wrong, never that the intent is
-held, and the exit code stays 0.
+held.
 An intent that this codebase has not adopted never changes the exit code."
 )]
 pub struct CheckArgs {

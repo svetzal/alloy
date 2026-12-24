@@ -158,7 +158,7 @@ cargo run --quiet -p assay -- check
   the reason beside each exception.
 - The 90% is a floor that shows when a change comes without tests. It is not a goal.
 - The last one runs this repository's own `assay` on its code, and fails when an adopted
-  intent is not held. It needs `ALLOY_CATALOGUE_DIR` (see
+  intent that was held is broken now. It needs `ALLOY_CATALOGUE_DIR` (see
   `book/src/getting-started/installation.md`).
 
 `.github/workflows/ci.yml` runs all but the last on every push and PR to `main`. It also

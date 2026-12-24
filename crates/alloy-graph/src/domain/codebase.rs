@@ -774,6 +774,55 @@ impl Standing {
         }
     }
 
+    /// True when the latest look did not find the intent held, and one before it
+    /// did, of the intent as it is asked now.
+    ///
+    /// ```
+    /// # use alloy_graph::domain::Standing;
+    /// # fn example(standing: &Standing) {
+    /// // It stays so through every look that comes after, until one finds it held.
+    /// if standing.held_before() {
+    ///     println!("{} was held here once", standing.title);
+    /// }
+    /// # }
+    /// ```
+    pub fn held_before(&self) -> bool {
+        self.observation
+            .as_ref()
+            .is_some_and(|latest| latest.held_before && !latest.intent_changed)
+    }
+
+    /// True when the intent is found not held, and that is news since `earlier`, which
+    /// is how it stood when that was not recorded yet.
+    ///
+    /// It is news when the intent was held before. It is also news when the earlier look
+    /// could not tell: a check that only looks for faults never finds an intent held, so
+    /// "could not tell" is the best that is recorded of one, and a fault is a break. An
+    /// intent that changed after the earlier look was not looked at as it is asked now,
+    /// so a fault in it is no break.
+    ///
+    /// ```
+    /// # use alloy_graph::{DomainModel, domain::Standing, model::NamedNode};
+    /// # fn example(before: &DomainModel, after: &DomainModel, intent: &NamedNode) {
+    /// // `after` has what the checks found just now, and `before` does not.
+    /// let broken = after
+    ///     .standing(intent)
+    ///     .is_some_and(|now| now.broken_since(before.standing(intent).as_ref()));
+    /// if broken {
+    ///     println!("Somebody broke this.");
+    /// }
+    /// # }
+    /// ```
+    pub fn broken_since(&self, earlier: Option<&Self>) -> bool {
+        match self.kind {
+            StandingKind::NotHeld { drifted: true } => true,
+            StandingKind::NotHeld { drifted: false } => {
+                earlier.is_some_and(|earlier| earlier.kind == StandingKind::Undetermined)
+            }
+            _ => false,
+        }
+    }
+
     /// What was recorded here that makes a run of every check leave the intent
     /// out, when something does. What a tool found is never a reason: the code a
     /// check had nothing to say about can change, so the check runs again.

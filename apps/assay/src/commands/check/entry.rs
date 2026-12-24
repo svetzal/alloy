@@ -10,6 +10,9 @@ use alloy_workbench::key;
 /// What was found, put beside what was decided. The first matters most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
+    /// Not held, and that is new since the latest record.
+    AdoptedBroken,
+    /// Not held, and no record says that it ever was.
     AdoptedNotHeld,
     AdoptedCouldNotTell,
     AdoptedNotChecked,
@@ -22,11 +25,14 @@ pub enum Group {
 }
 
 impl Group {
-    /// The group of an intent that was checked.
-    fn of(standing: &Standing, found: Outcome) -> Self {
+    /// The group of an intent that was checked. `before` is how it stood until then.
+    fn of(standing: &Standing, before: Option<&Standing>, found: Outcome) -> Self {
         match (standing.stance, found) {
             (Some(Decision::Declined | Decision::Deferred), _) => Self::SetAside,
             (_, Outcome::DoesNotApply) => Self::DoesNotApply,
+            (Some(Decision::Adopted), Outcome::NotBorneOut) if standing.broken_since(before) => {
+                Self::AdoptedBroken
+            }
             (Some(Decision::Adopted), Outcome::NotBorneOut) => Self::AdoptedNotHeld,
             (Some(Decision::Adopted), Outcome::Undetermined) => Self::AdoptedCouldNotTell,
             (Some(Decision::Adopted), Outcome::BorneOut) => Self::AdoptedHeld,
@@ -36,10 +42,11 @@ impl Group {
         }
     }
 
-    /// The name of the group in the JSON output.
+    /// The name of the group in the JSON output. What is broken and what is not held yet
+    /// have one name, because other tools rely on it.
     pub fn name(self) -> &'static str {
         match self {
-            Self::AdoptedNotHeld => "adopted_not_held",
+            Self::AdoptedBroken | Self::AdoptedNotHeld => "adopted_not_held",
             Self::AdoptedCouldNotTell => "adopted_could_not_tell",
             Self::AdoptedNotChecked => "adopted_not_checked",
             Self::UndecidedNotHeld => "undecided_not_held",
@@ -57,6 +64,9 @@ pub struct Entry {
     pub group: Group,
     /// False when the check could not do its work, so it says nothing.
     pub gave_verdict: bool,
+    /// True when the intent was held before, as it is asked now, and was not found held
+    /// by this run.
+    pub held_before: bool,
     /// How it stands with what was found recorded.
     pub after: Standing,
     /// What the check leaves for a person to judge. It is of this run only, and
@@ -69,19 +79,20 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// What this intent makes the exit code. A check that found nothing wrong
-    /// and cannot show that the intent is held did its work, so it is no reason
-    /// to fail a build.
-    fn code(&self) -> u8 {
+    /// What this intent makes the exit code. Only a change for the worse fails a build,
+    /// so that a project that adopts intents before it holds them does not start with a
+    /// red one. A check that found nothing wrong and cannot show that the intent is held
+    /// did its work, so it is no reason either.
+    pub fn code(&self) -> u8 {
         match self.group {
-            Group::AdoptedNotHeld => 1,
-            Group::AdoptedCouldNotTell if !self.gave_verdict => 2,
+            Group::AdoptedBroken => 1,
+            Group::AdoptedCouldNotTell if !self.gave_verdict && self.held_before => 2,
             _ => 0,
         }
     }
 }
 
-/// The exit code of a run. An intent that is not held is known not to be. It decides
+/// The exit code of a run. An intent that is broken is known not to be held. It decides
 /// before one whose check gave no verdict.
 pub fn exit_code(entries: &[Entry]) -> u8 {
     [1, 2]
@@ -101,13 +112,14 @@ pub fn entries(
         .into_iter()
         .filter_map(|Found { report, to_judge }| {
             let standing = after.standing(&report.intent)?;
+            let earlier = before.standing(&report.intent);
             Some(Entry {
-                group: Group::of(&standing, report.verdict.outcome()),
+                group: Group::of(&standing, earlier.as_ref(), report.verdict.outcome()),
                 gave_verdict: !matches!(report.verdict, Verdict::NoVerdict(_)),
+                held_before: standing.held_before(),
                 after: standing,
                 to_judge,
-                replaces: before
-                    .standing(&report.intent)
+                replaces: earlier
                     .and_then(|standing| standing.observation)
                     .map(|observation| observation.sentence()),
                 why: None,
@@ -118,6 +130,7 @@ pub fn entries(
         Some(Entry {
             group: Group::AdoptedNotChecked,
             gave_verdict: false,
+            held_before: false,
             after: after.standing(intent)?,
             to_judge: vec![],
             replaces: None,
@@ -138,6 +151,7 @@ pub mod tests {
         Entry {
             group,
             gave_verdict,
+            held_before: false,
             after: Standing {
                 intent: NamedNode::new(format!("urn:test:{name}")).unwrap(),
                 title: format!("The {name} intent"),
@@ -162,11 +176,20 @@ pub mod tests {
     }
 
     #[test]
-    fn an_intent_that_is_not_held_decides_the_exit_code_before_one_with_no_verdict() {
-        let not_held = || entry(Group::AdoptedNotHeld, true, "not-held");
-        let no_verdict = || entry(Group::AdoptedCouldNotTell, false, "no-verdict");
-        assert_eq!(exit_code(&[no_verdict(), not_held()]), 1);
-        assert_eq!(exit_code(&[no_verdict()]), 2);
-        assert_eq!(exit_code(&[entry(Group::UndecidedNotHeld, true, "undecided")]), 0);
+    fn an_intent_that_is_broken_decides_the_exit_code_before_one_with_no_verdict() {
+        let broken = || entry(Group::AdoptedBroken, true, "broken");
+        let lost = || Entry {
+            held_before: true,
+            ..entry(Group::AdoptedCouldNotTell, false, "lost")
+        };
+        assert_eq!(exit_code(&[lost(), broken()]), 1);
+        assert_eq!(exit_code(&[lost()]), 2);
+        for (group, gave_verdict) in [
+            (Group::AdoptedNotHeld, true),
+            (Group::AdoptedCouldNotTell, false),
+            (Group::UndecidedNotHeld, true),
+        ] {
+            assert_eq!(exit_code(&[entry(group, gave_verdict, "other")]), 0, "{group:?}");
+        }
     }
 }

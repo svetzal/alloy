@@ -15,7 +15,17 @@ Check out the catalogue beside the code, and let the exit code decide:
 
 To use the same catalogue each time, give the second checkout a `ref`.
 
-[The exit codes](../reference/assay.md#exit-codes) say what stops the build.
+The build stops for what got worse: an adopted intent that was held before and is broken
+now. It does not stop for an intent that the code does not hold yet, so you can adopt
+intents on the first day and add this step at once. The report lists them as "Adopted, not
+held yet".
+
+What was held before is in the records. When the code holds more intents than before, run
+`assay check --apply` and commit `.intent/`. From then on, the build guards those too. Before you
+record a run, read what it says is broken. When a check only looks for faults, a new fault
+stops the build only until it is recorded.
+
+[The exit codes](../reference/assay.md#exit-codes) say exactly what stops the build.
 
 ## Check the guidance
 

@@ -31,8 +31,10 @@ people use it. Keep both true when you change any of them.
 - **A check is a program of the catalogue, or rules of a linter.** The library says
   which. `src/lint.rs` answers the second kind from the settings of the codebase. It
   never runs a linter and never builds the code.
-- **The exit code is decided here**, from the verdicts of the run. A check that
-  found no fault gave a verdict. One that failed did not. The records hold both
+- **The exit code is decided here**, in `src/commands/check/entry.rs`, from the verdicts
+  of the run and from what the library says was held before (`Standing::broken_since` and
+  `Standing::held_before`). Only a change for the worse fails a build. The rule and its
+  limit are in `book/src/design/standings.md`. A check that found no fault gave a verdict. One that failed did not. The records hold both
   as "could not tell", so only the run itself can tell them apart.
 
 ## Layout

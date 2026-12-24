@@ -220,12 +220,13 @@ fn a_run_shows_first_what_was_adopted_and_is_not_held() {
         ]
     );
     assert_eq!(groups(&report, "not_checked"), ["team/unchecked: adopted_not_checked"]);
-    assert_eq!((code, &report["exit_code"]), (1, &1.into()));
+    // Nothing here was held before.
+    assert_eq!((code, &report["exit_code"]), (0, &0.into()));
     assert_eq!((&report["report"], &report["version"]), (&"check".into(), &1.into()));
 
     let text = world.run(&["check"]).out;
     let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("no {words} in {text}"));
-    assert!(at("Adopted, and not held (1)") < at("Adopted, and the check gave no verdict (1)"));
+    assert!(at("Adopted, not held yet (1)") < at("Adopted, and the check gave no verdict (1)"));
     assert!(
         at("nobody looked (1)\n  Have no check")
             < at("Not decided, and the check gave no verdict (2)")
@@ -242,25 +243,148 @@ fn a_run_shows_first_what_was_adopted_and_is_not_held() {
     assert!(text.contains("src/main.rs:3  print macro: println"));
 }
 
+/// Runs of the check of one adopted intent, each with what it found, and the exit code of
+/// the last. The others are recorded.
+fn code_of_the_last(found: &[&Ending]) -> (u8, Value, String) {
+    let world = World::described();
+    world.teach_check("watched", HELD);
+    world.ok(&["adopt", "watched", "--apply"]);
+    let finds = |ending: &Ending| {
+        let ending = ending.clone();
+        world.desk.programs.put("checks/watched.sh", move |_| ending.clone());
+    };
+    let (last, recorded) = found.split_last().unwrap();
+    for ending in recorded {
+        finds(ending);
+        world.run(&["check", "watched", "--apply"]);
+    }
+    finds(last);
+    let text = world.run(&["check"]).out;
+    let (code, report) = world.json(&["check"]);
+    assert_eq!(report["exit_code"], code);
+    (code, entry(&report, "team/rust/watched").clone(), text)
+}
+
+const BROKEN: &str = "\nAdopted, and broken now (1)\nEach was held before, or its last recorded check could not tell. This fails the build.\n  The team/rust/watched intent\n";
+const NOT_YET: &str = "\nAdopted, not held yet (1)\nNo record says that any of these was held, as it is asked now. This does not fail the build.\n  The team/rust/watched intent\n";
+const LOST: &str = "\nAdopted and held before, and the check gave no verdict (1)\nNobody knows whether each is still held. This fails the build.\n  The team/rust/watched intent\n";
+
+#[test]
+fn a_fault_fails_the_run_only_when_it_is_new_to_the_records() {
+    let [held, no_fault, fault, never] =
+        [HELD, NO_FAULT, NOT_HELD, r#"{"applicable": false}"#].map(printed);
+    let crash = exited(1, "", "KeyError\n");
+    for (recorded, code) in [
+        (&[][..], 0),
+        (&[&held], 1),
+        // It stays broken however often that is recorded.
+        (&[&held, &fault], 1),
+        (&[&held, &fault, &fault], 1),
+        // That it was held is not forgotten when a later check could not tell.
+        (&[&held, &no_fault], 1),
+        (&[&held, &crash, &fault], 1),
+        (&[&held, &never], 1),
+        (&[&fault], 0),
+        (&[&fault, &fault], 0),
+        (&[&never], 0),
+        // A check that only looks for faults never says "held", so a new fault counts.
+        (&[&no_fault], 1),
+        (&[&crash], 1),
+        // It stops counting when somebody records it.
+        (&[&no_fault, &fault], 0),
+    ] {
+        let (found, entry, text) = code_of_the_last(&[recorded, &[&fault]].concat());
+        assert_eq!(found, code, "{recorded:?}");
+        assert_eq!(entry["group"], "adopted_not_held", "{recorded:?}");
+        assert!(text.contains(if code == 1 { BROKEN } else { NOT_YET }), "{recorded:?}: {text}");
+        let was_held = recorded.contains(&&held);
+        let standing = if was_held { "drifted" } else { "not_held" };
+        assert_eq!(entry["standing"], standing, "{recorded:?}");
+    }
+}
+
+#[test]
+fn a_check_with_no_verdict_fails_the_run_only_when_the_intent_was_held_before() {
+    let [held, no_fault, fault] = [HELD, NO_FAULT, NOT_HELD].map(printed);
+    let crash = exited(1, "", "KeyError\n");
+    for (recorded, code) in [
+        (&[][..], 0),
+        (&[&held], 2),
+        (&[&held, &crash], 2),
+        (&[&held, &fault], 2),
+        (&[&no_fault], 0),
+        (&[&crash], 0),
+        (&[&fault], 0),
+    ] {
+        let (found, entry, text) = code_of_the_last(&[recorded, &[&crash]].concat());
+        assert_eq!(found, code, "{recorded:?}");
+        assert_eq!(entry["group"], "adopted_could_not_tell", "{recorded:?}");
+        assert_eq!(text.contains(LOST), code == 2, "{recorded:?}: {text}");
+        assert_eq!(
+            text.contains("\nAdopted, and the check gave no verdict (1)\nNo record says that any of these was held, as it is asked now. This does not fail the build.\n"),
+            code == 0,
+            "{recorded:?}: {text}"
+        );
+    }
+    // A verdict that nothing is wrong is a verdict.
+    assert_eq!(code_of_the_last(&[&held, &no_fault]).0, 0);
+}
+
+#[test]
+fn an_intent_that_asks_something_else_now_was_not_held_before() {
+    let crash = exited(1, "", "KeyError\n");
+    for recorded in [HELD, NO_FAULT] {
+        let world = World::described();
+        world.teach_check("watched", recorded);
+        world.ok(&["adopt", "watched", "--apply"]);
+        world.ok(&["check", "watched", "--apply"]);
+        let file = in_catalogue("intents/team/rust/watched.toml");
+        let text = world.desk.text(&file);
+        world.desk.put(file, format!("strategy = \"Do more.\"\n{text}"));
+        world.commit_catalogue();
+        for ending in [printed(NOT_HELD), crash.clone()] {
+            world.desk.programs.put("checks/watched.sh", move |_| ending.clone());
+            assert_eq!(world.run(&["check", "watched"]).code, 0, "{recorded}");
+        }
+    }
+}
+
+#[test]
+fn a_new_project_that_adopts_everything_does_not_fail_its_first_run() {
+    let world = World::described();
+    world.ok(&["adopt", "--all", "--apply"]);
+    let text = world.ok(&["check"]);
+    assert!(text.contains("\nAdopted, not held yet (1)\n"), "{text}");
+    assert!(text.contains("\nAdopted, and the check gave no verdict (3)\n"), "{text}");
+    world.ok(&["check", "--apply"]);
+}
+
 #[test]
 fn only_what_the_codebase_adopted_decides_the_exit_code() {
+    let crash = exited(1, "", "KeyError\n");
     for (adopted, code) in [
         (&[][..], 0),
-        (&["rust/passes", "never-applies", "unchecked"], 0),
-        (&["fails"], 1),
-        (&["crashes"], 2),
-        (&["prints-garbage", "rust/passes"], 2),
+        (&["broken"], 1),
+        (&["lost"], 2),
         // That one is not held is known, whatever could not be told.
-        (&["crashes", "fails"], 1),
+        (&["lost", "broken"], 1),
     ] {
-        let world = if adopted.is_empty() {
-            World::described()
-        } else {
-            World::adopting(adopted)
-        };
+        let world = World::described();
+        world.teach_check("broken", HELD);
+        world.teach_check("lost", HELD);
+        world.ok(&["check", "--apply"]);
+        if !adopted.is_empty() {
+            world.ok(&[&["adopt", "--apply"], adopted].concat());
+        }
+        world.desk.programs.put("checks/broken.sh", |_| printed(NOT_HELD));
+        let crash = crash.clone();
+        world.desk.programs.put("checks/lost.sh", move |_| crash.clone());
         assert_eq!(world.run(&["check"]).code, code, "{adopted:?}");
     }
 }
+
+/// The answer of a check that found a fault.
+const NOT_HELD: &str = r#"{"applicable": true, "followed": false, "evidence": ["It prints"]}"#;
 
 /// The answer of a check that found nothing wrong and cannot show more.
 const NO_FAULT: &str = r#"{"applicable": true, "followed": null, "signals": {"files_read": 12}, "evidence": ["No print macro is used, and that does not show tracing"], "locations": []}"#;
@@ -302,10 +426,9 @@ fn a_check_that_finds_no_fault_could_not_tell_and_does_not_fail_the_run() {
         "{text}"
     );
 
-    // A check that gave no verdict still decides the exit code.
+    // A check that gave no verdict is told apart.
     world.ok(&["adopt", "crashes", "--apply"]);
-    let (code, report) = world.json(&["check"]);
-    assert_eq!(code, 2);
+    let (_, report) = world.json(&["check"]);
     assert_eq!(entry(&report, "team/rust/crashes")["gave_verdict"], false);
     let text = world.run(&["check"]).out;
     assert!(text.contains("    No verdict. KeyError: no pattern"), "{text}");
@@ -374,8 +497,7 @@ fn a_null_verdict_that_does_not_say_why_is_no_verdict() {
     let world = World::described();
     world.teach_check("silent", r#"{"applicable": true, "followed": null, "evidence": []}"#);
     world.ok(&["adopt", "silent", "--apply"]);
-    let (code, report) = world.json(&["check", "silent"]);
-    assert_eq!(code, 2);
+    let (_, report) = world.json(&["check", "silent"]);
     assert_eq!(entry(&report, "team/rust/silent")["gave_verdict"], false);
     assert_eq!(
         note(&report, "team/rust/silent"),
@@ -689,11 +811,11 @@ fn recording_the_same_run_twice_changes_only_the_time() {
             .map(|l| format!("{l}\n"))
             .collect()
     };
-    assert_eq!(world.run(&["check", "--apply"]).code, 1);
+    world.ok(&["check", "--apply"]);
     let first = world.records();
     let later = "2026-12-05T08:00:00Z".parse().unwrap();
     world.computer().set_time(later);
-    assert_eq!(world.run(&["check", "--apply"]).code, 1);
+    world.ok(&["check", "--apply"]);
     let second = world.records();
     assert_eq!(without_times(&second), without_times(&first));
     assert!(first.contains("observedAt") && !first.contains("2026-12-05T08:00:00Z"));
@@ -1213,7 +1335,7 @@ fn rules_of_a_linter_are_looked_for_in_the_settings_and_recorded_like_any_check(
     world.write("Cargo.toml", "[package]\n[lints.clippy]\nunwrap_used = \"allow\"\n");
     let (code, report) = world.json(&["check", "lint", "--apply"]);
     let lint = entry(&report, "team/rust/lint");
-    assert_eq!((code, &lint["group"]), (1, &"adopted_not_held".into()));
+    assert_eq!((code, &lint["group"]), (0, &"adopted_not_held".into()));
     assert_eq!(
         lint["observation"]["note"],
         "Cargo.toml switches off unwrap_used with \"allow\". Change that to \"warn\" or \"deny\". Cargo.toml does not set panic. Add panic = \"warn\" under [lints.clippy]."

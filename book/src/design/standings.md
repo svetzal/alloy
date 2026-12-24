@@ -55,6 +55,19 @@ check that can no longer be trusted. The rules are the same in every front end, 
 - `o:heldBefore` carries over only from an observation of the intent as it is
   asked now (`DomainModel::held_as_asked`). A check that fails after the intent
   changed is "not held", not "drifted".
+- Stacey Vetzal decided on 2026-12-24 that `assay check` fails only on what got worse, so
+  that a new project that adopts everything does not start with a red build. An adopted
+  intent that is not held fails it when it is broken (`Standing::broken_since`): it was held
+  before, as it is asked now, or the observation recorded before this run was "could not
+  tell" for the intent as it is asked now. A check that gave no verdict fails it only when the
+  intent was held before (`Standing::held_before`). Everything else that is wrong is reported
+  and does not fail it. The exit codes are in [the reference](../reference/assay.md#exit-codes).
+- "Could not tell" counts there because a check that only looks for faults never records
+  "held", so a fault that it newly finds is a break. This has a known limit. When somebody
+  records the fault with `--apply`, the observation says "not held" and nothing says that it was
+  ever better, so the next run does not fail. An intent that was recorded as held has no such
+  limit: `o:heldBefore` carries over from each observation to the next, also through "could not
+  tell".
 - The reasons not to rely on a check are the variants of `domain::Doubt`. A
   check read from a catalogue with uncommitted changes is in doubt until one
   later commit is known to be what was read.

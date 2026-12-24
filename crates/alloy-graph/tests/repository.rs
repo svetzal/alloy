@@ -629,6 +629,40 @@ fn a_tools_word_that_an_intent_does_not_apply_needs_attention_once_the_check_cod
     }
 }
 
+#[test]
+fn an_intent_is_broken_only_when_that_is_news_since_the_earlier_look() {
+    let looked = |found: &str| {
+        World::records(&format!(
+            "observation:a a o:Observation ; o:of intent:craftsperson.isolate-functional-core ;
+               o:inCodebase codebase:sample ; o:method o:toolRun ; o:found {found} ."
+        ))
+        .standing(&general())
+    };
+    const FAULT: &str = "o:notBorneOut";
+    const DRIFTED: &str = "o:notBorneOut ; o:heldBefore true";
+    const OTHER_INTENT: &str = "o:intentFingerprint 'sha256:0'";
+    for (earlier, now, broken) in [
+        ("o:borneOut", DRIFTED, true),
+        (DRIFTED, DRIFTED, true),
+        ("o:undetermined", FAULT, true),
+        (FAULT, FAULT, false),
+        ("o:doesNotApply", FAULT, false),
+        // It could not tell of an intent that asked something else.
+        (&format!("o:undetermined ; {OTHER_INTENT}"), FAULT, false),
+        ("o:undetermined", "o:undetermined ; o:heldBefore true", false),
+        ("o:undetermined", "o:borneOut", false),
+    ] {
+        let earlier_look = looked(earlier);
+        assert_eq!(looked(now).broken_since(Some(&earlier_look)), broken, "{earlier}, then {now}");
+    }
+    assert!(!looked(FAULT).broken_since(None));
+
+    assert!(looked(DRIFTED).held_before());
+    assert!(looked("o:undetermined ; o:heldBefore true").held_before());
+    assert!(!looked(FAULT).held_before());
+    assert!(!looked(&format!("{DRIFTED} ; {OTHER_INTENT}")).held_before());
+}
+
 /// An adopted intent with one check that found it held, the check stating
 /// the given pointers.
 fn checked(pointers: &str) -> String {

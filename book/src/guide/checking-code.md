@@ -16,11 +16,15 @@ the codebase has not adopted it. An intent you name is always checked.
 
 The report starts with what matters most, each with its details:
 
-1. What was adopted and is not held.
-2. What was adopted and whose check gave no verdict.
-3. What was adopted and has no check for this codebase. Nobody looked at those, and
+1. What was adopted and is broken now: it is not held, and it was held before or the last
+   recorded check could not tell. This fails a build.
+2. What was adopted and is not held yet. No record says that it was ever held, so it does not
+   fail a build.
+3. What was adopted and whose check gave no verdict. This fails a build only when the
+   intent was held before, and the report lists those first.
+4. What was adopted and has no check for this codebase. Nobody looked at those, and
    the report says so.
-4. What is not decided and is not held, and then what is not decided and whose check
+5. What is not decided and is not held, and then what is not decided and whose check
    gave no verdict.
 
 The other intents are only counted. Then come the places that a person has to judge:
@@ -57,7 +61,7 @@ which it is:
   the check saw. Its measures are kept.
 - The check gave no verdict: it failed, ran out of time, needs a setting, or
   printed something that is not an answer. The report says "No verdict" and the
-  reason. Only this one changes the exit code.
+  reason. Only this one can change the exit code, and only when the intent was held before.
 
 The records keep both in the same way, so `assay status` shows both under "Needs
 attention". The places to judge are not recorded. They belong to the run, and the note
@@ -66,7 +70,9 @@ says the same in words.
 Full paths on your computer are taken out of what a check says before it is
 shown or recorded.
 
-`check --apply` records what was found in place of what was found before. It
+`check --apply` records what was found in place of what was found before. It keeps one thing
+of the earlier record: that the intent was held, as it is asked now. So an intent that was held
+stays broken in the next run, also when you record that it is not held. It
 records nothing when the code or the catalogue changed while the checks ran.
 
 ## Checks for each language
