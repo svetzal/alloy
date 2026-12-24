@@ -5,6 +5,11 @@
 # The built book.
 /book/book/
 
+# Left by the retired VitePress site in an old checkout. The maintenance run commits
+# every file that is not ignored.
+/node_modules/
+/docs/.vitepress/
+
 # Local environment overrides.
 .env
 .envrc
