@@ -1424,6 +1424,34 @@ fn rules_of_a_linter_are_looked_for_in_the_settings_and_recorded_like_any_check(
 }
 
 #[test]
+fn lints_of_rustc_are_looked_for_in_the_settings_and_in_what_the_edition_has_on() {
+    let world = World::described();
+    teach_rules(&world, "lint", "rustc", &["unsafe_op_in_unsafe_fn"]);
+    world.write(".hone-gates.json", "{\"command\": \"cargo clippy -- -D warnings\"}");
+    let look = |manifest: &str| {
+        world.write("Cargo.toml", manifest);
+        let (_, report) = world.json(&["check", "lint", "--apply"]);
+        entry(&report, "team/rust/lint").clone()
+    };
+    let lint = look("[package]\nedition = \"2021\"\n");
+    assert_eq!(
+        lint["observation"]["findings"],
+        serde_json::json!([{"kind": "rule not set", "value": "unsafe_op_in_unsafe_fn", "path": "Cargo.toml", "line": null, "detail": null}])
+    );
+    for manifest in [
+        "[package]\nedition = \"2024\"\n",
+        "[package]\nedition = \"2021\"\n[lints.rust]\nunsafe_op_in_unsafe_fn = \"warn\"\n",
+    ] {
+        let lint = look(manifest);
+        assert_eq!(lint["observation"]["found"], "could_not_tell", "{manifest}");
+        assert_eq!(
+            (&lint["gave_verdict"], &lint["to_judge"]),
+            (&true.into(), &serde_json::json!([]))
+        );
+    }
+}
+
+#[test]
 fn the_settings_of_a_project_below_the_root_are_told_from_the_root() {
     let world = World::described();
     world.move_to(&["apps/price", "tools"]);
@@ -1572,7 +1600,7 @@ fn a_linter_that_assay_cannot_read_gives_no_verdict() {
     assert_eq!(entry(&report, "team/rust/lint")["gave_verdict"], false);
     assert_eq!(
         note(&report, "team/rust/lint"),
-        "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo."
+        "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo, rustc."
     );
 }
 

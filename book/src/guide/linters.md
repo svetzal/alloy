@@ -18,8 +18,8 @@ An entry is such a check when it has `tool` and `rules`. Its `type` can be any w
 
 `assay` reads the settings of the codebase to see whether they switch the rules on. It
 never runs the linter and never builds the code. It can read the settings of
-[`biome`](#biome), [`clippy`](#clippy) and [`credo`](#credo). Any other `tool` gives no
-verdict, and the report says which tools it can read.
+[`biome`](#biome), [`clippy`](#clippy), [`credo`](#credo) and [`rustc`](#rustc). Any other
+`tool` gives no verdict, and the report says which tools it can read.
 
 With the settings of a linter, `assay` never says "held". They do not show whether the
 code passes, or where the code switches a rule off. The best answer is that nothing was
@@ -169,6 +169,57 @@ alias of Mix that runs Credo is not seen. `assay` also asks a person:
 - whether findings of low priority are reported, when no such line has `--strict`,
   `--all-priorities` or `-A`, and the settings do not have `strict: true`
 - whether a finding stops a change, when the entry of a rule has `exit_status: 0`
+
+### rustc
+
+```toml
+evidence = [
+  { type = "lint", language = "rust", tool = "rustc", rules = ["unsafe_op_in_unsafe_fn"], description = "Each unsafe operation is in an unsafe block.", required = true },
+]
+```
+
+A rule is the name of a lint of the compiler. For `rustc`, `assay` looks at the same
+packages as for [`clippy`](#clippy), and finds their levels in the same way. The tables are
+`[lints.rust]` and `[workspace.lints.rust]`.
+
+Many lints of rustc are on when nothing sets them, so a rule does not have to be named. It
+is on when what Cargo passes to rustc leaves it at `warn`, `deny` or `forbid`:
+
+- With no setting, the default of rustc counts, for the edition of the package.
+  `unsafe_op_in_unsafe_fn` is off in edition 2021, and at `warn` from edition 2024 on.
+- From edition 2024 on, code that `missing_unsafe_on_extern` or
+  `unsafe_attr_outside_unsafe` is about does not compile. No setting changes that, so
+  these two are always on there.
+- A group, such as `unused` or `rust_2024_compatibility`, sets every rule in it.
+- When more than one setting is about a rule, the one with the highest `priority` counts.
+  With the same priority, the name that is first in the alphabet counts. So
+  `unused = "allow"` goes over `unused_must_use = "deny"`, until the group has
+  `priority = -1`. Nothing goes over `forbid`.
+- `warnings` gives its level to every rule that ends at `warn`, whatever its priority.
+
+The defaults and the groups are those of rustc 1.100, and `assay` does not look at which
+version a project uses. Name a rule in the settings, and its verdict does not depend on
+the version.
+
+These are not read:
+
+- attributes in the source, such as `#![deny(unsafe_op_in_unsafe_fn)]` and `#[allow(...)]`,
+  as for Clippy. A rule that only an attribute switches on is a fault
+- flags on a command line, `RUSTFLAGS` in the settings of a workflow, and `.cargo/config.toml`
+
+| What it sees | What it says |
+| --- | --- |
+| A rule or its group is at `allow`, or `warnings` is and the rule is at `warn` | Not held. The note says which setting in which `Cargo.toml` |
+| No setting is about a rule, and rustc has it off | Not held. The note says what to add |
+| Every package has every rule on, by a setting or by itself | Nothing was found wrong. The note says which rules can be on without a setting |
+| There is no package | Does not apply |
+| A `Cargo.toml` cannot be read | No verdict. The reason names the file |
+
+A line that runs rustc has `cargo bench`, `cargo build`, `cargo check`, `cargo clippy`,
+`cargo llvm-cov`, `cargo nextest`, `cargo run`, `cargo rustc` or `cargo test` in it. When a
+rule is only at `warn`, and no such line has `-D warnings`, `-Dwarnings` or
+`--deny warnings`, `assay` asks whether a warning stops a change.
+`cargo clippy -- -D warnings` stops at the warnings of rustc too.
 
 ### Together with a program
 

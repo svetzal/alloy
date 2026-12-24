@@ -5,10 +5,12 @@
 //! the files, and hands their texts to the module of the linter, which decides.
 //!
 //! To read the settings of another linter, add a module beside [`biome`],
-//! [`clippy`] and [`credo`], and an arm to [`Linters::look`].
+//! [`clippy`], [`credo`] and [`rustc`], and an arm to [`Linters::look`].
 mod biome;
+mod cargo;
 mod clippy;
 mod credo;
+mod rustc;
 
 use crate::checks::Answered;
 use alloy_graph::{
@@ -22,7 +24,7 @@ use std::{
 };
 
 /// The linters whose settings can be read, by the names that intents use.
-const KNOWN: [&str; 3] = [biome::NAME, clippy::NAME, credo::NAME];
+const KNOWN: [&str; 4] = [biome::NAME, clippy::NAME, credo::NAME, rustc::NAME];
 
 /// The folder of the workflows of GitHub Actions.
 const WORKFLOWS: &str = ".github/workflows";
@@ -154,8 +156,12 @@ impl<'a> Linters<'a> {
                 biome::look(rules, &project.folder, settings, extended, packages, self.gates())
             }
             clippy::NAME => {
-                let manifests = self.every(&self.manifests, &[clippy::MANIFEST])?;
+                let manifests = self.every(&self.manifests, &[cargo::MANIFEST])?;
                 clippy::look(rules, &project.folder, manifests, self.gates())
+            }
+            rustc::NAME => {
+                let manifests = self.every(&self.manifests, &[cargo::MANIFEST])?;
+                rustc::look(rules, &project.folder, manifests, self.gates())
             }
             credo::NAME => {
                 let settings = self.every(&self.credo_settings, &[credo::SETTINGS])?;
@@ -223,7 +229,7 @@ mod tests {
     fn a_linter_that_cannot_be_read_is_named_beside_those_that_can() {
         assert_eq!(
             reason("rubocop", "Lint/Debugger"),
-            "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo"
+            "assay cannot read the settings of 'rubocop'. It can read those of: biome, clippy, credo, rustc"
         );
     }
 

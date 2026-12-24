@@ -2,284 +2,26 @@
 //!
 //! A rule is on when a manifest sets it by its name to `warn`, `deny` or
 //! `forbid`. Groups of rules are not read, because which rules a group holds
-//! changes with the version of Clippy. Nor are attributes in the source, flags on
-//! a command line and `clippy.toml`. The catalogue can write a name with `-` or
-//! with `_`, and so can a manifest.
-//!
-//! Everything here works on texts.
-use super::{File, LIMITS, cannot_be_used, commands, few, listed, shown};
-use crate::checks::{Answered, ToJudge};
-use alloy_graph::domain::check::{Location, Verdict, WHERE};
-use serde::{Deserialize, de::IgnoredAny};
-use serde_json::{Map, Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
+//! changes with the version of Clippy. Neither is `clippy.toml`.
+use super::{
+    File,
+    cargo::{self, ByItself, Linter},
 };
-use toml::Spanned;
+use crate::checks::Answered;
+use std::path::Path;
 
 /// The name that intents use for it.
 pub const NAME: &str = "clippy";
-/// The file that holds its settings.
-pub const MANIFEST: &str = "Cargo.toml";
 
-/// The levels that a manifest gives rules, by the names it writes.
-type Levels = BTreeMap<String, Spanned<Setting>>;
-
-#[derive(Deserialize)]
-struct Manifest {
-    package: Option<IgnoredAny>,
-    #[serde(default)]
-    lints: Lints,
-    workspace: Option<Workspace>,
-}
-
-#[derive(Default, Deserialize)]
-struct Lints {
-    #[serde(default)]
-    workspace: bool,
-    #[serde(default)]
-    clippy: Levels,
-}
-
-#[derive(Deserialize)]
-struct Workspace {
-    #[serde(default)]
-    lints: WorkspaceLints,
-}
-
-#[derive(Default, Deserialize)]
-struct WorkspaceLints {
-    #[serde(default)]
-    clippy: Levels,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Setting {
-    Level(String),
-    Table { level: String },
-}
-
-/// What a manifest says about one rule.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Rule {
-    NotSet,
-    /// On this line.
-    Allowed(u64),
-    Warns,
-    /// To `deny` or `forbid`, so that it fails a build by itself.
-    Fails,
-}
-
-/// A manifest that was read.
-struct Read<'a> {
-    path: &'a Path,
-    text: &'a str,
-    says: Manifest,
-}
-
-/// The table that gives a package its levels.
-struct Source<'a> {
-    manifest: &'a Read<'a>,
-    levels: &'a Levels,
-    heading: &'static str,
-    /// The manifest of the workspace, for a package that says nothing of its own
-    /// while the workspace switches every rule on.
-    could_inherit: Option<&'a Path>,
-}
-
-fn same_name(rule: &str) -> String {
-    rule.replace('-', "_")
-}
-
-impl<'a> Read<'a> {
-    fn of(file: &'a File) -> Result<Self, String> {
-        let text = file.text.as_ref().map_err(|why| cannot_be_used(&file.path, why))?;
-        let says =
-            toml::from_str(text).map_err(|error| cannot_be_used(&file.path, error.message()))?;
-        Ok(Self {
-            path: &file.path,
-            text,
-            says,
-        })
-    }
-
-    fn folder(&self) -> &'a Path {
-        self.path.parent().unwrap_or(Path::new(""))
-    }
-
-    /// What some levels of this manifest say about a rule.
-    fn rule(&self, levels: &Levels, rule: &str) -> Result<Rule, String> {
-        let Some((_, setting)) = levels.iter().find(|(name, _)| same_name(name) == rule) else {
-            return Ok(Rule::NotSet);
-        };
-        let (Setting::Level(level) | Setting::Table { level }) = setting.get_ref();
-        match level.as_str() {
-            "allow" => {
-                let before = self.text.get(..setting.span().start).unwrap_or_default();
-                Ok(Rule::Allowed(before.matches('\n').count() as u64 + 1))
-            }
-            "warn" => Ok(Rule::Warns),
-            "deny" | "forbid" => Ok(Rule::Fails),
-            other => Err(cannot_be_used(
-                self.path,
-                &format!("it sets {rule} to '{other}', which is not a level"),
-            )),
-        }
-    }
-}
-
-/// Where a package gets its levels. The manifests are those that can matter to
-/// it, with the workspaces around it.
-fn source<'a>(
-    package: &'a Read<'a>,
-    manifests: &'a [Read<'a>],
-    rules: &BTreeSet<String>,
-) -> Result<Source<'a>, String> {
-    let around = manifests
-        .iter()
-        .filter(|other| package.folder().starts_with(other.folder()))
-        .filter_map(|other| Some((other, &other.says.workspace.as_ref()?.lints.clippy)))
-        .max_by_key(|(other, _)| other.folder().components().count());
-    if package.says.lints.workspace {
-        let (manifest, levels) = around.ok_or_else(|| {
-            cannot_be_used(
-                package.path,
-                "it takes its lints from a workspace, and no Cargo.toml around it has one",
-            )
-        })?;
-        return Ok(Source {
-            manifest,
-            levels,
-            heading: "[workspace.lints.clippy]",
-            could_inherit: None,
-        });
-    }
-    let is_on = |manifest: &Read, levels, rule| {
-        matches!(manifest.rule(levels, rule), Ok(Rule::Warns | Rule::Fails))
-    };
-    Ok(Source {
-        manifest: package,
-        levels: &package.says.lints.clippy,
-        heading: "[lints.clippy]",
-        could_inherit: around
-            .filter(|_| package.says.lints.clippy.is_empty())
-            .filter(|(manifest, levels)| rules.iter().all(|rule| is_on(manifest, levels, rule)))
-            .map(|(manifest, _)| manifest.path),
-    })
-}
-
-/// What is wrong in the settings, for a person and for the records.
-#[derive(Default)]
-struct Faults {
-    sentences: Vec<String>,
-    not_set: Vec<Value>,
-    allowed: Vec<Value>,
-    locations: Vec<Location>,
-}
-
-impl Faults {
-    fn of(sources: &[Source], rules: &BTreeSet<String>) -> Result<Self, String> {
-        let mut faults = Self::default();
-        // Manifests that lack the same rules and need the same change are told
-        // together.
-        let mut lacking: BTreeMap<(Vec<String>, String), Vec<String>> = BTreeMap::new();
-        for source in sources {
-            let path = shown(source.manifest.path);
-            let (mut not_set, mut allowed) = (vec![], vec![]);
-            for rule in rules {
-                let line = match source.manifest.rule(source.levels, rule)? {
-                    Rule::NotSet => {
-                        not_set.push(rule.clone());
-                        faults.not_set.push(json!({"name": rule, WHERE: path}));
-                        None
-                    }
-                    Rule::Allowed(line) => {
-                        allowed.push(rule.clone());
-                        let place = format!("{path}:{line}");
-                        faults.allowed.push(json!({"name": rule, WHERE: place}));
-                        Some(line)
-                    }
-                    Rule::Warns | Rule::Fails => continue,
-                };
-                faults.locations.push(Location {
-                    path: path.clone(),
-                    line,
-                });
-            }
-            if !allowed.is_empty() {
-                faults.sentences.push(format!(
-                    "{path} switches off {} with \"allow\". Change that to \"warn\" or \"deny\".",
-                    listed(&allowed, "and")
-                ));
-            }
-            if !not_set.is_empty() {
-                let fix = match source.could_inherit {
-                    Some(workspace) => format!(
-                        "{} does, for a package that takes its lints from the workspace: add workspace = true under [lints].",
-                        shown(workspace)
-                    ),
-                    None => {
-                        let lines: Vec<String> =
-                            not_set.iter().map(|rule| format!("{rule} = \"warn\"")).collect();
-                        format!("Add {} under {}.", listed(&lines, "and"), source.heading)
-                    }
-                };
-                lacking.entry((not_set, fix)).or_default().push(path);
-            }
-        }
-        for ((rules, fix), paths) in lacking {
-            let does = if paths.len() == 1 { "does" } else { "do" };
-            faults.sentences.push(format!(
-                "{} {does} not set {}. {fix}",
-                few(paths),
-                listed(&rules, "or")
-            ));
-        }
-        Ok(faults)
-    }
-}
-
-/// A line that runs Clippy.
-struct Gate {
-    place: Location,
-    fails_on_warnings: bool,
-}
-
-/// The lines that run Clippy in the files that say what runs on every change.
-fn gates(files: &[File]) -> Vec<Gate> {
-    commands(files)
-        .filter(|(_, line)| line.contains("cargo clippy"))
-        .map(|(place, line)| Gate {
-            place,
-            fails_on_warnings: ["-D warnings", "-Dwarnings", "--deny warnings"]
-                .iter()
-                .any(|flag| line.contains(flag)),
-        })
-        .collect()
-}
-
-/// What settings cannot show about where Clippy runs. It is never a fault,
-/// because the gate can be somewhere that is not looked in.
-fn to_judge(only_warn: &[String], gates: Vec<Gate>) -> Option<ToJudge> {
-    if gates.is_empty() {
-        return Some(ToJudge {
-            text: "Does something run Clippy on every change? No line with cargo clippy was found in .github/workflows or .hone-gates.json.".into(),
-            locations: vec![],
-        });
-    }
-    if only_warn.is_empty() || gates.iter().any(|gate| gate.fails_on_warnings) {
-        return None;
-    }
-    Some(ToJudge {
-        text: format!(
-            "Does a warning from Clippy stop a change? No line that runs it has -D warnings, and the settings only warn for {}.",
-            listed(only_warn, "and")
-        ),
-        locations: gates.into_iter().map(|gate| gate.place).collect(),
-    })
-}
+const CLIPPY: Linter = Linter {
+    name: "Clippy",
+    table: "clippy",
+    levels: |lints| &lints.clippy,
+    commands: &["cargo clippy"],
+    holds: |_, _| false,
+    all_warnings: None,
+    by_itself: |_, _| ByItself::Off,
+};
 
 /// Whether the manifests in a folder and below it switch these rules on.
 pub fn look(
@@ -288,75 +30,15 @@ pub fn look(
     manifests: &[File],
     gate_files: &[File],
 ) -> Result<Answered, String> {
-    let rules: BTreeSet<String> = rules.iter().map(|rule| same_name(rule)).collect();
-    // A package can take its levels from a workspace around the project.
-    let manifests: Vec<Read> = manifests
-        .iter()
-        .filter(|file| {
-            let own = file.path.parent().unwrap_or(Path::new(""));
-            own.starts_with(folder) || folder.starts_with(own)
-        })
-        .map(Read::of)
-        .collect::<Result<_, _>>()?;
-    let mut sources: Vec<Source> = vec![];
-    let mut packages: u64 = 0;
-    for package in manifests
-        .iter()
-        .filter(|manifest| manifest.says.package.is_some() && manifest.path.starts_with(folder))
-    {
-        packages += 1;
-        let source = source(package, &manifests, &rules)?;
-        // Packages that take their levels from one workspace have one source.
-        let known = |other: &Source| {
-            other.manifest.path == source.manifest.path && other.heading == source.heading
-        };
-        if !sources.iter().any(known) {
-            sources.push(source);
-        }
-    }
-    if packages == 0 {
-        return Ok(Answered::of(Verdict::DoesNotApply));
-    }
-    let faults = Faults::of(&sources, &rules)?;
-    let signals = Map::from_iter([
-        ("packages".to_owned(), packages.into()),
-        ("rules".to_owned(), rules.len().into()),
-        ("rules_not_set".to_owned(), faults.not_set.into()),
-        ("allowed_rules".to_owned(), faults.allowed.into()),
-    ]);
-    if !faults.sentences.is_empty() {
-        return Ok(Answered {
-            evidence: faults.sentences,
-            signals,
-            locations: faults.locations,
-            ..Answered::of(Verdict::NotHeld)
-        });
-    }
-    let mut only_warn = vec![];
-    for rule in &rules {
-        for source in &sources {
-            if source.manifest.rule(source.levels, rule)? == Rule::Warns
-                && !only_warn.contains(rule)
-            {
-                only_warn.push(rule.clone());
-            }
-        }
-    }
-    let names: Vec<String> = rules.into_iter().collect();
-    Ok(Answered {
-        evidence: vec![
-            format!("The settings of every package switch on {} of Clippy.", listed(&names, "and")),
-            LIMITS.into(),
-        ],
-        signals,
-        to_judge: to_judge(&only_warn, gates(gate_files)).into_iter().collect(),
-        ..Answered::of(Verdict::FoundNoFault)
-    })
+    cargo::look(&CLIPPY, rules, folder, manifests, gate_files)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::ToJudge;
+    use alloy_graph::domain::check::{Location, Verdict};
+    use serde_json::{Value, json};
 
     const DENIES: &str = "run: cargo clippy -- -D warnings\n";
 

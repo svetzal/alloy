@@ -58,8 +58,10 @@ people use it. Keep both true when you change any of them.
 | `src/programs/memory.rs` | Programs that a test describes (`MemoryPrograms`) |
 | `src/lint.rs` | Reads the files with the settings of a linter, and hands their texts on |
 | `src/lint/biome.rs` | What the settings of Biome and the scripts of a `package.json` say about a rule, from texts alone |
-| `src/lint/clippy.rs` | The same for the settings of Clippy |
+| `src/lint/cargo.rs` | The same for the levels of lints in `Cargo.toml`, for Clippy and rustc |
+| `src/lint/clippy.rs` | What is different about Clippy there |
 | `src/lint/credo.rs` | The same for Credo, whose settings are Elixir code that is parsed and never run |
+| `src/lint/rustc.rs`, `src/lint/rustc/known.rs` | What is different about rustc, and the defaults and groups of its lints |
 | `src/process.rs` | The real gateway (`Processes`): one process, its file with settings, its time limit and its output, and the progress on a terminal |
 | `src/commands/` | One module for each command, or for a few of one kind |
 | `src/commands/editing.rs` | The catalogue that a person is editing, for `validate` and `calibrate` |
@@ -82,11 +84,14 @@ people use it. Keep both true when you change any of them.
   wrong, and keep a check that gave no verdict apart from both.
 - **Settings never show that the code holds an intent.** A lint check finds a fault
   or no fault. It never says "held".
-- **A rule counts as on only when a file names it.** Which rules a group of Clippy
+- **A rule counts as on only when a file names it, but not for rustc.** Which rules a group of Clippy
   holds, and which checks Credo has on by default, change with their versions. A group
   is not read, so a rule that only a group sets is a fault. A check that is left to the
   defaults of Credo, or to a preset or a group of Biome, is not a fault, and a person is
-  asked to name it.
+  asked to name it. Many lints of rustc are on in every project, so `src/lint/rustc/known.rs`
+  has the defaults and the groups of one version. When `rust-version` goes up, run
+  `cargo test -p assay --lib -- --ignored`, which compares them with the installed compiler,
+  and change the version in `book/src/guide/linters.md` too.
 - **What would need code to run gives no verdict.** `.credo.exs` is Elixir. Read only
   what is written out in full, with the parser, and say which line cannot be read.
 - **Another linter is one module in `src/lint/` and one arm in `Linters::look`.** The
