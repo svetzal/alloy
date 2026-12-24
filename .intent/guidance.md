@@ -702,6 +702,8 @@ Use unsafe extern blocks and unsafe-marked attributes as required by Rust 2024.
 - What it gives: Unsafe and FFI code remains valid and explicit under the Rust 2024 language model.
 - What it costs: Edition-specific syntax creates conditional guidance for multi-edition workspaces.
 - How it is judged: Rust 2024 crates compile without unsafe-operation edition diagnostics.
+- How it is judged: rustc reports extern blocks and attributes that lack unsafe, and unsafe operations outside an unsafe block.
+- Rules of rustc that carry it: `missing_unsafe_on_extern`, `unsafe_attr_outside_unsafe`, `unsafe_op_in_unsafe_fn`.
 - Also adopted, and covered by this: Use language and ecosystem idioms deliberately.
 - In the catalogue: `craftsperson/rust/follow-rust-2024-unsafe-rules`
 
