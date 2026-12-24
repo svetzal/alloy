@@ -15,11 +15,102 @@
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 
+intent:local.alloy.craftsperson.answer-unknowns-with-a-throwaway-experiment a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.answer-unknowns-with-a-throwaway-experiment ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.apply-simple-design-priorities a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.apply-simple-design-priorities ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.assemble-guidance-from-authoritative-sources a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.assemble-guidance-from-authoritative-sources ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.avoid-speculative-capability a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.avoid-speculative-capability ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.bound-concurrent-work a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.bound-concurrent-work ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.change-established-contracts-deliberately a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.change-established-contracts-deliberately ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.clarify-ambiguous-intent-before-implementation a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.clarify-ambiguous-intent-before-implementation ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
 intent:local.alloy.craftsperson.cover-edge-cases-and-failure-paths a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.cover-edge-cases-and-failure-paths ;
     i:stance i:adopted ;
     dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.delay-abstraction-until-evidence a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.delay-abstraction-until-evidence ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.deliver-in-vertical-slices a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.deliver-in-vertical-slices ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.deliver-small-independent-increments a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.deliver-small-independent-increments ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.do-not-unit-test-logicless-gateways a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.do-not-unit-test-logicless-gateways ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.document-public-contracts a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.document-public-contracts ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.enforce-security-at-trust-boundaries a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.enforce-security-at-trust-boundaries ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.keep-code-units-cohesive a i:Intent ;
@@ -29,11 +120,32 @@ intent:local.alloy.craftsperson.keep-code-units-cohesive a i:Intent ;
     dcterms:date "2026-12-23"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
+intent:local.alloy.craftsperson.keep-gateways-logic-free a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.keep-gateways-logic-free ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
 intent:local.alloy.craftsperson.keep-product-intent-out-of-agent-instructions a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.keep-product-intent-out-of-agent-instructions ;
     i:stance i:adopted ;
     dcterms:date "2026-12-23"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.keep-the-main-line-green a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.keep-the-main-line-green ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.keep-unfinished-work-behind-a-release-toggle a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.keep-unfinished-work-behind-a-release-toggle ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.load-task-specific-guidance-on-demand a i:Intent ;
@@ -43,11 +155,109 @@ intent:local.alloy.craftsperson.load-task-specific-guidance-on-demand a i:Intent
     dcterms:date "2026-12-23"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
+intent:local.alloy.craftsperson.make-build-configuration-explicit a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.make-build-configuration-explicit ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.make-invalid-states-explicit a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.make-invalid-states-explicit ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.make-review-feedback-actionable a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.make-review-feedback-actionable ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.make-tests-readable-specifications a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.make-tests-readable-specifications ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.manage-resource-lifetimes-explicitly a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.manage-resource-lifetimes-explicitly ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
 intent:local.alloy.craftsperson.match-context-binding-to-change-rate a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.match-context-binding-to-change-rate ;
     i:stance i:adopted ;
     dcterms:date "2026-12-23"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.minimize-dependency-surface a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.minimize-dependency-surface ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.optimize-from-measurement a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.optimize-from-measurement ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.place-code-where-readers-will-look a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.place-code-where-readers-will-look ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.prefer-composition-over-inheritance a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.prefer-composition-over-inheritance ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.prefer-immutable-values a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.prefer-immutable-values ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.preserve-behavior-during-refactoring a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.preserve-behavior-during-refactoring ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.protect-persistent-data-integrity a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.protect-persistent-data-integrity ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.require-passing-tests-before-completion a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.require-passing-tests-before-completion ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.review-with-psychological-safety a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.review-with-psychological-safety ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.rust.aggregate-errors-only-at-boundaries a i:Intent ;
@@ -62,6 +272,27 @@ intent:local.alloy.craftsperson.rust.audit-dependencies-and-policy a i:Intent ;
     i:specializes intent:craftsperson.rust.audit-dependencies-and-policy ;
     i:stance i:adopted ;
     dcterms:date "2026-12-23"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.avoid-new-async-std-usage a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.avoid-new-async-std-usage ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.benchmark-performance-sensitive-code a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.benchmark-performance-sensitive-code ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.cache-rust-ci-artifacts a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.cache-rust-ci-artifacts ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.rust.centralize-curated-lint-policy a i:Intent ;
@@ -94,12 +325,117 @@ intent:local.alloy.craftsperson.rust.cover-critical-business-paths a i:Intent ;
     dcterms:date "2026-12-23"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
+intent:local.alloy.craftsperson.rust.detect-memory-and-race-faults-with-sanitizers a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.detect-memory-and-race-faults-with-sanitizers ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.detect-undefined-behavior-with-miri a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.detect-undefined-behavior-with-miri ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.document-every-unsafe-contract a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.document-every-unsafe-contract ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.document-ffi-assumptions a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.document-ffi-assumptions ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.encapsulate-unsafe-behind-safe-apis a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.encapsulate-unsafe-behind-safe-apis ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.enforce-zero-curated-warnings a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.enforce-zero-curated-warnings ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.escalate-high-impact-changes a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.escalate-high-impact-changes ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.exhaust-safe-alternatives-before-unsafe a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.exhaust-safe-alternatives-before-unsafe ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.follow-rust-2024-unsafe-rules a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.follow-rust-2024-unsafe-rules ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.fuzz-adversarial-input-surfaces a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.fuzz-adversarial-input-surfaces ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.inspect-project-invariants-before-change a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.inspect-project-invariants-before-change ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.instrument-logical-boundaries-only a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.instrument-logical-boundaries-only ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
 intent:local.alloy.craftsperson.rust.isolate-functional-core-from-effects a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.rust.isolate-functional-core-from-effects ;
     i:stance i:deferred ;
     i:restsOn claim:local.alloy.d6eb8850-1521-4591-826f-62a8c4f628ce ;
     dcterms:date "2026-12-12"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.keep-blocking-work-out-of-async-tasks a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.keep-blocking-work-out-of-async-tasks ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.keep-mdbook-aligned-with-implementation a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.keep-mdbook-aligned-with-implementation ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.move-data-to-owning-task a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.move-data-to-owning-task ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.rust.prefer-fakes-at-boundaries a i:Intent ;
@@ -109,11 +445,53 @@ intent:local.alloy.craftsperson.rust.prefer-fakes-at-boundaries a i:Intent ;
     dcterms:date "2026-12-12"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
+intent:local.alloy.craftsperson.rust.prefer-simple-ownership-flows a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.prefer-simple-ownership-flows ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.preserve-async-runtime a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.preserve-async-runtime ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.preserve-edition-and-resolver a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.preserve-edition-and-resolver ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.preserve-feature-semantics a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.preserve-feature-semantics ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
 intent:local.alloy.craftsperson.rust.preserve-msrv a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.rust.preserve-msrv ;
     i:stance i:adopted ;
     dcterms:date "2026-12-23"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.preserve-public-api-semantics a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.preserve-public-api-semantics ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.prevent-formatting-edition-churn a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.prevent-formatting-edition-churn ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.rust.put-gateways-at-effect-boundaries a i:Intent ;
@@ -124,11 +502,40 @@ intent:local.alloy.craftsperson.rust.put-gateways-at-effect-boundaries a i:Inten
     prov:wasAttributedTo agent:stacey-vetzal ;
     prov:wasDerivedFrom observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries .
 
+intent:local.alloy.craftsperson.rust.record-dependency-audit-provenance a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.record-dependency-audit-provenance ;
+    i:stance i:declined ;
+    i:restsOn claim:local.alloy.011cc70d-450e-4415-af6d-4abe4c0931b5 ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
 intent:local.alloy.craftsperson.rust.run-complete-default-quality-gate a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.rust.run-complete-default-quality-gate ;
     i:stance i:adopted ;
     dcterms:date "2026-12-23"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.run-doctests-alongside-nextest a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.run-doctests-alongside-nextest ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.treat-compiler-errors-as-design-feedback a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.treat-compiler-errors-as-design-feedback ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.rust.use-purpose-specific-test-layers a i:Intent ;
@@ -153,12 +560,85 @@ intent:local.alloy.craftsperson.rust.use-structured-tracing a i:Intent ;
     dcterms:date "2026-12-12"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
+intent:local.alloy.craftsperson.rust.use-tarpaulin-only-when-appropriate a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.use-tarpaulin-only-when-appropriate ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.rust.validate-high-risk-code-with-specialized-tools a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.rust.validate-high-risk-code-with-specialized-tools ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.single-source-each-decision a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.single-source-each-decision ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
 intent:local.alloy.craftsperson.test-observable-behavior a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.test-observable-behavior ;
     i:stance i:adopted ;
     dcterms:date "2026-12-12"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.use-comments-to-preserve-rationale a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.use-comments-to-preserve-rationale ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.use-language-and-ecosystem-idioms a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.use-language-and-ecosystem-idioms ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.validate-untrusted-input-at-boundaries a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.validate-untrusted-input-at-boundaries ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.verify-before-declaring-completion a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.verify-before-declaring-completion ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.verify-shared-boundary-contracts a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.verify-shared-boundary-contracts ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.work-directly-on-the-main-line a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.work-directly-on-the-main-line ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+intent:local.alloy.craftsperson.write-descriptive-commit-messages a i:Intent ;
+    i:appliesIn codebase:alloy ;
+    i:specializes intent:craftsperson.write-descriptive-commit-messages ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
+    prov:wasAttributedTo agent:stacey-vetzal .
+
+claim:local.alloy.011cc70d-450e-4415-af6d-4abe4c0931b5 a k:Expectation ;
+    k:statement "cargo vet is for high assurance. Alloy would start by exempting most of its 466 packages, and each update would need a review or another exemption. cargo audit and cargo deny are the baseline here." .
 
 claim:local.alloy.426e1932-e288-4196-a05c-ed71073db311 a k:Expectation ;
     k:statement "Alloy's Rust code is command-line tools and the libraries behind them. No running service needs tracing." .
