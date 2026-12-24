@@ -54,17 +54,8 @@ alloy-desktop      # the same intents in a window, with the reasons for them
 
 ## Quality gate
 
-The Rust crates are one cargo workspace. Run its gate at the repo root:
-
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
-mdbook build book
-```
-
-See [`AGENTS.md`](AGENTS.md) for the full gates and engineering philosophy.
+The gates to run before a push are in [`AGENTS.md`](AGENTS.md#ci), with the engineering
+philosophy.
 
 ## License
 

@@ -1,0 +1,46 @@
+# The policy for what Alloy depends on. `cargo deny check` reads it.
+
+[graph]
+all-features = true
+# The platforms that Alloy is released for, and the ones the desktop app runs on.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# Look at the crates that other crates bring in too, not only at Alloy's own.
+unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: zbus 6 has it now. accesskit, of the Linux window, still uses the old crate. See issue 6" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: zbus 6 has it now. accesskit, of the Linux window, still uses the old crate. See issue 6" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: zbus 6 has it now. accesskit, of the Linux window, still uses the old crate. See issue 6" },
+]
+
+[licenses]
+# Licenses that let Alloy ship a crate without giving out its own source.
+allow = ["Apache-2.0", "BSL-1.0", "ISC", "MIT", "Unicode-3.0", "Zlib"]
+# Alloy's own crates have no public license.
+private = { ignore = true }
+exceptions = [
+    # The licenses of the typefaces in it.
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+# The window libraries bring two versions of many crates, and only they can change that.
+# A second version that comes in any other way is an error.
+skip-tree = [
+    { crate = "eframe", reason = "the window libraries of the desktop app" },
+    { crate = "egui_kittest", reason = "the same, in its tests" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

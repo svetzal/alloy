@@ -8,7 +8,7 @@
     },
     {
       "name": "rust-clippy",
-      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "command": "cargo clippy --workspace --all-targets --all-features -- -D warnings",
       "required": true
     },
     {
@@ -24,6 +24,16 @@
     {
       "name": "rust-audit",
       "command": "cargo audit",
+      "required": true
+    },
+    {
+      "name": "rust-deny",
+      "command": "cargo deny check",
+      "required": true
+    },
+    {
+      "name": "rust-coverage",
+      "command": "cargo llvm-cov --workspace --fail-under-lines 90",
       "required": true
     },
     {

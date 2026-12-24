@@ -101,6 +101,7 @@ alloy/
 │   └── src/                # user guide, reference, and spec/: PRODUCT SPEC (read-only)
 ├── .github/workflows/      # ci.yml (Rust gate + book check), docs.yml, release.yml
 ├── Cargo.toml              # cargo workspace: members, version of the apps, lints, profiles
+├── deny.toml               # policy for the dependencies: licenses, advisories, versions
 ├── Cargo.lock              # one lock file for every Rust crate
 ├── lychee.toml             # how the links of the built book are checked
 └── AGENTS.md               # this file (shared concerns + routing table)
@@ -133,21 +134,33 @@ mdbook build book && lychee --config lychee.toml 'book/book/**/*.html'   # the g
 
 ## CI
 
-`.github/workflows/ci.yml` runs two independent jobs on every push and
-PR to `main`:
+The gates are listed in `.hone-gates.json` at the root. The nightly maintenance run uses
+that file. Run all of them, at the root, before you push:
 
-- **Rust quality gate** (the whole cargo workspace, at the repo root):
-  `cargo fmt --all --check`,
-  `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`,
-  and `cargo doc --workspace --no-deps` with warnings as errors.
-- **Book (link check)**: builds the book and checks its links with `lychee`.
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
+cargo audit
+cargo deny check
+cargo llvm-cov --workspace --fail-under-lines 90
+mdbook build book && lychee --config lychee.toml 'book/book/**/*.html'
+cargo run --quiet -p assay -- check
+```
 
-`.hone-gates.json` at the root lists the same gates, with `cargo audit` and
-`intents`. Run all of them before you push. The nightly maintenance run uses that
-file. `intents` runs this repository's own `assay` on its code, and fails when an
-adopted intent is not held. It needs `ALLOY_CATALOGUE_DIR` (see
-`book/src/getting-started/installation.md`).
+- `brew install cargo-audit cargo-deny cargo-llvm-cov mdbook lychee` installs what they need.
+- `cargo deny check` reads `deny.toml`: the licenses that a dependency can have, the
+  advisories that are let through, and where two versions of one crate are allowed. Give
+  the reason beside each exception.
+- The 90% is a floor that shows when a change comes without tests. It is not a goal.
+- The last one runs this repository's own `assay` on its code, and fails when an adopted
+  intent is not held. It needs `ALLOY_CATALOGUE_DIR` (see
+  `book/src/getting-started/installation.md`).
+
+`.github/workflows/ci.yml` runs all but the last on every push and PR to `main`. It also
+runs the tests on the oldest Rust that Alloy builds with, which is `rust-version` in the
+root `Cargo.toml`. Ask Stacey Vetzal before you raise it.
 
 `.github/workflows/docs.yml` deploys the book to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the
