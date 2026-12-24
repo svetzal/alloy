@@ -194,6 +194,7 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 
 - Change established contracts deliberately
 - Enforce security controls at trust boundaries
+- Isolate the functional core from effects
 - Keep gateways free of business logic
 - Put gateway traits at effect boundaries
 - Validate untrusted input at boundaries

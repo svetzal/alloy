@@ -26,6 +26,17 @@ Authenticate, authorize, validate, and safely decode at the earliest enforceable
 - How it is judged: Boundary tests cover unauthenticated, unauthorized, forged, malformed, and malicious inputs and verify denial before protected effects occur.
 - In the catalogue: `craftsperson/enforce-security-at-trust-boundaries`
 
+### Isolate the functional core from effects
+
+Keep business logic pure and push mutation and side effects to a thin imperative shell.
+
+- What goes wrong otherwise: I/O and mutation spread through domain logic and make behavior expensive or nondeterministic to test.
+- What it gives: Business logic can be understood and tested without databases, networks, filesystems, or runtime orchestration.
+- What it costs: Separating core and shell introduces mapping and orchestration code that can be excessive for simple CRUD.
+- How it is judged: Core business tests run without real I/O, runtime services, or external infrastructure.
+- How it is judged: Modules that hold the business rules perform no filesystem, network, process, or environment access, and the effectful read lives in a module of its own.
+- In the catalogue: `craftsperson/rust/isolate-functional-core-from-effects`
+
 ### Keep gateways free of business logic
 
 Limit gateway implementations to translating and forwarding data; move branching policy and transformation decisions into the core.
@@ -1409,7 +1420,6 @@ Send diagnostic messages, which someone reads later to find out what happened, t
 - What goes wrong otherwise: Flat formatted log messages lose span relationships and encode data in strings that are difficult to search.
 - What it gives: Operators can correlate nested service operations and query their context.
 - What it costs: Structured instrumentation adds dependencies, annotations, and decisions about field cardinality and sensitive data.
-- What we expect here: Alloy's Rust code is command-line tools and the libraries behind them. No running service needs tracing.
 - How it is judged: Representative operations produce correlated tracing spans whose identifiers and outcomes are independently queryable fields.
 - How it is judged: Diagnostic messages are trace events, and their data is in named fields. There is no dbg, no print tagged like a log line such as [debug] or DEBUG:, and no message sent through the log crate. A library prints nothing unless a command-line program in the same workspace uses it. Ordinary output, warnings and errors that such a program prints for the person who runs it are fine.
 - Also adopted, and covered by this: Protect persistent data integrity.

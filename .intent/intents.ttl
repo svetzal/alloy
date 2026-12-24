@@ -412,9 +412,8 @@ intent:local.alloy.craftsperson.rust.instrument-logical-boundaries-only a i:Inte
 intent:local.alloy.craftsperson.rust.isolate-functional-core-from-effects a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.rust.isolate-functional-core-from-effects ;
-    i:stance i:deferred ;
-    i:restsOn claim:local.alloy.d6eb8850-1521-4591-826f-62a8c4f628ce ;
-    dcterms:date "2026-12-12"^^xsd:date ;
+    i:stance i:adopted ;
+    dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
 intent:local.alloy.craftsperson.rust.keep-blocking-work-out-of-async-tasks a i:Intent ;
@@ -556,7 +555,6 @@ intent:local.alloy.craftsperson.rust.use-structured-tracing a i:Intent ;
     i:appliesIn codebase:alloy ;
     i:specializes intent:craftsperson.rust.use-structured-tracing ;
     i:stance i:adopted ;
-    i:restsOn claim:local.alloy.426e1932-e288-4196-a05c-ed71073db311 ;
     dcterms:date "2026-12-24"^^xsd:date ;
     prov:wasAttributedTo agent:stacey-vetzal .
 
@@ -639,9 +637,3 @@ intent:local.alloy.craftsperson.write-descriptive-commit-messages a i:Intent ;
 
 claim:local.alloy.011cc70d-450e-4415-af6d-4abe4c0931b5 a k:Expectation ;
     k:statement "cargo vet is for high assurance. Alloy would start by exempting most of its 466 packages, and each update would need a review or another exemption. cargo audit and cargo deny are the baseline here." .
-
-claim:local.alloy.426e1932-e288-4196-a05c-ed71073db311 a k:Expectation ;
-    k:statement "Alloy's Rust code is command-line tools and the libraries behind them. No running service needs tracing." .
-
-claim:local.alloy.d6eb8850-1521-4591-826f-62a8c4f628ce a k:Expectation ;
-    k:statement "Nobody has said yet which values in Alloy's code are business rules, and the check needs to know." .
