@@ -1,7 +1,7 @@
 //! The text every command shares.
 use alloy_graph::domain::{
-    FindingView, NoRecordReason, ObservationView, Standing, WithoutRecord, check::LOCATION, close,
-    humanise,
+    FindingView, NoRecordReason, ObservationView, Standing, StandingState, WithoutRecord,
+    check::LOCATION, close, humanise,
 };
 use alloy_workbench::key;
 
@@ -76,6 +76,37 @@ pub fn heading(standing: &Standing) -> String {
 /// A line of what is said about an intent.
 pub fn line(text: &str) -> String {
     format!("    {text}\n")
+}
+
+/// How an intent stands, in a few words.
+pub fn state(standing: &Standing) -> &'static str {
+    match standing.kind.into() {
+        StandingState::IntentChanged => "changed since it was checked",
+        StandingState::Drifted => "drifted",
+        StandingState::NotHeld => "not held",
+        StandingState::HeldUnrecorded => "held, not decided",
+        StandingState::Undetermined => "could not tell",
+        StandingState::Held => "held",
+        StandingState::NotChecked => "not checked",
+        StandingState::Deferred => "put off",
+        StandingState::Declined => "declined",
+        StandingState::DoesNotApply => "does not apply",
+        StandingState::NoRecord => "no record",
+    }
+}
+
+/// The intents through which a part of another was looked at, in one line, each with how
+/// it stands in the words of `state`.
+pub fn through(specific: &[Standing], state: impl Fn(&Standing) -> &'static str) -> String {
+    let one = |standing: &Standing| {
+        let older = if standing.needs_recheck() {
+            ", with older check code"
+        } else {
+            ""
+        };
+        format!("{} ({}{older})", key(&standing.intent), state(standing))
+    };
+    specific.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
 /// What the codebase says of its own about an intent.

@@ -136,6 +136,8 @@ fn render_intents() {
         window.click("Record as adopted");
     });
     shown("intent-says-little", 1500.0, &|window| window.open_intent(SPARSE));
+    world.write_in_rust();
+    shown("intent-looked-at-in-part", 1200.0, &|window| window.open_intent(GENERAL));
 }
 
 #[test]

@@ -81,6 +81,39 @@ mod reading {
         window.expect("Trait boundaries add indirection.");
     }
 
+    const PART: &str = "A part was looked at through others";
+
+    #[test]
+    fn a_general_intent_names_the_ones_through_which_a_part_was_looked_at() {
+        let world = World::new();
+        world.write_in_rust();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        for label in [
+            PART,
+            "These intents cover only a part of this one. How they stand does not show that it is held.",
+            // Only the intent for Rust drifted.
+            "Drifted",
+        ] {
+            window.expect(label);
+        }
+        // How the intent itself stands is what it was.
+        window.expect("Held here. Not yet recorded as adopted.");
+        window.press(RUST);
+        window.expect("Trait boundaries add indirection.");
+        assert!(!window.shows(PART));
+    }
+
+    #[test]
+    fn it_is_said_when_nobody_knows_what_the_codebase_is_written_in() {
+        let mut window = World::new().window();
+        window.open_intent(GENERAL);
+        window.expect_part("Whether a part of this was looked at is not known. ");
+        assert!(!window.shows(PART));
+        window.open_intent(SPARSE);
+        assert!(!window.texts().iter().any(|text| text.starts_with("Whether a part of this")));
+    }
+
     #[test]
     fn a_search_narrows_the_list_and_a_filter_narrows_it_further() {
         let mut window = World::new().window_on_the_catalogue();

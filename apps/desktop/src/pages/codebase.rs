@@ -265,16 +265,55 @@ fn actions(ui: &mut Ui, standing: &Standing, p: Palette) -> Option<Act> {
     act
 }
 
-/// The "In this codebase" section of an intent page.
-pub(crate) fn section(ui: &mut Ui, standing: &Standing, p: Palette) -> Option<Act> {
+/// The badge on a standing that rests on older check code.
+fn older_check_code(ui: &mut Ui, p: Palette) {
+    atoms::badge(ui, "Checked with older check code", Tone::Warning, p).on_hover_text(RECHECK);
+}
+
+/// The intents through which a part of another was looked at, each with how it stands.
+/// Nothing when there are none.
+pub(crate) fn looked_at_through(ui: &mut Ui, specific: &[Standing], p: Palette) -> Option<Act> {
+    if specific.is_empty() {
+        return None;
+    }
+    let mut act = None;
+    ui.label(atoms::emphasis("A part was looked at through others"));
+    atoms::muted(
+        ui,
+        "These intents cover only a part of this one. How they stand does not show that it is held.",
+        p,
+    );
+    for standing in specific {
+        ui.push_id(("looked at through", standing.intent.as_str()), |ui| {
+            layouts::compact_cluster(ui, |ui| {
+                if atoms::link(ui, &standing.title, p).clicked() {
+                    act = Some(Act::OpenIntent(standing.intent.clone()));
+                }
+                atoms::badge(ui, badge_words(standing), tone(standing), p);
+                if standing.needs_recheck() {
+                    older_check_code(ui, p);
+                }
+            });
+        });
+    }
+    act
+}
+
+/// The "In this codebase" section of an intent page. `parts` draws what was found of
+/// parts of the intent.
+pub(crate) fn section(
+    ui: &mut Ui,
+    standing: &Standing,
+    p: Palette,
+    parts: impl FnOnce(&mut Ui) -> Option<Act>,
+) -> Option<Act> {
     let mut act = None;
     molecules::section(ui, "In this codebase", |ui| {
         atoms::lead(ui, &standing.sentence());
         layouts::compact_cluster(ui, |ui| {
             atoms::badge(ui, badge_words(standing), tone(standing), p);
             if standing.needs_recheck() {
-                atoms::badge(ui, "Checked with older check code", Tone::Warning, p)
-                    .on_hover_text(RECHECK);
+                older_check_code(ui, p);
             }
             if let Some(decided) = &standing.decided {
                 atoms::muted(ui, decided, p);
@@ -323,6 +362,7 @@ pub(crate) fn section(ui: &mut Ui, standing: &Standing, p: Palette) -> Option<Ac
                 act = act.take().or(observation(ui, view, p));
             }
         }
+        act = act.take().or(parts(ui));
     });
     act
 }

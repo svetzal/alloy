@@ -25,6 +25,8 @@ people use it. Keep both true when you change any of them.
 - Which intents `adopt --all` takes is `DomainModel::undecided`, and which `--held` takes
   is `DomainModel::held_undecided`. The command only shows them and records the decision.
 - Which intents `check` leaves out when none is named is `DomainModel::left_out`.
+- Through which intents a part of one without a check was looked at is
+  `DomainModel::looked_at_through`. Never say that the one is held because of them.
 - What makes a catalogue sound is for `alloy_graph::catalogue` to say. `validate`
   prints. It and `calibrate` read the files on disk when no commit is named, unlike every
   other command, because an editor asks before the commit.

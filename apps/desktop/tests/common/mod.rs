@@ -177,6 +177,13 @@ impl World {
         self.put(self.intent_file(key), text);
     }
 
+    /// Say that the codebase is written in Rust, which the small catalogue does not know.
+    pub fn write_in_rust(&self) {
+        let known = "[rust]\nsignatures = [{ file = \"Cargo.toml\" }]\n";
+        self.put(self.catalogue().join("ecosystems.toml"), known);
+        self.put(self.codebase().join("assay.toml"), "ecosystems = [\"rust\"]\n");
+    }
+
     /// Put two threats in the catalogue that stand on their own, one a case of the
     /// other.
     pub fn teach_claims(&self) {

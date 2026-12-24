@@ -15,6 +15,7 @@ use crate::{
 use alloy_graph::{
     DomainModel, Written,
     domain::{ClaimView, IntentView, commands::Command, describe::Sentence},
+    ecosystems::Project,
     env::Clock,
     model::NamedNode,
 };
@@ -600,7 +601,10 @@ impl AlloyApp {
                     })
                     .inner
             }
-            Page::Intents => intents(ui, model, &mut self.intents, editor, p),
+            Page::Intents => {
+                let projects = open.snapshot.projects.as_deref().map_err(String::as_str);
+                intents(ui, model, projects, &mut self.intents, editor, p)
+            }
             Page::Knowledge => knowledge(ui, model, &mut self.claims, editor, p),
         };
         act.or(found)
@@ -706,6 +710,7 @@ fn list_panel(id: &'static str, p: Palette) -> egui::Panel {
 fn intents(
     ui: &mut egui::Ui,
     model: &DomainModel,
+    projects: Result<&[Project], &str>,
     browse: &mut Browse<IntentFilter, IntentView>,
     editor: &mut Editor,
     p: Palette,
@@ -720,7 +725,7 @@ fn intents(
         .frame(page_frame(p))
         .show(ui, |ui| {
             pages::column(ui, "intent-page", |ui| match &browse.view {
-                Some(view) => pages::intents::page(ui, model, view, editor, p),
+                Some(view) => pages::intents::page(ui, model, projects, view, editor, p),
                 None => {
                     molecules::heading(
                         ui,

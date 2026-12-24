@@ -275,7 +275,7 @@ impl DomainModel {
     }
 
     /// Every intent that this one specializes, directly or through others.
-    fn generalizations(&self, intent: &NamedNode) -> HashSet<&NamedNode> {
+    pub(super) fn generalizations(&self, intent: &NamedNode) -> HashSet<&NamedNode> {
         let mut found = HashSet::new();
         let mut next: Vec<&NamedNode> = self.nodes(intent, &T.specializes).collect();
         while let Some(parent) = next.pop() {

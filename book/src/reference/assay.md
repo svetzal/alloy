@@ -145,7 +145,7 @@ that breaks a reader raises the version.
 | `ecosystems` | The ecosystems whose checks ran, of all projects together |
 | `projects` | Each project, with its `folder` (`.` for the root) and its `ecosystems`. Those that a project around it has are listed too, and their checks ran there |
 | `intents` | Each intent that was checked, with how it stands now |
-| `not_checked` | Each adopted intent that nothing here checks, with `why` |
+| `not_checked` | Each adopted intent that nothing here checks, with `why` and `looked_at_through` |
 | `left_out` | `key`, `title` and `why`: `declined`, `deferred`, `does_not_apply` or `retired`. Only intents with a check for this codebase are here |
 | `no_record` | Each intent for this codebase with no decision and nothing found, with `key`, `title`, `category` (or `null`) and `why`: `no_check` or `no_result` |
 | `applied`, `files` | Whether it wrote, and the record files it wrote or would write |
@@ -168,11 +168,16 @@ Each intent has:
 | `gave_verdict` | In `check` only. False when the check failed, ran out of time, needs a setting or gave no valid answer |
 | `to_judge` | In `check` only. What a person has to judge: each with `text` and `locations`, which have a `path` from the root of the codebase and a `line` or `null`. It is the whole list, and empty when there is nothing to judge |
 | `replaces` | In `check` only. The earlier observation in a sentence, or `null` |
+| `looked_at_through` | In `not_checked` of `check`, and in `status` and `show`. The intents that specialize this one and were checked here, when it has no check of its own here: each with `key` and `standing`, faults first. Empty when there are none, and `null` when it is not known what the codebase is written in |
 
 `standing` is `held`, `held_undecided`, `not_held`, `drifted`, `could_not_tell`,
 `not_checked`, `intent_changed`, `deferred`, `declined`, `does_not_apply` or
 `no_record`. `found` is `held`, `not_held`, `could_not_tell` or
 `does_not_apply`.
+
+What `looked_at_through` names covers only a part of the intent. It does not change its
+`standing`, its `group` or the exit code. An intent is never held because of it.
+[Check your code](../guide/checking-code.md#intents-without-a-check) says more.
 
 `status` gives `codebase`, `catalogue`, `intents` and `no_record`. There, `group`
 is `needs_attention`, `held`, `not_checked`, `set_aside` or `does_not_apply`. What a

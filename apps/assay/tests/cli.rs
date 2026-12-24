@@ -16,7 +16,7 @@ use alloy_workbench::{
 };
 use assay::programs::{Ending, MemoryPrograms, Order};
 use common::{CATALOGUE, Desk, WORK, entry, exited, fixture, note, printed};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
 const AUTHOR: &str = "Robin Example";
@@ -241,6 +241,129 @@ fn a_run_shows_first_what_was_adopted_and_is_not_held() {
     assert!(!text.contains("team/rust/passes"), "{text}");
     assert!(text.contains("The catalogue has no check for it."));
     assert!(text.contains("src/main.rs:3  print macro: println"));
+}
+
+const PART: &str = "relations = [{ type = \"specializes\", target = \"team/unchecked\" }]";
+
+/// Add an intent for Rust that specializes the one without a check, whose check prints this.
+fn teach_part(world: &World, name: &str, answer: &str) {
+    world.teach_check(name, answer);
+    let path = in_catalogue(&format!("intents/team/rust/{name}.toml"));
+    let text = world.desk.text(&path);
+    world.desk.put(path, format!("{text}{PART}\n"));
+    world.commit_catalogue();
+}
+
+#[test]
+fn an_adopted_intent_without_a_check_names_the_ones_through_which_a_part_was_looked_at() {
+    let world = World::described();
+    world.teach(&[("team/alone", "")]);
+    teach_part(&world, "a-holds", HELD);
+    teach_part(&world, "b-has-no-fault", NO_FAULT);
+    teach_part(&world, "c-fails", NOT_HELD);
+    teach_part(&world, "d-breaks", "no answer");
+    world.ok(&["adopt", "team/unchecked", "alone", "a-holds", "--apply"]);
+
+    let printed = world.run(&["check"]);
+    // The fault is in an intent that nobody adopted, so the code is what it was.
+    assert_eq!(printed.code, 0);
+    let text = printed.out;
+    let nobody = "\nAdopted, with no check for this codebase: nobody looked (1)\n  The team/alone intent\n    team/alone\n    The catalogue has no check for it.\n";
+    let part = "\nAdopted, with no check of its own: a part was looked at through others (1)
+The others cover only a part. This does not show that any of these is held.
+  team/unchecked: team/rust/c-fails (not held), team/rust/b-has-no-fault (nothing found wrong), team/rust/d-breaks (no verdict), team/rust/a-holds (held)
+\n";
+    assert!(text.contains(&format!("{nobody}{part}")), "{text}");
+
+    let (_, report) = world.json(&["check"]);
+    assert_eq!(
+        groups(&report, "not_checked"),
+        [
+            "team/alone: adopted_not_checked",
+            "team/unchecked: adopted_not_checked"
+        ]
+    );
+    let [alone, unchecked] = [0, 1].map(|at| &report["not_checked"][at]);
+    assert_eq!(alone["looked_at_through"], json!([]));
+    assert_eq!(unchecked["standing"], "not_checked");
+    assert_eq!(unchecked["why"], "The catalogue has no check for it.");
+    let expected = json!([
+        {"key": "team/rust/c-fails", "standing": "not_held"},
+        {"key": "team/rust/b-has-no-fault", "standing": "could_not_tell"},
+        {"key": "team/rust/d-breaks", "standing": "could_not_tell"},
+        {"key": "team/rust/a-holds", "standing": "held"},
+    ]);
+    assert_eq!(unchecked["looked_at_through"], expected);
+
+    // The records alone say nothing of it until the run is recorded.
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(entry(&status, "team/unchecked")["looked_at_through"], json!([]));
+    world.run(&["check", "--apply"]);
+    let (_, status) = world.json(&["status"]);
+    let unchecked = entry(&status, "team/unchecked");
+    assert_eq!(unchecked["looked_at_through"], expected);
+    assert_eq!(unchecked["group"], "not_checked");
+    let through = "team/rust/c-fails (not held), team/rust/b-has-no-fault (could not tell), team/rust/d-breaks (could not tell), team/rust/a-holds (held)";
+    let text = world.ok(&["status"]);
+    assert_eq!(text.matches("Only a part was looked at").count(), 1, "{text}");
+    assert!(
+        text.contains(&format!("    Only a part was looked at, through {through}.\n")),
+        "{text}"
+    );
+    let text = world.ok(&["show", "team/unchecked"]);
+    assert!(
+        text.contains(&format!(
+            "  Only a part of this was looked at, through {through}. That does not show whether it is held.\n"
+        )),
+        "{text}"
+    );
+    let (_, shown) = world.json(&["show", "team/unchecked"]);
+    assert_eq!(shown["intent"]["looked_at_through"], expected);
+}
+
+#[test]
+fn what_a_person_found_of_an_intent_is_told_beside_what_was_found_of_a_part() {
+    let world = World::new();
+    teach_part(&world, "holds", HELD);
+    world.write(
+        ".intent/records.ttl",
+        "@prefix i: <https://vetzal.com/ns/intent#> .
+         @prefix o: <https://vetzal.com/ns/observation#> .
+         @prefix intent: <https://vetzal.com/id/intent/> .
+         @prefix codebase: <https://vetzal.com/id/codebase/> .
+         @prefix observation: <https://vetzal.com/id/observation/> .
+         codebase:rates a i:Codebase .
+         intent:local.rates.unchecked a i:Intent ; i:specializes intent:team.unchecked ;
+           i:appliesIn codebase:rates ; i:stance i:adopted .
+         observation:seen a o:Observation ; o:of intent:team.unchecked ;
+           o:inCodebase codebase:rates ; o:found o:notBorneOut .\n",
+    );
+    let text = world.run(&["check"]).out;
+    assert!(
+        text.contains("  team/unchecked: team/rust/holds (held, not decided)\n    Earlier: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_part_with_a_fault_is_told_before_one_with_none() {
+    let world = World::described();
+    world.teach(&[("team/a-first", ""), ("team/b-second", "")]);
+    for (name, answer) in [("a-first", HELD), ("b-second", NOT_HELD)] {
+        world.teach_check(name, answer);
+        let path = in_catalogue(&format!("intents/team/rust/{name}.toml"));
+        let part = PART.replace("team/unchecked", &format!("team/{name}"));
+        world.desk.put(&path, format!("{}{part}\n", world.desk.text(&path)));
+    }
+    world.commit_catalogue();
+    world.ok(&["adopt", "team/a-first", "team/b-second", "--apply"]);
+    let text = world.run(&["check"]).out;
+    assert!(
+        text.contains(
+            "  team/b-second: team/rust/b-second (not held)\n  team/a-first: team/rust/a-first (held, not decided)\n"
+        ),
+        "{text}"
+    );
 }
 
 /// Runs of the check of one adopted intent, each with what it found, and the exit code of
@@ -799,7 +922,11 @@ fn status_is_told_whatever_the_codebase_is_written_in() {
             && notice.contains("ecosystems = [\"rust\"]"),
         "{notice}"
     );
-    assert_eq!(world.json(&["status"]).1["no_record"], Value::Null);
+    let (_, status) = world.json(&["status"]);
+    assert_eq!(status["no_record"], Value::Null);
+    assert_eq!(entry(&status, "team/rust/fails")["looked_at_through"], Value::Null);
+    let (_, shown) = world.json(&["show", "fails"]);
+    assert_eq!(shown["intent"]["looked_at_through"], Value::Null);
 
     world.write("assay.toml", "ecosystems = [\"python\"]\n");
     assert_eq!(

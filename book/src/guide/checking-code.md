@@ -22,8 +22,9 @@ The report starts with what matters most, each with its details:
    fail a build.
 3. What was adopted and whose check gave no verdict. This fails a build only when the
    intent was held before, and the report lists those first.
-4. What was adopted and has no check for this codebase. Nobody looked at those, and
-   the report says so.
+4. What was adopted and has no check for this codebase. The report has first those that
+   nobody looked at, and then those of which [a part was looked at](#intents-without-a-check)
+   through other intents.
 5. What is not decided and is not held, and then what is not decided and whose check
    gave no verdict.
 
@@ -74,6 +75,28 @@ shown or recorded.
 of the earlier record: that the intent was held, as it is asked now. So an intent that was held
 stays broken in the next run, also when you record that it is not held. It
 records nothing when the code or the catalogue changed while the checks ran.
+
+## Intents without a check
+
+Many general intents have no check, but an intent for one language that specializes one of
+them has. What that one covers is only a part of the general intent. So the report names it,
+with how it stands, and does not say that the general intent is held:
+
+```text
+Adopted, with no check of its own: a part was looked at through others (2)
+The others cover only a part. This does not show that any of these is held.
+  team/audit-dependencies: team/rust/audit-dependencies (not held), team/rust/pin-versions (held)
+  team/say-why: team/rust/document-unsafe-code (nothing found wrong)
+```
+
+Each line is one intent, with the faults first. An intent that specializes it through another
+one is named too. An intent is not named when it is for a language that this codebase does
+not have, when the codebase declined it or put it off, or when it does not apply here.
+
+`assay status` and `assay show INTENT` say the same from the records, and so does the page of
+an intent in [the desktop app](desktop-app.md). A fault in one of the others does not
+fail a build because of the general intent. It can fail one when the codebase adopted that
+other intent.
 
 ## Checks for each language
 

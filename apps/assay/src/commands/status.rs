@@ -17,6 +17,21 @@ pub fn run(common: &Common, all: bool, computer: &Arc<dyn Computer>) -> Result<A
     let codebase = session.codebase()?;
     let [about, catalogue] =
         json::places(&session.model, codebase, session.catalogue.is_working_files());
+    let mut notices = session.notices();
+    // How each intent stands can be read whatever the codebase is written in.
+    let projects = match session.projects() {
+        Ok(projects) => Some(projects),
+        Err(error) => {
+            let error = anyhow::Error::from(error);
+            notices
+                .push(format!("Which other intents are for this codebase is not known: {error:#}"));
+            None
+        }
+    };
+    let through = |standing: &Standing| {
+        let projects = projects.as_deref()?;
+        Some(session.model.looked_at_through(&standing.intent, projects))
+    };
     let intents: Vec<Value> = codebase
         .standings
         .iter()
@@ -30,20 +45,11 @@ pub fn run(common: &Common, all: bool, computer: &Arc<dyn Computer>) -> Result<A
                 StandingGroup::DoesNotApply => "does_not_apply",
             }
             .into();
+            value["looked_at_through"] = json!(through(standing).as_deref().map(json::through));
             value
         })
         .collect();
-    let mut notices = session.notices();
-    // How each intent stands can be read whatever the codebase is written in.
-    let without_record = match session.projects() {
-        Ok(projects) => Some(session.model.without_record(&projects)),
-        Err(error) => {
-            let error = anyhow::Error::from(error);
-            notices
-                .push(format!("Which other intents are for this codebase is not known: {error:#}"));
-            None
-        }
-    };
+    let without_record = projects.as_deref().map(|projects| session.model.without_record(projects));
     let json = json::report(
         "status",
         json!({
@@ -56,7 +62,7 @@ pub fn run(common: &Common, all: bool, computer: &Arc<dyn Computer>) -> Result<A
     if !codebase.declared {
         notices.push(format!("Nothing is recorded: {NO_RECORDS}"));
     }
-    let mut text = text(codebase);
+    let mut text = text(codebase, |standing| through(standing).unwrap_or_default());
     let without_record = without_record.unwrap_or_default();
     text.push_str(&if all {
         words::list_without_record(&without_record)
@@ -66,7 +72,7 @@ pub fn run(common: &Common, all: bool, computer: &Arc<dyn Computer>) -> Result<A
     Ok(Answer::new(common.json, text, &json, notices))
 }
 
-fn text(codebase: &CodebaseView) -> String {
+fn text(codebase: &CodebaseView, through: impl Fn(&Standing) -> Vec<Standing>) -> String {
     let mut text = format!("{}\n", codebase.title);
     if let Some(description) = &codebase.description {
         text.push_str(&format!("{description}\n"));
@@ -79,6 +85,14 @@ fn text(codebase: &CodebaseView) -> String {
             text.push_str(&format!("\n{} ({})\n", standing.group().heading(), size.count()));
         }
         text.push_str(&one(standing));
+        // What somebody found of the intent itself says more than what is found of a part.
+        if standing.group() == StandingGroup::Planned {
+            let specific = through(standing);
+            if !specific.is_empty() {
+                let through = words::through(&specific, words::state);
+                text.push_str(&line(&format!("Only a part was looked at, through {through}.")));
+            }
+        }
     }
     if codebase.standings.is_empty() {
         text.push_str("Nothing is recorded about any intent here yet.\n");

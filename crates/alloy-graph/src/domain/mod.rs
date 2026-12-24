@@ -14,6 +14,7 @@ pub mod commands;
 mod decisions;
 pub mod describe;
 mod guidance;
+mod looked_at;
 mod named_check;
 pub mod new_intent;
 mod relations;

@@ -13,11 +13,12 @@ use alloy_graph::{
     DomainModel,
     domain::{
         ClaimKind, EvidenceView, IntentFlags, IntentIssue, IntentRef, IntentRow, IntentView,
-        NamedCheck, Origin, ReasonCard, Status, Text,
+        NamedCheck, Origin, ReasonCard, Status, Text, close,
         commands::{Command, IntentField},
         new_intent::EvidenceInput,
         status_words,
     },
+    ecosystems::Project,
     model::NamedNode,
 };
 use eframe::egui::{self, RichText, Ui};
@@ -668,6 +669,7 @@ fn add_relation(ui: &mut Ui, intent: &NamedNode, p: Palette) -> Option<Act> {
 pub(crate) fn page(
     ui: &mut Ui,
     model: &DomainModel,
+    projects: Result<&[Project], &str>,
     view: &IntentView,
     editor: &mut Editor,
     p: Palette,
@@ -683,7 +685,25 @@ pub(crate) fn page(
     }
 
     if let Some(standing) = &view.here {
-        act = act.or(super::codebase::section(ui, standing, p));
+        act = act.or(super::codebase::section(ui, standing, p, |ui| {
+            if view.specialized_by.is_empty() {
+                return None;
+            }
+            match projects {
+                Ok(projects) => {
+                    let through = model.looked_at_through(intent, projects);
+                    super::codebase::looked_at_through(ui, &through, p)
+                }
+                Err(why) => {
+                    let words = format!(
+                        "Whether a part of this was looked at is not known. {}",
+                        close(why)
+                    );
+                    atoms::muted(ui, &words, p);
+                    None
+                }
+            }
+        }));
     }
 
     for (name, kind, text, invitation) in [

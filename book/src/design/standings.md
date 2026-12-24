@@ -68,6 +68,15 @@ check that can no longer be trusted. The rules are the same in every front end, 
   ever better, so the next run does not fail. An intent that was recorded as held has no such
   limit: `o:heldBefore` carries over from each observation to the next, also through "could not
   tell".
+- Stacey Vetzal decided on 2026-12-24 that a general intent without a check of its own here
+  names the intents that specialize it and were checked here, with how each stands. It is
+  never called held because of them, and how it stands and its group do not change, because
+  what they cover is only a part of it. `DomainModel::looked_at_through` is the one place
+  that says which these are. It follows `i:specializes` through every level, and gives
+  the faults first. It leaves out an intent for other ecosystems, one that nobody looked at,
+  what `left_out` leaves out, and what was found not to apply. It is empty when the
+  intent has a check of its own that runs here. Nothing about it is stored, and it never
+  changes the exit code of `assay check`.
 - The reasons not to rely on a check are the variants of `domain::Doubt`. A
   check read from a catalogue with uncommitted changes is in doubt until one
   later commit is known to be what was read.

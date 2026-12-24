@@ -4,6 +4,7 @@ use crate::checks::{Found, Selection, ToJudge};
 use alloy_graph::{
     DomainModel,
     domain::{Decision, Outcome, Standing, check::Verdict},
+    ecosystems::Project,
 };
 use alloy_workbench::key;
 
@@ -74,8 +75,11 @@ pub struct Entry {
     pub to_judge: Vec<ToJudge>,
     /// The earlier observation, in a sentence.
     pub replaces: Option<String>,
-    /// Why nobody looked, when nobody did.
+    /// Why no check looked, when none did.
     pub why: Option<String>,
+    /// When no check looked: how the intents stand through which a part of this one was
+    /// looked at.
+    pub looked_at_through: Vec<Standing>,
 }
 
 impl Entry {
@@ -107,6 +111,7 @@ pub fn entries(
     after: &DomainModel,
     found: Vec<Found>,
     selection: &Selection,
+    projects: &[Project],
 ) -> Vec<Entry> {
     let mut entries: Vec<Entry> = found
         .into_iter()
@@ -123,6 +128,7 @@ pub fn entries(
                     .and_then(|standing| standing.observation)
                     .map(|observation| observation.sentence()),
                 why: None,
+                looked_at_through: vec![],
             })
         })
         .collect();
@@ -135,6 +141,7 @@ pub fn entries(
             to_judge: vec![],
             replaces: None,
             why: Some(why.clone()),
+            looked_at_through: after.looked_at_through(intent, projects),
         })
     }));
     entries.sort_by_key(|entry| (entry.group, key(&entry.after.intent)));
@@ -173,6 +180,7 @@ pub mod tests {
             to_judge: vec![],
             replaces: None,
             why: None,
+            looked_at_through: vec![],
         }
     }
 

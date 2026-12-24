@@ -98,7 +98,8 @@ one, here or in a front end.
   `new_intent` for the name and the fields of a
   new record, `check` for recording what checks found, `resolve` for settling "next
   after" pointers, `without_record` for the intents that are for a codebase and
-  that nothing is recorded about, and `guidance` for what was decided, as guidance
+  that nothing is recorded about, `looked_at` for the intents through which a part of a
+  general one was looked at, and `guidance` for what was decided, as guidance
   for whoever changes the code, and `named_check` for what makes a piece of evidence a
   check.
 - `tests/common/example.rs` is what the examples in the documentation of the store start

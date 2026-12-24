@@ -9,7 +9,7 @@ use crate::{
     words::{self, FINDINGS_SHOWN, count, line},
 };
 use alloy_graph::{
-    domain::{LeftOut, check::Location},
+    domain::{LeftOut, Standing, StandingKind, check::Location},
     model::NamedNode,
 };
 use alloy_workbench::key;
@@ -58,6 +58,9 @@ fn heading(entry: &Entry) -> &'static str {
         }
         (Group::AdoptedCouldNotTell, false) => "Adopted, and the check gave no verdict",
         (Group::AdoptedCouldNotTell, true) => "Adopted, and nothing was found wrong",
+        (Group::AdoptedNotChecked, _) if !entry.looked_at_through.is_empty() => {
+            "Adopted, with no check of its own: a part was looked at through others"
+        }
         (Group::AdoptedNotChecked, _) => "Adopted, with no check for this codebase: nobody looked",
         (Group::UndecidedNotHeld, _) => "Not decided, and not held",
         (Group::UndecidedCouldNotTell, false) => "Not decided, and the check gave no verdict",
@@ -69,8 +72,8 @@ fn heading(entry: &Entry) -> &'static str {
     }
 }
 
-/// What the intents under a heading do to a build, and why. It is said of adopted intents
-/// with something wrong, because only those can fail one.
+/// What the intents under a heading do to a build, and why, or what their heading does not
+/// show. It is said of adopted intents, because only those can fail a build.
 fn effect(entry: &Entry) -> Option<&'static str> {
     match entry.group {
         Group::AdoptedBroken => Some(
@@ -81,6 +84,9 @@ fn effect(entry: &Entry) -> Option<&'static str> {
         }
         Group::AdoptedNotHeld => Some(NOT_HELD_BEFORE),
         Group::AdoptedCouldNotTell if !entry.gave_verdict => Some(NOT_HELD_BEFORE),
+        Group::AdoptedNotChecked if !entry.looked_at_through.is_empty() => {
+            Some("The others cover only a part. This does not show that any of these is held.")
+        }
         _ => None,
     }
 }
@@ -88,12 +94,24 @@ fn effect(entry: &Entry) -> Option<&'static str> {
 const NOT_HELD_BEFORE: &str =
     "No record says that any of these was held, as it is asked now. This does not fail the build.";
 
+/// Where an intent that no check looked at comes: those of which nothing was looked at,
+/// then those with a fault in what was, and then the others.
+fn part(entry: &Entry) -> u8 {
+    // The library puts the faults first.
+    match entry.looked_at_through.first().map(|specific| specific.kind) {
+        None => 0,
+        Some(StandingKind::NotHeld { .. }) => 1,
+        Some(_) => 2,
+    }
+}
+
 /// The chosen intents under their headings, with everything about each.
 fn in_full(entries: &[Entry], chosen: impl Fn(&Entry) -> bool) -> String {
-    let mut entries: Vec<&Entry> = entries.iter().filter(|entry| chosen(entry)).collect();
+    let all = entries;
+    let mut entries: Vec<&Entry> = all.iter().filter(|entry| chosen(entry)).collect();
     // One with no verdict needs a person sooner than one with no fault, and one that
     // fails the build sooner than one that does not.
-    entries.sort_by_key(|entry| (entry.group, is_counted(entry), entry.code() == 0));
+    entries.sort_by_key(|entry| (entry.group, is_counted(entry), entry.code() == 0, part(entry)));
     let mut text = String::new();
     for section in entries.chunk_by(|a, b| heading(a) == heading(b)) {
         text.push_str(&format!("\n{} ({})\n", heading(section[0]), section.len()));
@@ -101,18 +119,44 @@ fn in_full(entries: &[Entry], chosen: impl Fn(&Entry) -> bool) -> String {
             text.push_str(&format!("{effect}\n"));
         }
         for entry in section {
-            text.push_str(&one(entry));
+            text.push_str(&one(entry, all));
         }
     }
     text
 }
 
-fn one(entry: &Entry) -> String {
+/// How an intent stands after a run that found all this. "Could not tell" has two meanings
+/// in the records, and the run knows which it is.
+fn state(standing: &Standing, all: &[Entry]) -> &'static str {
+    let checked = all
+        .iter()
+        .find(|entry| entry.why.is_none() && entry.after.intent == standing.intent);
+    match checked {
+        Some(entry) if standing.kind == StandingKind::Undetermined => {
+            if entry.gave_verdict {
+                "nothing found wrong"
+            } else {
+                "no verdict"
+            }
+        }
+        _ => words::state(standing),
+    }
+}
+
+/// One intent of a run that found all this.
+fn one(entry: &Entry, all: &[Entry]) -> String {
     let standing = &entry.after;
-    let mut text = words::heading(standing);
     let observation = standing.observation.as_ref();
+    let mut text = if entry.looked_at_through.is_empty() {
+        words::heading(standing)
+    } else {
+        let through = words::through(&entry.looked_at_through, |standing| state(standing, all));
+        format!("  {}: {through}\n", key(&standing.intent))
+    };
     if let Some(why) = &entry.why {
-        text.push_str(&line(why));
+        if entry.looked_at_through.is_empty() {
+            text.push_str(&line(why));
+        }
         // A person may have looked, or a tool that no longer does.
         if let Some(observation) = observation {
             text.push_str(&line(&format!("Earlier: {}", observation.sentence())));

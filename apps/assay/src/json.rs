@@ -148,6 +148,20 @@ pub fn all_without_record(intents: &[WithoutRecord]) -> Value {
     intents.iter().map(without_record).collect()
 }
 
+/// The intents through which a part of another was looked at. The rest about each is found
+/// by its key.
+pub fn through(specific: &[Standing]) -> Value {
+    specific
+        .iter()
+        .map(|standing| {
+            json!({
+                "key": key(&standing.intent),
+                "standing": state(standing.kind.into()),
+            })
+        })
+        .collect()
+}
+
 /// How an intent stands.
 pub fn standing(standing: &Standing) -> Value {
     json!({

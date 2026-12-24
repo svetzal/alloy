@@ -55,6 +55,11 @@ The Ecosystem filter of the Intents page lists an ecosystem inside another one r
 it, with both names, such as "elixir / phoenix". When you choose the outer one, the list has the
 intents of everything inside it too. When you choose the inner one, it has only those.
 
+When an intent has no check of its own for the codebase, its page names the intents that
+specialize it and were checked there, with how each stands. They cover
+[only a part of it](checking-code.md#intents-without-a-check), so they do not show that it is
+held.
+
 ## What you can change
 
 Changes wait in a bar at the bottom of the window until you save them.

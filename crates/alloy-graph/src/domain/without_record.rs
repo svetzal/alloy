@@ -214,7 +214,7 @@ impl DomainModel {
 
     /// True when the catalogue has a check of an intent for one of these
     /// ecosystems.
-    fn has_check(&self, intent: &NamedNode, ecosystems: &BTreeSet<String>) -> bool {
+    pub(super) fn has_check(&self, intent: &NamedNode, ecosystems: &BTreeSet<String>) -> bool {
         self.evidence(intent).iter().any(|evidence| evidence.runs_in(ecosystems))
     }
 

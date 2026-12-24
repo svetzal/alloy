@@ -20,12 +20,13 @@ pub fn run(common: &Common, intent: &str, computer: &Arc<dyn Computer>) -> Resul
     let settings = Settings::read(&*computer.files(), session.root()?, &session.model)?;
     let mut notices = session.notices();
     // Why an intent matters can be read whatever the codebase is written in.
-    let projects = session.projects().unwrap_or_else(|error| {
+    let projects = session.projects().map_err(|error| {
         let error = anyhow::Error::from(error);
         notices.push(format!("Which checks would run is not known: {error:#}"));
-        vec![]
     });
-    let ecosystems = of_all(&projects);
+    let projects = projects.ok();
+    let ecosystems = of_all(projects.as_deref().unwrap_or_default());
+    let through = projects.map(|projects| session.model.looked_at_through(&intent, &projects));
     let standing = session.model.standing(&intent).ok_or_else(|| {
         anyhow!("{} is named in the records, and nothing says what it is", key(&intent))
     })?;
@@ -46,6 +47,7 @@ pub fn run(common: &Common, intent: &str, computer: &Arc<dyn Computer>) -> Resul
         tradeoffs: reasons(ClaimKind::Cost),
     };
     let mut value = json::standing(&standing);
+    value["looked_at_through"] = json!(through.as_deref().map(json::through));
     value["capability"] = json!(why.capability);
     value["strategy"] = json!(why.strategy);
     value["threats"] = json!(why.threats);
@@ -75,7 +77,8 @@ pub fn run(common: &Common, intent: &str, computer: &Arc<dyn Computer>) -> Resul
         "show",
         json!({"codebase": codebase, "catalogue": catalogue, "intent": value}),
     );
-    let text = text(&standing, &why, view.as_ref(), &ecosystems, &given);
+    let through = through.unwrap_or_default();
+    let text = text(&standing, &through, &why, view.as_ref(), &ecosystems, &given);
     Ok(Answer::new(common.json, text, &json, notices))
 }
 
@@ -90,6 +93,7 @@ struct Why {
 
 fn text(
     standing: &Standing,
+    through: &[Standing],
     why: &Why,
     view: Option<&IntentView>,
     ecosystems: &BTreeSet<String>,
@@ -143,6 +147,12 @@ fn text(
         for note in &latest.pointer_notes {
             here.push_str(&line(note));
         }
+    }
+    if !through.is_empty() {
+        here.push_str(&line(&format!(
+            "Only a part of this was looked at, through {}. That does not show whether it is held.",
+            words::through(through, words::state)
+        )));
     }
     text.push_str(&here.lines().map(|line| format!("{}\n", &line[2..])).collect::<String>());
 

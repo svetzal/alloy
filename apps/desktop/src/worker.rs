@@ -1,6 +1,6 @@
 //! What takes time: reading the catalogue and the codebase, and saving. The
 //! worker owns what was opened. The app sends requests and receives replies.
-use alloy_graph::{DomainModel, Draft, Written};
+use alloy_graph::{DomainModel, Draft, Written, ecosystems::Project};
 use alloy_workbench::{Folders, Reading, Session};
 use anyhow::{Error, Result, anyhow};
 use std::sync::mpsc::{Receiver, Sender};
@@ -26,6 +26,8 @@ pub(crate) struct Snapshot {
     pub(crate) model: DomainModel,
     /// The folders it was read from.
     pub(crate) folders: Folders,
+    /// The projects of the codebase, or why they are not known.
+    pub(crate) projects: Result<Vec<Project>, String>,
     /// Who decides about the codebase. `None` when none is open.
     pub(crate) author: Option<String>,
     /// True when the catalogue has changes that are not committed.
@@ -135,6 +137,7 @@ impl Worker {
         let snapshot = Snapshot {
             model: session.model.clone(),
             folders,
+            projects: session.projects().map_err(|error| sentence(&error.into())),
             author: match session.model.codebase() {
                 Some(_) => Some(session.author()?),
                 None => None,

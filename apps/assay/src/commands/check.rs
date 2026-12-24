@@ -71,7 +71,7 @@ pub fn run(
     let (draft, summary) = check::draft(&reports, &session.model, &run)?;
     let after = session.model.with_draft(&draft);
     let without_record = after.without_record(&projects);
-    let entries = entries(&session.model, &after, found, &selection);
+    let entries = entries(&session.model, &after, found, &selection, &projects);
     let declared = session.codebase()?.declared;
     let files = if declared {
         session.save(&draft, args.apply.apply)?.codebase
@@ -145,7 +145,10 @@ fn entry_json(entry: &Entry) -> Value {
     if let Value::Object(fields) = &mut value {
         fields.insert("group".into(), entry.group.name().into());
         match &entry.why {
-            Some(why) => fields.insert("why".into(), why.as_str().into()),
+            Some(why) => {
+                fields.insert("why".into(), why.as_str().into());
+                fields.insert("looked_at_through".into(), json::through(&entry.looked_at_through))
+            }
             None => {
                 fields.insert("gave_verdict".into(), entry.gave_verdict.into());
                 fields
