@@ -211,6 +211,26 @@ pub(crate) fn new_evidence() -> EvidenceInput {
     }
 }
 
+/// What has been said about the status and the confidence of an intent.
+pub(crate) struct StatusForm {
+    pub(crate) intent: NamedNode,
+    pub(crate) status: Option<Status>,
+    /// The confidence that is recorded.
+    pub(crate) recorded: Option<f64>,
+    pub(crate) confidence: f64,
+    pub(crate) has_confidence: bool,
+}
+
+/// What a person says they found when they looked at the open codebase.
+pub(crate) struct FoundForm {
+    pub(crate) intent: NamedNode,
+    pub(crate) outcome: Outcome,
+    pub(crate) note: String,
+    /// What the person counted: a few words and how many.
+    pub(crate) counts: Vec<(String, u64)>,
+    pub(crate) findings: Vec<FindingInput>,
+}
+
 /// An open dialog with what has been typed into it.
 pub(crate) enum Dialog {
     NewIntent(Box<NewIntentForm>),
@@ -226,15 +246,7 @@ pub(crate) enum Dialog {
         editing: Option<NamedNode>,
         input: EvidenceInput,
     },
-    /// The status and the confidence of an intent.
-    Status {
-        intent: NamedNode,
-        status: Option<Status>,
-        /// The confidence that is recorded.
-        recorded: Option<f64>,
-        confidence: f64,
-        has_confidence: bool,
-    },
+    Status(StatusForm),
     PickIntent {
         purpose: IntentPurpose,
         search: String,
@@ -271,15 +283,7 @@ pub(crate) enum Dialog {
         stance: Decision,
         reason: String,
     },
-    /// What a person found when they looked at the open codebase.
-    Found {
-        intent: NamedNode,
-        outcome: Outcome,
-        note: String,
-        /// What the person counted: a few words and how many.
-        counts: Vec<(String, u64)>,
-        findings: Vec<FindingInput>,
-    },
+    Found(FoundForm),
     /// Something the open codebase says of its own about an intent.
     Local {
         intent: NamedNode,

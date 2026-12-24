@@ -1,6 +1,6 @@
 //! The open repository: the page that shows how every intent stands in its
 //! codebase, and the section an intent page shows about it.
-use super::{Act, Dialog, LocalText, count};
+use super::{Act, Dialog, FoundForm, LocalText, count};
 use crate::{
     atoms::{self, ActionStyle, Tone},
     foundations::{self, Palette},
@@ -74,13 +74,13 @@ fn ask_why(intent: &NamedNode, stance: Decision) -> Act {
 }
 
 fn ask_found(intent: &NamedNode) -> Act {
-    Act::Ask(Dialog::Found {
+    Act::Ask(Dialog::Found(FoundForm {
         intent: intent.clone(),
         outcome: Outcome::BorneOut,
         note: String::new(),
         counts: vec![],
         findings: vec![],
-    })
+    }))
 }
 
 /// The badges that qualify one observation.

@@ -1,7 +1,10 @@
 //! The dialogs: one question each, in plain words. A dialog returns the
 //! command to run. The app keeps it open and shows the reason when the
 //! command is refused.
-use super::{Act, Dialog, IntentPurpose, LocalText, NewIntentForm, claims, count, matches};
+use super::{
+    Act, Dialog, FoundForm, IntentPurpose, LocalText, NewIntentForm, StatusForm, claims, count,
+    matches,
+};
 use crate::{
     atoms::{self, ActionStyle, Tone},
     foundations::{self, Palette},
@@ -370,6 +373,102 @@ fn category(ui: &mut Ui, form: &mut NewIntentForm, model: &DomainModel) {
     });
 }
 
+/// The ecosystem, the category and the status of a new intent.
+fn classification(ui: &mut Ui, form: &mut NewIntentForm, model: &DomainModel) {
+    layouts::cluster(ui, |ui| {
+        let shown = if form.ecosystem.is_empty() {
+            GENERAL
+        } else {
+            form.ecosystem.as_str()
+        }
+        .to_owned();
+        choose(ui, "new-intent-ecosystem", "Ecosystem", &shown, |ui| {
+            for name in model.ecosystems() {
+                let value = if name == GENERAL {
+                    String::new()
+                } else {
+                    name.clone()
+                };
+                ui.selectable_value(&mut form.ecosystem, value, name);
+            }
+        });
+        category(ui, form, model);
+        choose(ui, "new-intent-status", "Status", form.status.name(), |ui| {
+            for choice in Status::ALL {
+                ui.selectable_value(&mut form.status, choice, choice.name())
+                    .on_hover_text(choice.meaning());
+            }
+        });
+    });
+    if form.new_category {
+        let name = &mut form.category;
+        let width = ui.available_width();
+        molecules::field(ui, "category", "Name of the category", name, "architecture", width);
+    }
+}
+
+/// The name of the file of a new intent, which follows the title until it is
+/// typed, and where that puts the file.
+fn file_name(ui: &mut Ui, form: &mut NewIntentForm, model: &DomainModel, p: Palette) {
+    let width = ui.available_width();
+    let proposed = new_intent::proposed_name(&form.title);
+    let mut name = form.name.clone().unwrap_or_else(|| proposed.clone());
+    molecules::field(ui, "name", "Name of the file", &mut name, "keep-the-core-pure", width);
+    if form.name.is_some() || name != proposed {
+        form.name = Some(name.clone());
+    }
+    if !name.is_empty() && !form.collection.is_empty() {
+        let key = model.key_for(&form.collection, &form.ecosystem, &name);
+        atoms::muted(
+            ui,
+            &format!(
+                "The file is {}, and the id is {}.",
+                model.record_path(&key),
+                model.proposed_id(&key)
+            ),
+            p,
+        );
+    }
+}
+
+/// What a new intent says: what we do and why, what it costs, and how we know
+/// it is held.
+fn content(ui: &mut Ui, form: &mut NewIntentForm) {
+    const HINT: &str = "One or two sentences";
+    for (id, label, text) in [
+        ("strategy", "What we do", &mut form.strategy),
+        ("capability", "What it gives us", &mut form.capability),
+        ("threat", ClaimKind::Threat.heading(), &mut form.threat),
+        ("expectation", ClaimKind::Expectation.heading(), &mut form.expectation),
+        ("cost", "What it costs", &mut form.cost),
+    ] {
+        molecules::text_area(ui, id, label, text, HINT);
+    }
+    ui.add_space(foundations::SPACE);
+    ui.label(atoms::emphasis("How we know it is held"));
+    evidence(ui, &mut form.evidence);
+}
+
+/// The intent that was typed.
+fn typed_intent(form: &NewIntentForm, model: &DomainModel) -> NewIntent {
+    let name = form.name.clone().unwrap_or_else(|| new_intent::proposed_name(&form.title));
+    let key = model.key_for(&form.collection, &form.ecosystem, &name);
+    NewIntent {
+        id: model.proposed_id(&key),
+        key,
+        title: form.title.clone(),
+        category: form.category.clone(),
+        status: form.status,
+        confidence: None,
+        capability: form.capability.clone(),
+        threat: form.threat.clone(),
+        expectation: form.expectation.clone(),
+        strategy: form.strategy.clone(),
+        tradeoff: form.cost.clone(),
+        evidence: form.evidence.clone(),
+    }
+}
+
 fn new_intent(ui: &mut Ui, form: &mut NewIntentForm, context: &Context) -> Option<Act> {
     let (p, model) = (context.p, context.model);
     heading(
@@ -390,370 +489,247 @@ fn new_intent(ui: &mut Ui, form: &mut NewIntentForm, context: &Context) -> Optio
             ui.set_width(width);
             let title = &mut form.title;
             molecules::field(ui, "title", "Title", title, "What we intend, in a few words", width);
-            layouts::cluster(ui, |ui| {
-                let shown = if form.ecosystem.is_empty() {
-                    GENERAL
-                } else {
-                    form.ecosystem.as_str()
-                }
-                .to_owned();
-                choose(ui, "new-intent-ecosystem", "Ecosystem", &shown, |ui| {
-                    for name in model.ecosystems() {
-                        let value = if name == GENERAL {
-                            String::new()
-                        } else {
-                            name.clone()
-                        };
-                        ui.selectable_value(&mut form.ecosystem, value, name);
-                    }
-                });
-                category(ui, form, model);
-                choose(ui, "new-intent-status", "Status", form.status.name(), |ui| {
-                    for choice in Status::ALL {
-                        ui.selectable_value(&mut form.status, choice, choice.name())
-                            .on_hover_text(choice.meaning());
-                    }
-                });
-            });
-            if form.new_category {
-                let name = &mut form.category;
-                molecules::field(
-                    ui,
-                    "category",
-                    "Name of the category",
-                    name,
-                    "architecture",
-                    width,
-                );
-            }
+            classification(ui, form, model);
             if collections.len() != 1 {
                 let hint = collections.join(", ");
                 let name = &mut form.collection;
                 molecules::field(ui, "collection", "Collection", name, &hint, width);
             }
-            let proposed = new_intent::proposed_name(&form.title);
-            let mut name = form.name.clone().unwrap_or_else(|| proposed.clone());
-            molecules::field(
-                ui,
-                "name",
-                "Name of the file",
-                &mut name,
-                "keep-the-core-pure",
-                width,
-            );
-            if form.name.is_some() || name != proposed {
-                form.name = Some(name.clone());
-            }
-            if !name.is_empty() && !form.collection.is_empty() {
-                let key = model.key_for(&form.collection, &form.ecosystem, &name);
-                atoms::muted(
-                    ui,
-                    &format!(
-                        "The file is {}, and the id is {}.",
-                        model.record_path(&key),
-                        model.proposed_id(&key)
-                    ),
-                    p,
-                );
-            }
-            const HINT: &str = "One or two sentences";
-            for (id, label, text) in [
-                ("strategy", "What we do", &mut form.strategy),
-                ("capability", "What it gives us", &mut form.capability),
-                ("threat", ClaimKind::Threat.heading(), &mut form.threat),
-                ("expectation", ClaimKind::Expectation.heading(), &mut form.expectation),
-                ("cost", "What it costs", &mut form.cost),
-            ] {
-                molecules::text_area(ui, id, label, text, HINT);
-            }
-            ui.add_space(foundations::SPACE);
-            ui.label(atoms::emphasis("How we know it is held"));
-            evidence(ui, &mut form.evidence);
+            file_name(ui, form, model, p);
+            content(ui, form);
         });
     finish(footer(ui, context, "Create the intent", "Cancel"), || {
-        let name = form.name.clone().unwrap_or_else(|| new_intent::proposed_name(&form.title));
-        let key = model.key_for(&form.collection, &form.ecosystem, &name);
-        Command::CreateIntent(Box::new(NewIntent {
-            id: model.proposed_id(&key),
-            key,
-            title: form.title.clone(),
-            category: form.category.clone(),
-            status: form.status,
-            confidence: None,
-            capability: form.capability.clone(),
-            threat: form.threat.clone(),
-            expectation: form.expectation.clone(),
-            strategy: form.strategy.clone(),
-            tradeoff: form.cost.clone(),
-            evidence: form.evidence.clone(),
-        }))
+        Command::CreateIntent(Box::new(typed_intent(form, model)))
     })
 }
 
-fn body(ui: &mut Ui, dialog: &mut Dialog, context: &Context) -> Option<Act> {
-    let p = context.p;
-    match dialog {
-        Dialog::NewIntent(form) => new_intent(ui, form, context),
-        Dialog::Claim { intent, kind, text } => {
-            let (title, explanation) = match kind {
-                ClaimKind::Threat => {
-                    (kind.heading(), "Say what goes wrong when this intent is not held.")
-                }
-                ClaimKind::Expectation => {
-                    (kind.heading(), "Say what we expect to be true that makes this worth doing.")
-                }
-                ClaimKind::Cost => {
-                    ("What it costs", "Say what this intent costs us and we accept.")
-                }
-            };
-            heading(ui, title, explanation, p);
-            molecules::text_area(ui, "text", "What it says", text, "One or two sentences");
-            finish(footer(ui, context, "Add it", "Cancel"), || match kind {
-                ClaimKind::Cost => Command::RecordCost {
-                    intent: intent.clone(),
-                    text: text.clone(),
-                },
-                _ => Command::AddReason {
-                    intent: intent.clone(),
-                    text: text.clone(),
-                    kind: *kind,
-                },
-            })
+/// Say the threat, the expectation or the cost that an intent does not have yet.
+fn claim(
+    ui: &mut Ui,
+    intent: &NamedNode,
+    kind: ClaimKind,
+    text: &mut String,
+    context: &Context,
+) -> Option<Act> {
+    let (title, explanation) = match kind {
+        ClaimKind::Threat => (kind.heading(), "Say what goes wrong when this intent is not held."),
+        ClaimKind::Expectation => {
+            (kind.heading(), "Say what we expect to be true that makes this worth doing.")
         }
-        Dialog::Evidence {
-            intent,
-            editing,
-            input,
-        } => {
-            let (title, confirm) = if editing.is_some() {
-                ("Change evidence", "Change the evidence")
-            } else {
-                ("Add evidence", "Add the evidence")
-            };
-            heading(ui, title, "Say what would show that this intent is held.", p);
-            evidence(ui, input);
-            finish(footer(ui, context, confirm, "Cancel"), || match editing {
-                Some(evidence) => Command::EditEvidence {
-                    evidence: evidence.clone(),
-                    input: input.clone(),
-                },
-                None => Command::AddEvidence {
-                    intent: intent.clone(),
-                    input: input.clone(),
-                },
-            })
-        }
-        Dialog::Status {
-            intent,
-            status,
-            recorded,
-            confidence,
-            has_confidence,
-        } => {
-            heading(
-                ui,
-                "Status and confidence",
-                "Say where this intent is in its life and how confident we are that it is right.",
-                p,
-            );
-            let label = ui.label(RichText::new("Status").size(foundations::SMALL_TEXT));
-            egui::ComboBox::from_id_salt("intent-status")
-                .selected_text(status.map_or("Not said", Status::name))
-                .show_ui(ui, |ui| {
-                    // A record that says its status has to go on saying one.
-                    if status.is_none() {
-                        ui.selectable_value(status, None, "Not said");
-                    }
-                    for choice in Status::ALL {
-                        ui.selectable_value(status, Some(choice), choice.name())
-                            .on_hover_text(choice.meaning());
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-            if let Some(status) = status {
-                atoms::muted(ui, status.meaning(), p);
-            }
-            ui.checkbox(has_confidence, "Record a confidence");
-            if *has_confidence {
-                let label = ui.label(RichText::new("Confidence").size(foundations::SMALL_TEXT));
-                ui.scope(|ui| {
-                    // The rail of a slider has the colour of a control, which is
-                    // the colour of the dialog.
-                    ui.visuals_mut().widgets.inactive.bg_fill = p.border;
-                    ui.spacing_mut().slider_width = foundations::METER_WIDTH;
-                    ui.add(
-                        egui::Slider::new(confidence, 0.0..=1.0)
-                            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
-                    )
-                    .labelled_by(label.id);
-                });
-            }
-            finish(footer(ui, context, "Save", "Cancel"), || Command::SetStatus {
-                intent: intent.clone(),
-                status: *status,
-                // A number that was not changed stays exactly as it is.
-                confidence: has_confidence.then(|| {
-                    recorded
-                        .filter(|recorded| recorded == confidence)
-                        .unwrap_or_else(|| (*confidence * 100.0).round() / 100.0)
-                }),
-            })
-        }
-        Dialog::PickIntent { purpose, search } => pick_intent(ui, purpose, search, context),
-        Dialog::PickClaim { purpose, search } => claims::pick(ui, purpose, search, context),
-        Dialog::NewClaim(form) => claims::new_claim(ui, form, context),
-        Dialog::Share {
-            claim,
-            file,
-            others,
-        } => claims::share(ui, claim, file, others, context),
-        Dialog::OwnWords {
-            intent,
+        ClaimKind::Cost => ("What it costs", "Say what this intent costs us and we accept."),
+    };
+    heading(ui, title, explanation, context.p);
+    molecules::text_area(ui, "text", "What it says", text, "One or two sentences");
+    finish(footer(ui, context, "Add it", "Cancel"), || match kind {
+        ClaimKind::Cost => Command::RecordCost {
+            intent: intent.clone(),
+            text: text.clone(),
+        },
+        _ => Command::AddReason {
+            intent: intent.clone(),
+            text: text.clone(),
             kind,
-            text,
-            earlier,
-        } => claims::own_words(ui, intent, *kind, text, earlier.as_deref(), context),
-        Dialog::Save => save(ui, context),
-        Dialog::Describe { title, description } => describe(ui, title, description, context),
-        Dialog::Decide {
-            intent,
-            stance,
-            reason,
-        } => {
-            let title = context.model.title(intent);
-            let (heading_text, explanation, confirm) = match stance {
-                Decision::Declined => (
-                    "Not for this codebase",
-                    format!(
-                        "Say why this codebase decides against '{title}'. The reason is kept as what this codebase expects."
-                    ),
-                    "Record the decision",
-                ),
-                _ => (
-                    "Later",
-                    format!(
-                        "Say why this codebase puts off '{title}', and what would bring it back. The reason is kept as what this codebase expects."
-                    ),
-                    "Put it off",
-                ),
-            };
-            heading(ui, heading_text, &explanation, p);
-            molecules::text_area(ui, "reason", "Why", reason, "One or two sentences");
-            footer(ui, context, confirm, "Cancel").map(|confirmed| {
-                if confirmed {
-                    Act::Decide {
-                        intent: intent.clone(),
-                        stance: *stance,
-                        reason: Some(reason.clone()),
-                    }
-                } else {
-                    Act::CloseDialog
-                }
-            })
-        }
-        Dialog::Found {
-            intent,
-            outcome,
-            note,
-            counts,
-            findings,
-        } => found(ui, intent, outcome, note, counts, findings, context),
-        Dialog::Local { intent, what, text } => {
-            let (title, explanation, label, confirm) = match what {
-                LocalText::Strategy => (
-                    "How we do it here",
-                    "Say how this codebase does it, when that differs from the shared strategy. Leave it empty to go back to the shared one.",
-                    "What we do here",
-                    "Save it",
-                ),
-                LocalText::Reason(_) => (
-                    "What we expect here",
-                    "Say what this codebase expects that makes this matter here, or what goes wrong here otherwise. It is kept with this codebase, not with the shared intent.",
-                    "What it says",
-                    "Add it",
-                ),
-                LocalText::Paths => (
-                    "Where it applies here",
-                    "Name the paths in this codebase this applies to, from the root of the codebase, one to a line. Leave it empty when it applies to all of it.",
-                    "Paths",
-                    "Save it",
-                ),
-                LocalText::Cost => (
-                    "A cost of our own",
-                    "Say what this costs this codebase. It is kept with this codebase, not with the shared intent.",
-                    "The cost",
-                    "Record the cost",
-                ),
-            };
-            heading(ui, title, explanation, p);
-            if let LocalText::Reason(kind) = what {
-                kind_choice(ui, kind, &[ClaimKind::Threat, ClaimKind::Expectation]);
+        },
+    })
+}
+
+/// Ask an intent for evidence, or change the evidence it asks for.
+fn ask_evidence(
+    ui: &mut Ui,
+    intent: &NamedNode,
+    editing: Option<&NamedNode>,
+    input: &mut EvidenceInput,
+    context: &Context,
+) -> Option<Act> {
+    let (title, confirm) = if editing.is_some() {
+        ("Change evidence", "Change the evidence")
+    } else {
+        ("Add evidence", "Add the evidence")
+    };
+    heading(ui, title, "Say what would show that this intent is held.", context.p);
+    evidence(ui, input);
+    finish(footer(ui, context, confirm, "Cancel"), || match editing {
+        Some(evidence) => Command::EditEvidence {
+            evidence: evidence.clone(),
+            input: input.clone(),
+        },
+        None => Command::AddEvidence {
+            intent: intent.clone(),
+            input: input.clone(),
+        },
+    })
+}
+
+fn status_choice(ui: &mut Ui, status: &mut Option<Status>, p: Palette) {
+    let label = ui.label(RichText::new("Status").size(foundations::SMALL_TEXT));
+    egui::ComboBox::from_id_salt("intent-status")
+        .selected_text(status.map_or("Not said", Status::name))
+        .show_ui(ui, |ui| {
+            // A record that says its status has to go on saying one.
+            if status.is_none() {
+                ui.selectable_value(status, None, "Not said");
             }
-            let hint = if *what == LocalText::Paths {
-                "crates/server"
-            } else {
-                "One or two sentences"
-            };
-            molecules::text_area(ui, "text", label, text, hint);
-            finish(footer(ui, context, confirm, "Cancel"), || match what {
-                LocalText::Strategy => Command::SetLocalStrategy {
-                    intent: intent.clone(),
-                    text: text.clone(),
-                },
-                LocalText::Reason(kind) => Command::AddLocalReason {
-                    intent: intent.clone(),
-                    text: text.clone(),
-                    kind: *kind,
-                },
-                LocalText::Cost => Command::RecordLocalCost {
-                    intent: intent.clone(),
-                    text: text.clone(),
-                },
-                LocalText::Paths => Command::SetLocalScope {
-                    intent: intent.clone(),
-                    paths: text.lines().map(str::to_owned).collect(),
-                },
-            })
-        }
+            for choice in Status::ALL {
+                ui.selectable_value(status, Some(choice), choice.name())
+                    .on_hover_text(choice.meaning());
+            }
+        })
+        .response
+        .labelled_by(label.id);
+    if let Some(status) = status {
+        atoms::muted(ui, status.meaning(), p);
     }
 }
 
-/// The dialog for what a person found when they looked.
-fn found(
-    ui: &mut Ui,
-    intent: &NamedNode,
-    outcome: &mut Outcome,
-    note: &mut String,
-    counts: &mut Vec<(String, u64)>,
-    findings: &mut Vec<FindingInput>,
-    context: &Context,
-) -> Option<Act> {
-    let p = context.p;
-    // A codebase keeps one observation of an intent, so say what this one
-    // takes the place of.
-    let replaces = context
-        .model
-        .standing(intent)
-        .and_then(|standing| standing.observation)
-        .map_or_else(String::new, |earlier| {
-            format!(" It takes the place of what is recorded now: {}", earlier.sentence())
+/// Whether to record a confidence, and how high it is.
+fn confidence_choice(ui: &mut Ui, form: &mut StatusForm, p: Palette) {
+    ui.checkbox(&mut form.has_confidence, "Record a confidence");
+    if form.has_confidence {
+        let label = ui.label(RichText::new("Confidence").size(foundations::SMALL_TEXT));
+        ui.scope(|ui| {
+            // The rail of a slider has the colour of a control, which is
+            // the colour of the dialog.
+            ui.visuals_mut().widgets.inactive.bg_fill = p.border;
+            ui.spacing_mut().slider_width = foundations::METER_WIDTH;
+            ui.add(
+                egui::Slider::new(&mut form.confidence, 0.0..=1.0)
+                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+            )
+            .labelled_by(label.id);
         });
+    }
+}
+
+/// The dialog for the status and the confidence of an intent.
+fn status(ui: &mut Ui, form: &mut StatusForm, context: &Context) -> Option<Act> {
+    let p = context.p;
     heading(
         ui,
-        "Record what you found",
-        &format!(
-            "You looked at this codebase for '{}'. Say what you found. It is recorded with your name, today's date and the revision the codebase is at.{replaces}",
-            context.model.title(intent)
-        ),
+        "Status and confidence",
+        "Say where this intent is in its life and how confident we are that it is right.",
         p,
     );
-    ui.label(RichText::new("What did you find?").size(foundations::SMALL_TEXT));
-    for choice in Outcome::ALL {
-        ui.radio_value(outcome, choice, choice.words());
+    status_choice(ui, &mut form.status, p);
+    confidence_choice(ui, form, p);
+    finish(footer(ui, context, "Save", "Cancel"), || Command::SetStatus {
+        intent: form.intent.clone(),
+        status: form.status,
+        // A number that was not changed stays exactly as it is.
+        confidence: form.has_confidence.then(|| {
+            form.recorded
+                .filter(|recorded| *recorded == form.confidence)
+                .unwrap_or_else(|| (form.confidence * 100.0).round() / 100.0)
+        }),
+    })
+}
+
+/// Ask why the codebase decides against an intent or puts it off.
+fn decide(
+    ui: &mut Ui,
+    intent: &NamedNode,
+    stance: Decision,
+    reason: &mut String,
+    context: &Context,
+) -> Option<Act> {
+    let title = context.model.title(intent);
+    let (heading_text, explanation, confirm) = match stance {
+        Decision::Declined => (
+            "Not for this codebase",
+            format!(
+                "Say why this codebase decides against '{title}'. The reason is kept as what this codebase expects."
+            ),
+            "Record the decision",
+        ),
+        _ => (
+            "Later",
+            format!(
+                "Say why this codebase puts off '{title}', and what would bring it back. The reason is kept as what this codebase expects."
+            ),
+            "Put it off",
+        ),
+    };
+    heading(ui, heading_text, &explanation, context.p);
+    molecules::text_area(ui, "reason", "Why", reason, "One or two sentences");
+    footer(ui, context, confirm, "Cancel").map(|confirmed| {
+        if confirmed {
+            Act::Decide {
+                intent: intent.clone(),
+                stance,
+                reason: Some(reason.clone()),
+            }
+        } else {
+            Act::CloseDialog
+        }
+    })
+}
+
+/// Say something that holds in this codebase alone about an intent.
+fn local(
+    ui: &mut Ui,
+    intent: &NamedNode,
+    what: &mut LocalText,
+    text: &mut String,
+    context: &Context,
+) -> Option<Act> {
+    let (title, explanation, label, confirm) = match what {
+        LocalText::Strategy => (
+            "How we do it here",
+            "Say how this codebase does it, when that differs from the shared strategy. Leave it empty to go back to the shared one.",
+            "What we do here",
+            "Save it",
+        ),
+        LocalText::Reason(_) => (
+            "What we expect here",
+            "Say what this codebase expects that makes this matter here, or what goes wrong here otherwise. It is kept with this codebase, not with the shared intent.",
+            "What it says",
+            "Add it",
+        ),
+        LocalText::Paths => (
+            "Where it applies here",
+            "Name the paths in this codebase this applies to, from the root of the codebase, one to a line. Leave it empty when it applies to all of it.",
+            "Paths",
+            "Save it",
+        ),
+        LocalText::Cost => (
+            "A cost of our own",
+            "Say what this costs this codebase. It is kept with this codebase, not with the shared intent.",
+            "The cost",
+            "Record the cost",
+        ),
+    };
+    heading(ui, title, explanation, context.p);
+    if let LocalText::Reason(kind) = what {
+        kind_choice(ui, kind, &[ClaimKind::Threat, ClaimKind::Expectation]);
     }
-    ui.add_space(foundations::SPACE / 2.0);
-    molecules::text_area(ui, "note", "A note", note, "What you looked at and what you saw");
+    let hint = if *what == LocalText::Paths {
+        "crates/server"
+    } else {
+        "One or two sentences"
+    };
+    molecules::text_area(ui, "text", label, text, hint);
+    finish(footer(ui, context, confirm, "Cancel"), || match what {
+        LocalText::Strategy => Command::SetLocalStrategy {
+            intent: intent.clone(),
+            text: text.clone(),
+        },
+        LocalText::Reason(kind) => Command::AddLocalReason {
+            intent: intent.clone(),
+            text: text.clone(),
+            kind: *kind,
+        },
+        LocalText::Cost => Command::RecordLocalCost {
+            intent: intent.clone(),
+            text: text.clone(),
+        },
+        LocalText::Paths => Command::SetLocalScope {
+            intent: intent.clone(),
+            paths: text.lines().map(str::to_owned).collect(),
+        },
+    })
+}
+
+/// What the person counted, each as a few words and a number.
+fn counted(ui: &mut Ui, counts: &mut Vec<(String, u64)>, p: Palette) {
     ui.label(RichText::new("Things you counted").size(foundations::SMALL_TEXT));
     let mut removed = None;
     for (index, (name, number)) in counts.iter_mut().enumerate() {
@@ -775,7 +751,10 @@ fn found(
     if atoms::small_action(ui, "Add a count", "Add one thing you counted", true, p).clicked() {
         counts.push((String::new(), 0));
     }
-    ui.add_space(foundations::SPACE / 2.0);
+}
+
+/// The places where the person saw it.
+fn places(ui: &mut Ui, findings: &mut Vec<FindingInput>, p: Palette) {
     ui.label(RichText::new("Places you saw it").size(foundations::SMALL_TEXT));
     let mut removed = None;
     for (index, finding) in findings.iter_mut().enumerate() {
@@ -806,37 +785,119 @@ fn found(
     if atoms::small_action(ui, "Add a place", "Add one place you saw it", true, p).clicked() {
         findings.push(FindingInput::default());
     }
+}
+
+/// What the person found, as it was typed. A box that was left empty says nothing.
+fn typed_finding(form: &FoundForm) -> Act {
+    let filled = |text: &Option<String>| {
+        text.as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    Act::Found {
+        intent: form.intent.clone(),
+        outcome: form.outcome,
+        note: form.note.clone(),
+        measures: form
+            .counts
+            .iter()
+            .map(|(name, number)| Measure {
+                name: name.clone(),
+                value: MeasureValue::Count(*number),
+            })
+            .collect(),
+        findings: form
+            .findings
+            .iter()
+            .map(|finding| FindingInput {
+                value: filled(&finding.value),
+                path: filled(&finding.path),
+                ..finding.clone()
+            })
+            .collect(),
+    }
+}
+
+/// The dialog for what a person found when they looked.
+fn found(ui: &mut Ui, form: &mut FoundForm, context: &Context) -> Option<Act> {
+    let p = context.p;
+    // A codebase keeps one observation of an intent, so say what this one
+    // takes the place of.
+    let replaces = context
+        .model
+        .standing(&form.intent)
+        .and_then(|standing| standing.observation)
+        .map_or_else(String::new, |earlier| {
+            format!(" It takes the place of what is recorded now: {}", earlier.sentence())
+        });
+    heading(
+        ui,
+        "Record what you found",
+        &format!(
+            "You looked at this codebase for '{}'. Say what you found. It is recorded with your name, today's date and the revision the codebase is at.{replaces}",
+            context.model.title(&form.intent)
+        ),
+        p,
+    );
+    ui.label(RichText::new("What did you find?").size(foundations::SMALL_TEXT));
+    for choice in Outcome::ALL {
+        ui.radio_value(&mut form.outcome, choice, choice.words());
+    }
+    ui.add_space(foundations::SPACE / 2.0);
+    molecules::text_area(
+        ui,
+        "note",
+        "A note",
+        &mut form.note,
+        "What you looked at and what you saw",
+    );
+    counted(ui, &mut form.counts, p);
+    ui.add_space(foundations::SPACE / 2.0);
+    places(ui, &mut form.findings, p);
     footer(ui, context, "Record it", "Cancel").map(|confirmed| {
-        if !confirmed {
-            return Act::CloseDialog;
-        }
-        let filled = |text: &Option<String>| {
-            text.as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-        };
-        Act::Found {
-            intent: intent.clone(),
-            outcome: *outcome,
-            note: note.clone(),
-            measures: counts
-                .iter()
-                .map(|(name, number)| Measure {
-                    name: name.clone(),
-                    value: MeasureValue::Count(*number),
-                })
-                .collect(),
-            findings: findings
-                .iter()
-                .map(|finding| FindingInput {
-                    value: filled(&finding.value),
-                    path: filled(&finding.path),
-                    ..finding.clone()
-                })
-                .collect(),
+        if confirmed {
+            typed_finding(form)
+        } else {
+            Act::CloseDialog
         }
     })
+}
+
+fn body(ui: &mut Ui, dialog: &mut Dialog, context: &Context) -> Option<Act> {
+    match dialog {
+        Dialog::NewIntent(form) => new_intent(ui, form, context),
+        Dialog::Claim { intent, kind, text } => claim(ui, intent, *kind, text, context),
+        Dialog::Evidence {
+            intent,
+            editing,
+            input,
+        } => ask_evidence(ui, intent, editing.as_ref(), input, context),
+        Dialog::Status(form) => status(ui, form, context),
+        Dialog::PickIntent { purpose, search } => pick_intent(ui, purpose, search, context),
+        Dialog::PickClaim { purpose, search } => claims::pick(ui, purpose, search, context),
+        Dialog::NewClaim(form) => claims::new_claim(ui, form, context),
+        Dialog::Share {
+            claim,
+            file,
+            others,
+        } => claims::share(ui, claim, file, others, context),
+        Dialog::OwnWords {
+            intent,
+            kind,
+            text,
+            earlier,
+        } => claims::own_words(ui, intent, *kind, text, earlier.as_deref(), context),
+        Dialog::Save => save(ui, context),
+        Dialog::Describe { title, description } => describe(ui, title, description, context),
+        Dialog::Decide {
+            intent,
+            stance,
+            reason,
+        } => decide(ui, intent, *stance, reason, context),
+        Dialog::Found(form) => found(ui, form, context),
+        Dialog::Local { intent, what, text } => local(ui, intent, what, text, context),
+    }
 }
 
 /// Draw the open dialog over the page.

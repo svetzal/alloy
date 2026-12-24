@@ -1,8 +1,8 @@
 //! The Intents list and the page of one intent.
 use super::{
     Act, ClaimPurpose, Dialog, EditTarget, Editor, Field, InlineEdit, IntentFilter, IntentPurpose,
-    TextStyle, claims, count, editable, intent_links, new_evidence, note_on_sharing, origin_mark,
-    outside_the_catalogue,
+    StatusForm, TextStyle, claims, count, editable, intent_links, new_evidence, note_on_sharing,
+    origin_mark, outside_the_catalogue,
 };
 use crate::{
     atoms::{self, ActionStyle, Tone},
@@ -440,13 +440,13 @@ fn header(ui: &mut Ui, view: &IntentView, editor: &mut Editor, p: Palette) -> Op
 
 fn status(ui: &mut Ui, view: &IntentView, p: Palette) -> Option<Act> {
     let ask = || {
-        Act::Ask(Dialog::Status {
+        Act::Ask(Dialog::Status(StatusForm {
             intent: view.iri.clone(),
             status: view.status.as_ref().and_then(|status| Status::from_word(&status.value)),
             recorded: view.confidence.as_ref().map(|(value, _)| *value),
             confidence: view.confidence.as_ref().map_or(0.5, |(value, _)| *value),
             has_confidence: view.confidence.is_some(),
-        })
+        }))
     };
     if view.status.is_none() && view.confidence.is_none() {
         const NONE: &str = "No status or confidence recorded yet.";
