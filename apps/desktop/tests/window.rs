@@ -144,6 +144,304 @@ mod reading {
     }
 }
 
+/// What the first page finds in the catalogue and the codebase, and where it leads.
+mod overview {
+    use super::*;
+    use eframe::egui::accesskit::Toggled;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    /// The texts of the page from top to bottom, each once. The lines that a text in view
+    /// is drawn on are left out.
+    fn read_down(window: &Window) -> Vec<String> {
+        window
+            .harness
+            .root()
+            .children_recursive()
+            .map(|node| node.accesskit_node())
+            .filter(|node| node.role() != Role::TextRun)
+            .filter_map(|node| node.label().or_else(|| node.value()))
+            .collect()
+    }
+
+    /// What the page says after one text and before another.
+    #[track_caller]
+    fn between(window: &Window, from: &str, to: &str) -> Vec<String> {
+        window.expect(from);
+        window.expect(to);
+        let texts = read_down(window).into_iter().skip_while(|text| text != from).skip(1);
+        texts.take_while(|text| text != to).collect()
+    }
+
+    /// The small world, and seven of everything that the page looks for, which is more
+    /// than it lists.
+    fn crowded() -> World {
+        let world = World::new();
+        let mut records = String::from(
+            "@prefix k: <https://vetzal.com/ns/knowledge#> .
+@prefix o: <https://vetzal.com/ns/observation#> .
+@prefix claim: <https://vetzal.com/id/claim/> .
+@prefix codebase: <https://vetzal.com/id/codebase/> .
+@prefix intent: <https://vetzal.com/id/intent/> .
+@prefix observation: <https://vetzal.com/id/observation/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+",
+        );
+        for n in 1..=7 {
+            world.teach(&format!("craftsperson/plain-{n}"), &format!("title = \"Plain {n}\"\n"));
+            let used = format!("threat = {{ claim = \"shared/used-{n}\" }}\n");
+            world.teach(&format!("craftsperson/old-{n}"), &format!("title = \"Old {n}\"\n{used}"));
+            world.teach(
+                &format!("craftsperson/new-{n}"),
+                &format!(
+                    "title = \"New {n}\"\n{used}expectation = \"Alike {n}.\"
+relations = [{{ type = \"supersedes\", target = \"craftsperson/old-{n}\" }}]\n"
+                ),
+            );
+            world.teach(
+                &format!("craftsperson/child-{n}"),
+                &format!(
+                    "title = \"Child {n}\"\nexpectation = \"alike {n}\"
+relations = [{{ type = \"specializes\", target = \"craftsperson/old-{n}\" }}]\n"
+                ),
+            );
+            for name in ["used", "unused"] {
+                world.put(
+                    world.claim_file(&format!("shared/{name}-{n}")),
+                    format!("kind = \"threat\"\ntext = \"Claim {n} is {name}.\"\n"),
+                );
+            }
+            records.push_str(&format!(
+                "claim:craftsperson.child-{n}.expectation k:contestedBy \"Not seen.\" .
+observation:child-{n} a o:Observation ; o:of intent:craftsperson.child-{n} ;
+  o:inCodebase codebase:sample ; o:found o:notBorneOut ;
+  o:observedAt \"2026-11-20T09:00:00Z\"^^xsd:dateTime .
+"
+            ));
+        }
+        world.put(world.record_file("crowd.ttl"), records);
+        world
+    }
+
+    /// Follow one of the links with this text, counted from the top of the page.
+    fn follow(window: &mut Window, label: &str, index: usize) {
+        window.harness.get_all_by_label(label).nth(index).unwrap().scroll_to_me();
+        window.settle();
+        window.harness.get_all_by_label(label).nth(index).unwrap().click();
+        window.settle();
+    }
+
+    /// Which of these filters of a list are on.
+    fn filters_on<'a>(window: &Window, filters: &[&'a str]) -> Vec<&'a str> {
+        let on = |filter: &&str| {
+            let chip = window.harness.get_by_role_and_label(Role::Button, filter);
+            chip.accesskit_node().toggled() == Some(Toggled::True)
+        };
+        filters.iter().copied().filter(on).collect()
+    }
+
+    #[test]
+    fn what_is_in_order_is_named_and_nothing_is_flagged() {
+        let world = World::new();
+        world.take_out(world.codebase().join(".intent"));
+        world.take_out(world.intent_file("craftsperson/rust/sparse"));
+        world.take_out(world.intent_file("craftsperson/odd-relation"));
+        let window = world.window();
+        assert!(!window.shows("Check"));
+        let texts = read_down(&window).into_iter();
+        let said: Vec<String> =
+            texts.skip_while(|text| text != "Nothing to do here").skip(1).take(6).collect();
+        assert_eq!(
+            said,
+            [
+                "Nothing in this codebase needs attention.",
+                "Every intent has a recorded reason.",
+                "No intent rests on a contested claim.",
+                "No intent specializes a replaced intent.",
+                "No claim is unused.",
+                "No two claims say the same thing.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_check_made_with_older_check_code_is_said_after_how_the_intent_stands() {
+        let world = World::new();
+        world.commit_catalogue();
+        world.take_out(world.record_file("intents.ttl"));
+        world.put(
+            world.record_file("observations.ttl"),
+            "@prefix o: <https://vetzal.com/ns/observation#> .
+@prefix codebase: <https://vetzal.com/id/codebase/> .
+@prefix intent: <https://vetzal.com/id/intent/> .
+@prefix observation: <https://vetzal.com/id/observation/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+observation:a a o:Observation ; o:of intent:craftsperson.isolate-functional-core ;
+  o:inCodebase codebase:sample ; o:found o:borneOut ; o:atAtlasRevision \"older999\" ;
+  o:observedAt \"2026-11-20T09:00:00Z\"^^xsd:dateTime .
+",
+        );
+        let mut window = world.window();
+        assert_eq!(
+            between(
+                &window,
+                "1 intent needs attention in Sample service",
+                "2 intents have no recorded reasons"
+            ),
+            [
+                "Check",
+                "Checked before the intent changed, not held, drifted, not settled by the latest check, held but not recorded as adopted, or checked with older check code.",
+                GENERAL,
+                "Held here. Not yet recorded as adopted. Checked with older check code.",
+            ]
+        );
+        window.click(GENERAL);
+        window.expect("In this codebase");
+    }
+
+    #[test]
+    fn an_intent_on_a_contested_claim_is_named_with_the_claim() {
+        let world = World::new();
+        world.put(
+            world.record_file("doubt.ttl"),
+            "@prefix k: <https://vetzal.com/ns/knowledge#> .
+@prefix claim: <https://vetzal.com/id/claim/> .
+claim:craftsperson.isolate-functional-core.threat k:contestedBy \"It was fast here.\" .
+",
+        );
+        let mut window = world.window();
+        assert_eq!(
+            between(&window, "1 intent rests on a contested claim", "Nothing to do here"),
+            [
+                "Check",
+                "Something gives a reason to doubt a claim these depend on.",
+                GENERAL,
+                &format!("rests on '{THREAT}'"),
+            ]
+        );
+        assert!(!window.shows("No intent rests on a contested claim."));
+        window.click(GENERAL);
+        window.expect("Contested reason");
+    }
+
+    #[test]
+    fn a_replaced_intent_is_named_with_what_still_specializes_it() {
+        let world = World::new();
+        world.teach(
+            "craftsperson/new",
+            "title = \"Keep the core pure\"\nthreat = \"Rules hide in handlers.\"
+relations = [{ type = \"supersedes\", target = \"craftsperson/isolate-functional-core\" }]\n",
+        );
+        let mut window = world.window_on_the_catalogue();
+        assert_eq!(
+            between(&window, "1 replaced intent is still specialized", "Nothing to do here"),
+            [
+                "Check",
+                "What specializes them was not moved to the replacement. Consider moving it.",
+                GENERAL,
+                &format!("is still specialized by '{RUST}'"),
+            ]
+        );
+        window.click(GENERAL);
+        window.expect("This intent has been replaced");
+    }
+
+    #[test]
+    fn claims_are_flagged_when_unused_or_alike_and_named_when_shared() {
+        let world = World::new();
+        world.teach_claims();
+        world.put(
+            world.claim_file("comprehension/names"),
+            "kind = \"threat\"\ntext = \"A name says something else.\"\n",
+        );
+        let shared = "threat = { claim = \"comprehension/purpose\" }";
+        let alike = "expectation = \"more people will call this code than wrote it\"";
+        for name in ["one", "two"] {
+            world.teach(
+                &format!("craftsperson/{name}"),
+                &format!("title = \"Rule {name}\"\n{shared}\n"),
+            );
+        }
+        world.teach("craftsperson/three", &format!("title = \"Rule three\"\n{alike}\n"));
+        let mut window = world.window_on_the_catalogue();
+        let purpose = "A reader cannot tell what the code is for.";
+        assert_eq!(
+            between(&window, "1 claim is not used by any intent", "Nothing to do here"),
+            [
+                "No intent rests on them or accepts them.",
+                "A name says something else.",
+                "1 group of claims says the same thing more than once",
+                "Each may be one idea recorded several times.",
+                "More people will call this code than wrote it.",
+                "2 claims, almost the same words",
+                "1 claim is shared by several intents",
+                "Nothing is wrong. Weakening one of these affects every intent that uses it.",
+                purpose,
+                "used by 2 intents",
+            ]
+        );
+        window.click(purpose);
+        window.expect("Intents that depend on this");
+        window.expect("Rule one");
+    }
+
+    #[test]
+    fn a_long_check_lists_the_first_few_and_the_checks_keep_their_order() {
+        let window = crowded().window();
+        let headings = [
+            "10 intents need attention in Sample service",
+            "9 intents have no recorded reasons",
+            "7 intents rest on a contested claim",
+            "7 replaced intents are still specialized",
+            "7 claims are not used by any intent",
+            "7 groups of claims say the same thing more than once",
+            "7 claims are shared by several intents",
+        ];
+        let texts = read_down(&window);
+        let found: Vec<&str> = texts
+            .iter()
+            .map(String::as_str)
+            .filter(|text| headings.contains(text) || text.starts_with("Show them all"))
+            .collect();
+        let expected: Vec<&str> = headings
+            .into_iter()
+            .zip([
+                "Show them all in This codebase",
+                "Show them all in Intents",
+                "Show them all in Intents",
+                "Show them all in Intents",
+                "Show them all in Knowledge",
+                "Show them all in Knowledge",
+                "Show them all in Knowledge",
+            ])
+            .flat_map(|(heading, link)| [heading, link])
+            .collect();
+        assert_eq!(found, expected);
+        assert_eq!(texts.iter().filter(|text| text.starts_with("rests on '")).count(), 6);
+        assert!(!window.shows("Nothing to do here"));
+    }
+
+    #[test]
+    fn the_rest_of_each_check_is_one_click_away() {
+        const INTENTS: [&str; 3] = ["No reasons", "Contested reason", "Replaced"];
+        const CLAIMS: [&str; 3] = ["Unused", "Has identical twins", "Shared"];
+        let world = crowded();
+        for (index, filter) in INTENTS.into_iter().enumerate() {
+            let mut window = world.window();
+            follow(&mut window, "Show them all in Intents", index);
+            window.expect("Choose an intent");
+            assert_eq!(filters_on(&window, &INTENTS), [filter]);
+        }
+        for (index, filter) in CLAIMS.into_iter().enumerate() {
+            let mut window = world.window();
+            follow(&mut window, "Show them all in Knowledge", index);
+            assert_eq!(filters_on(&window, &CLAIMS), [filter]);
+        }
+        let mut window = world.window();
+        window.click("Show them all in This codebase");
+        window.expect("Declined or put off");
+    }
+}
+
 /// Which folders the window says that it reads.
 mod folders {
     use super::*;
