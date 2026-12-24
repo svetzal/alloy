@@ -680,6 +680,7 @@ Minimize unsafe scope and expose unsafe implementation details through a narrowl
 - What it gives: Most of the codebase can rely on compiler-enforced safety without revalidating low-level invariants.
 - What it costs: Safe wrappers can add validation cost and may expose less flexibility than the underlying primitive.
 - How it is judged: Unsafe operations are localized, and external callers use safe interfaces with enforced preconditions.
+- How it is judged: No library makes a native function or a static mut public, outside a module or a package whose name says that it is raw.
 - Also adopted, and covered by this: Use language and ecosystem idioms deliberately.
 - In the catalogue: `craftsperson/rust/encapsulate-unsafe-behind-safe-apis`
 
@@ -983,6 +984,7 @@ Assume foreign functions are unsafe and document pointer validity, thread-safety
 - What it gives: Foreign-function boundaries remain sound across language and runtime assumptions.
 - What it costs: Thorough FFI contracts take substantial effort and may still depend on incomplete upstream documentation.
 - How it is judged: Each FFI surface documents its pointer, lifetime, ownership, thread, and memory-model contract.
+- How it is judged: Each function that is declared in an extern block or offered to other languages, and that has raw pointers, has documentation or a comment beside it.
 - Also adopted, and covered by this: Document public contracts.
 - In the catalogue: `craftsperson/rust/document-ffi-assumptions`
 
@@ -1090,6 +1092,7 @@ Run the applicable nightly address, memory, or thread sanitizer for high-risk na
 - What it gives: Native high-risk execution can expose memory corruption, leaks, and concurrency races before release.
 - What it costs: Sanitizer builds are slow, platform-constrained, resource-intensive, and can alter timing or memory behavior.
 - How it is judged: Selected sanitizer runs complete without findings for representative supported targets, with platform limitations documented.
+- How it is judged: Where a package builds native code, calls it and has tests, a gate runs them with a sanitizer, or the project writes about one.
 - In the catalogue: `craftsperson/rust/detect-memory-and-race-faults-with-sanitizers`
 
 ### Detect undefined behavior with Miri
@@ -1100,6 +1103,7 @@ Run applicable tests under nightly Miri for unsafe, FFI, or otherwise memory-mod
 - What it gives: Unsafe and FFI code can be exercised against Rust's interpreter-level validity rules.
 - What it costs: Miri is slow, requires nightly, does not support every platform interaction, and explores only executed paths.
 - How it is judged: cargo +nightly miri test passes for the supported high-risk test surface, with exclusions documented.
+- How it is judged: Where a package has unsafe code and tests, and no native code, a gate runs cargo miri test, or the project writes about Miri.
 - In the catalogue: `craftsperson/rust/detect-undefined-behavior-with-miri`
 
 ### Enforce zero curated warnings in CI
@@ -1250,6 +1254,7 @@ Treat feature flags and default-features behavior as compatibility invariants an
 - What it gives: Consumers can opt into and out of crate capabilities without unexpected compatibility changes.
 - What it costs: Stable feature semantics can constrain cleanup and make the feature matrix more expensive to maintain.
 - How it is judged: Representative feature combinations compile and tests verify default-feature behavior remains stable.
+- How it is judged: A gate builds each published library with each feature that callers can switch on.
 - Also adopted, and covered by this: Preserve behavior during refactoring.
 - In the catalogue: `craftsperson/rust/preserve-feature-semantics`
 
@@ -1290,6 +1295,7 @@ Treat public API behavior as an invariant, require authorization before removals
 - What it gives: Downstream consumers can upgrade without unannounced source or behavioral breakage.
 - What it costs: Compatibility obligations preserve APIs that the project might otherwise simplify or replace.
 - How it is judged: SemVer compatibility checks and behavior tests show no unauthorized public regression.
+- How it is judged: Where a gate publishes a library, a gate also compares its public API with the last release, as cargo semver-checks does.
 - Also adopted, and covered by this: Preserve behavior during refactoring.
 - In the catalogue: `craftsperson/rust/preserve-public-api-semantics`
 
@@ -1332,6 +1338,7 @@ Preserve context through core layers and aggregate errors only at an application
 - What it gives: Applications can present unified failures without losing the causal information generated in lower layers.
 - What it costs: Maintaining error sources and conversions creates extra mapping code across layers.
 - How it is judged: Boundary-level errors retain source chains or structured context from the originating failure.
+- How it is judged: No public function that a library offers to other packages returns the general error of anyhow or eyre.
 - In the catalogue: `craftsperson/rust/aggregate-errors-only-at-boundaries`
 
 ### Bound concurrent work and apply backpressure
@@ -1352,6 +1359,7 @@ Use runtime-approved blocking isolation such as Tokio spawn_blocking and account
 - What it gives: The async runtime can continue scheduling unrelated work responsively under load.
 - What it costs: Blocking isolation adds task handoff overhead and cannot guarantee cancellation after work begins.
 - How it is judged: Potentially blocking calls in async flows are isolated or proven non-blocking, with cancellation semantics documented.
+- How it is judged: No async code in a library or a server calls a function of the standard library that blocks its thread, such as std::thread::sleep or std::fs::read.
 - In the catalogue: `craftsperson/rust/keep-blocking-work-out-of-async-tasks`
 
 ### Manage resource lifetimes explicitly
@@ -1413,6 +1421,7 @@ Detect and preserve the existing async runtime and require explicit authorizatio
 - What it gives: Async code remains interoperable with the runtime, scheduling, and operational model already chosen by the project.
 - What it costs: The project may retain a runtime that is not optimal for a particular new feature.
 - How it is judged: Dependency and source diffs introduce no additional async runtime without an explicit approved decision.
+- How it is judged: No package here always depends on two async runtimes, unless a comment or a Markdown file writes about it.
 - In the catalogue: `craftsperson/rust/preserve-async-runtime`
 
 ### Protect persistent data integrity
@@ -1505,6 +1514,7 @@ Maintain cargo-fuzz targets for parser, decoder, protocol, and comparable securi
 - What it gives: Parsers, decoders, and protocol handlers remain robust across inputs humans did not anticipate.
 - What it costs: Fuzzing consumes substantial compute, depends on platform and LLVM sanitizer support, and cannot prove the absence of defects.
 - How it is judged: Relevant cargo fuzz targets run for a defined budget without reproducible crashes, hangs, sanitizer findings, or invariant violations.
+- How it is judged: Where the project has fuzz targets, a gate runs them, and does not only build them. A timetable counts.
 - Also adopted, and covered by this: Cover edge cases and failure paths.
 - In the catalogue: `craftsperson/rust/fuzz-adversarial-input-surfaces`
 
