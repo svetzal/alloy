@@ -251,6 +251,9 @@ anywhere else. `DomainModel::record_path` gives it to a front end.
 
 - How an intent stands in a codebase is worked out from its stance and its
   observation. Do not store it.
+- Stacey Vetzal decided on 2026-12-23 that when a codebase changes its decision, every
+  expectation of its own intent goes, whether it was the reason or was added later. The
+  records do not tell the two apart. The same decision with another reason adds to them.
 - Intent leads and code follows. An observation keeps `o:intentFingerprint`:
   what the intent asked of the codebase when it was recorded. It is worked out
   by `DomainModel::intent_fingerprint`, from the read model and never from file

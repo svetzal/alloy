@@ -15,7 +15,7 @@ use super::{
     ClaimKind, Decision, DomainModel, Measure, MeasureValue, Method, Outcome, StandingKind, Status,
     T,
     new_intent::{EvidenceInput, NewIntent},
-    shared::NewClaim,
+    shared::{NewClaim, stands_alone},
 };
 use crate::{
     Revision,
@@ -500,6 +500,9 @@ pub enum Command {
     /// against it or putting it off needs a reason, which becomes an
     /// expectation the codebase's intent rests on: what is expected here that
     /// makes the shared intent not apply, or not yet.
+    ///
+    /// Another decision than the one recorded takes out every expectation of the
+    /// codebase's intent, because each was recorded under the earlier decision.
     TakeStance {
         /// The shared intent, or the codebase's own.
         intent: NamedNode,
@@ -877,6 +880,9 @@ impl Stager<'_> {
                 "Say why. A decision against an intent, or to put it off, needs a reason.",
             );
         }
+        if current.is_some_and(|current| current != stance) {
+            self.drop_expectations(&local);
+        }
         self.set(&local, &T.stance, Some(stance.node().into()));
         self.set(&local, &T.derived_from, inferred_from.map(Term::from));
         let agent = observer(by, false);
@@ -895,6 +901,22 @@ impl Stager<'_> {
             self.add(&local, &T.rests_on, claim);
         }
         Ok(local)
+    }
+
+    /// Take out what the codebase expects of an intent. A claim that something
+    /// else uses, or that has a file in the catalogue, stays.
+    fn drop_expectations(&mut self, local: &NamedNode) {
+        let model = self.model;
+        let expectations = model
+            .nodes(local, &T.rests_on)
+            .filter(|claim| model.claim_kind(claim) == Some(ClaimKind::Expectation));
+        for claim in expectations {
+            self.remove(local, &T.rests_on, claim.clone());
+            let used_elsewhere = model.incoming(claim).iter().any(|(user, _)| user != local);
+            if !used_elsewhere && !stands_alone(claim) {
+                self.erase_claim(claim);
+            }
+        }
     }
 
     fn record_observation(

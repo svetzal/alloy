@@ -817,11 +817,11 @@ fn a_decision_against_an_intent_needs_a_reason_and_a_repeat_is_refused() {
     let message = world.refusal(decide(general(), Decision::Declined, None));
     assert!(message.contains("already recorded as decided against"), "{message}");
 
-    // A changed mind replaces the stance and keeps the earlier reason.
+    // A changed mind replaces the stance, and the earlier reason goes with it.
     world.apply(adopt(general()));
     let standing = world.standing(&general());
     assert_eq!(standing.stance, Some(Decision::Adopted));
-    assert_eq!(standing.expectations.len(), 1);
+    assert!(standing.expectations.is_empty());
     assert_eq!(world.file("intents.ttl").matches("i:stance").count(), 1);
 
     let nobody = Command::TakeStance {
@@ -834,6 +834,187 @@ fn a_decision_against_an_intent_needs_a_reason_and_a_repeat_is_refused() {
     assert!(world.refusal(nobody).contains("who made it"));
     let message = world.refusal(adopt(vocab::instance(Kind::Intent, &["nothing"])));
     assert_eq!(message, "That is not an intent.");
+}
+
+/// What the codebase says that it expects of an intent.
+fn expected(world: &World, intent: &NamedNode) -> Vec<String> {
+    let mut texts: Vec<String> = world
+        .standing(intent)
+        .expectations
+        .into_iter()
+        .map(|claim| claim.text)
+        .collect();
+    texts.sort();
+    texts
+}
+
+fn expect_here(intent: NamedNode, text: &str) -> Command {
+    Command::AddLocalReason {
+        intent,
+        text: text.into(),
+        kind: ClaimKind::Expectation,
+    }
+}
+
+#[test]
+fn a_reversed_decision_leaves_the_records_as_if_only_the_last_one_was_made() {
+    let mut once = World::with(&[]);
+    once.apply(adopt(general()));
+    for earlier in [Decision::Declined, Decision::Deferred] {
+        let mut world = World::with(&[]);
+        world.apply(decide(general(), earlier, Some("No service runs yet.")));
+        world.apply(adopt(general()));
+        assert_eq!(world.file("intents.ttl"), once.file("intents.ttl"), "{earlier:?}");
+        world.reopen();
+        assert!(expected(&world, &general()).is_empty(), "{earlier:?}");
+    }
+}
+
+#[test]
+fn every_expectation_under_the_earlier_decision_goes_and_the_new_reason_stays() {
+    let mut world = World::with(&[]);
+    world.apply(decide(general(), Decision::Adopted, Some("Our standard.")));
+    world.apply(expect_here(general(), "Prices change weekly."));
+    world.apply(decide(general(), Decision::Declined, Some("Not worth it here.")));
+    assert_eq!(expected(&world, &general()), ["Not worth it here."]);
+    let intents = world.file("intents.ttl");
+    assert_eq!(intents.matches("a k:Expectation").count(), 1, "{intents}");
+}
+
+#[test]
+fn another_reason_for_the_same_decision_joins_the_first() {
+    let mut world = World::with(&[]);
+    world.apply(decide(general(), Decision::Declined, Some("It is run by hand.")));
+    world.apply(decide(general(), Decision::Declined, Some("Nobody pays for it.")));
+    assert_eq!(expected(&world, &general()), ["It is run by hand.", "Nobody pays for it."]);
+}
+
+/// The codebase's own intent for the general one, with more said of it.
+fn own_general(more: &str) -> String {
+    format!(
+        "intent:local.sample.craftsperson.isolate-functional-core a i:Intent ;
+            i:appliesIn codebase:sample ;
+            i:specializes intent:craftsperson.isolate-functional-core ; {more} .\n"
+    )
+}
+
+#[test]
+fn a_first_decision_removes_nothing_that_the_codebase_said_before_it() {
+    let mut world = World::records(&format!(
+        "{}claim:local.sample.a a k:Expectation ; k:statement 'Prices change weekly.' .",
+        own_general("i:restsOn claim:local.sample.a")
+    ));
+    assert_eq!(world.standing(&general()).stance, None);
+    world.apply(adopt(general()));
+    assert_eq!(expected(&world, &general()), ["Prices change weekly."]);
+}
+
+#[test]
+fn an_expectation_that_two_decisions_rest_on_stays_until_both_are_reversed() {
+    let mut world = World::records(&format!(
+        "{}intent:local.sample.craftsperson.rust.sparse a i:Intent ;
+            i:appliesIn codebase:sample ; i:specializes intent:craftsperson.rust.sparse ;
+            i:stance i:declined ; i:restsOn claim:local.sample.a .
+        claim:local.sample.a a k:Expectation ; k:statement 'We ship no rules.' .",
+        own_general("i:stance i:declined ; i:restsOn claim:local.sample.a")
+    ));
+    world.apply(adopt(general()));
+    assert!(expected(&world, &general()).is_empty());
+    assert_eq!(expected(&world, &sparse()), ["We ship no rules."]);
+
+    world.apply(adopt(sparse()));
+    assert!(expected(&world, &sparse()).is_empty());
+    assert!(!world.file("records.ttl").contains("We ship no rules."));
+}
+
+#[test]
+fn a_reversal_leaves_a_claim_of_the_catalogue_that_the_codebase_named_as_it_was() {
+    let mut world = World::with(&[]);
+    let shared = world
+        .apply(Command::CreateClaim(Box::new(NewClaim {
+            key: "scale/one-team".into(),
+            kind: ClaimKind::Expectation,
+            text: "One team owns the code.".into(),
+            case_of: vec![],
+            cases: vec![],
+        })))
+        .unwrap();
+    let records = format!(
+        "{PREFIXES}{}",
+        own_general("i:stance i:declined ; i:restsOn claim:claims.scale.one-team")
+    );
+    world.files.put(record("records.ttl"), records);
+    world.reopen();
+    let catalogue = files_in(&world.files, atlas());
+    assert_eq!(expected(&world, &general()), ["One team owns the code."]);
+
+    world.apply(adopt(general()));
+    assert!(expected(&world, &general()).is_empty());
+    assert_eq!(files_in(&world.files, atlas()), catalogue);
+    assert_eq!(world.model().claim_text(&shared), "One team owns the code.");
+}
+
+#[test]
+fn a_reversal_keeps_what_the_codebase_said_that_is_no_expectation() {
+    let mut world = World::with(&[]);
+    world.apply(adopt(rust()));
+    world.apply(Command::SetLocalStrategy {
+        intent: rust(),
+        text: "The pricing crate has no I/O dependency.".into(),
+    });
+    world.apply(Command::SetLocalScope {
+        intent: rust(),
+        paths: vec!["crates/pricing".into()],
+    });
+    world.apply(Command::RecordLocalCost {
+        intent: rust(),
+        text: "Two crates to release.".into(),
+    });
+    world.apply(Command::AddLocalReason {
+        intent: rust(),
+        text: "A slow rule makes slow tests.".into(),
+        kind: ClaimKind::Threat,
+    });
+    let before = world.standing(&rust());
+    world.apply(decide(rust(), Decision::Deferred, Some("After the move.")));
+    let after = world.standing(&rust());
+    assert_eq!(
+        (after.strategy, after.paths, after.costs, after.threats),
+        (before.strategy, before.paths, before.costs, before.threats)
+    );
+}
+
+#[test]
+fn a_reversal_says_once_which_reason_it_removes() {
+    let mut world = World::with(&[]);
+    world.apply(decide(rust(), Decision::Declined, Some("One crate.")));
+    let model = world.model();
+    let mut draft = Draft::default();
+    stage(&adopt(rust()), &model, &world.ids, &mut draft).unwrap();
+    assert_eq!(
+        common::sentences(&model.with_draft(&draft), &draft),
+        [
+            "Adopted 'Isolate the functional core in Rust' in this codebase",
+            "Removed the reason 'One crate.' from 'Isolate the functional core in Rust'",
+        ]
+    );
+}
+
+#[test]
+fn a_decision_that_is_taken_back_before_a_save_leaves_no_reason_behind() {
+    let world = World::with(&[]);
+    let mut draft = Draft::default();
+    for command in [
+        decide(rust(), Decision::Declined, Some("One crate.")),
+        adopt(rust()),
+    ] {
+        let model = world.model().with_draft(&draft);
+        stage(&command, &model, &world.ids, &mut draft).unwrap();
+    }
+    assert_eq!(
+        common::sentences(&world.model().with_draft(&draft), &draft),
+        ["Adopted 'Isolate the functional core in Rust' in this codebase"]
+    );
 }
 
 #[test]

@@ -499,7 +499,12 @@ impl<'a> Change<'a> {
                 self.say(format!("Removed the intent {name}"));
             } else if ClaimKind::from_class(class).is_some() {
                 self.take(Side::Remove, |s| s.subject == subject);
-                self.say(format!("Removed the claim {name}"));
+                // A reason that goes with its link is told once, as the link.
+                let is_link =
+                    |s: &Statement| s.predicate == T.rests_on && node(s) == Some(&subject);
+                if self.open(Side::Remove, is_link).is_empty() {
+                    self.say(format!("Removed the claim {name}"));
+                }
             } else if *class == T.evidence || *class == T.capability {
                 let link = if *class == T.evidence {
                     &T.requires_evidence

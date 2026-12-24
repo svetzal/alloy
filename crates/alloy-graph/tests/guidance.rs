@@ -133,6 +133,16 @@ fn what_was_adopted_and_declined_is_guidance_and_nothing_else_is() {
 }
 
 #[test]
+fn an_intent_that_is_adopted_after_all_is_not_given_with_the_case_against_it() {
+    let world = World::new(&[("team/a", &titled("Trace", ""))]);
+    world.decide("team/a", Decision::Declined, Some("No running service needs tracing."));
+    world.adopt(&["team/a"]);
+    let guidance = world.guidance(&["rust"]);
+    assert_eq!(titles(&guidance.adopted), ["Trace"]);
+    assert!(guidance.adopted[0].expectations.is_empty());
+}
+
+#[test]
 fn what_a_check_found_never_changes_the_guidance() {
     let world = World::new(&[("team/a", &titled("Adopted", "strategy = \"Do it.\""))]);
     world.adopt(&["team/a"]);

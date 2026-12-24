@@ -493,11 +493,16 @@ impl Stager<'_> {
                 "'{text}' is in use. First give the intents that use it words of their own, and take out the cases it has."
             ));
         }
-        for own in self.model.nodes(claim, &T.replaces).cloned().collect::<Vec<_>>() {
-            self.forget_old_words(claim, &own);
+        self.erase_claim(claim);
+        Ok(())
+    }
+
+    /// Remove everything said about a claim, with the old words that it keeps.
+    pub(super) fn erase_claim(&mut self, claim: &NamedNode) {
+        for own in self.model.nodes(claim, &T.replaces) {
+            self.forget_old_words(claim, own);
         }
         self.erase(claim);
-        Ok(())
     }
 
     pub(super) fn mark_case_of(

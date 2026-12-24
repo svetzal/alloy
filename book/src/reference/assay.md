@@ -36,6 +36,13 @@ other intent ends the same way.
 A reason you give is recorded as something this codebase expects. Decisions are
 recorded with the name in `git config user.name`.
 
+When you change a decision, such as adopting an intent that was declined, everything
+this codebase expected under the earlier decision is taken out, because it can argue
+against the new one. That includes what you added with `specialize --expectation`. The
+plan names each one, as "No longer expected here", before you write it with `--apply`.
+Paths, costs and a strategy of this codebase's own stay, and git keeps the history. The
+same decision with another reason adds that reason to the ones there.
+
 These options work with every command:
 
 | Option | Meaning |
@@ -158,6 +165,14 @@ its check. A piece of `evidence` has `description`, `kind`, `required`, `languag
 is from, and `null` when it is from the record of the intent. `rules` is empty when there are none, and the
 other fields are `null` when the record does not have them. `validate` is described below. The commands that write give what changed, with `applied` and
 `files`.
+
+`adopt`, `decline` and `defer` give each intent they change in `changed`. It has the
+fields of an intent, as it stands after the decision, and:
+
+| Field | Holds |
+| --- | --- |
+| `before` | How it stood before the decision, in a sentence |
+| `no_longer_expected` | What this codebase expected under the earlier decision and does not any more. Empty when nothing was taken out |
 
 `validate` gives:
 

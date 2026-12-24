@@ -65,6 +65,9 @@ For the codebase that is open, you can:
 These go to the codebase's `.intent/` folder. A decision is recorded with the name that
 git has for you there.
 
+When you change a decision, what the codebase expected under the earlier one is taken out.
+"Review and save" lists each reason that goes, before anything is written.
+
 In the catalogue, you can:
 
 - create an intent

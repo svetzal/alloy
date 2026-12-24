@@ -7,7 +7,7 @@ use crate::{
 };
 use alloy_graph::{
     Error,
-    domain::{Decision, Standing, Undecided, commands::Command, humanise},
+    domain::{Decision, Standing, Undecided, close, commands::Command, humanise},
     ecosystems::Project,
 };
 use alloy_workbench::{Common, Edit, Names, Session, computer::Computer, key};
@@ -89,6 +89,7 @@ pub fn run(common: &Common, request: &Request<'_>, computer: &Arc<dyn Computer>)
             "changed": changed.iter().map(|(before, after)| {
                 let mut value = json::standing(after);
                 value["before"] = before.sentence().into();
+                value["no_longer_expected"] = no_longer_expected(before, after).into();
                 value
             }).collect::<Vec<Value>>(),
             "unchanged": unchanged.iter().map(|standing| key(&standing.intent)).collect::<Vec<_>>(),
@@ -108,6 +109,16 @@ pub fn run(common: &Common, request: &Request<'_>, computer: &Arc<dyn Computer>)
         text(request, &by, &changed, &unchanged, &files)
     };
     Ok(Answer::new(common.json, text, &json, notices).planned(!files.is_empty(), request.apply))
+}
+
+/// What the codebase expected of an intent before a decision and not after it.
+fn no_longer_expected<'a>(before: &'a Standing, after: &Standing) -> Vec<&'a str> {
+    before
+        .expectations
+        .iter()
+        .map(|claim| claim.text.as_str())
+        .filter(|text| !after.expectations.iter().any(|claim| claim.text == *text))
+        .collect()
 }
 
 /// The projects of the codebase. When nothing says what it is written in, it is
@@ -203,6 +214,9 @@ fn text(
         text.push_str(&line(&format!("After:  {}", after.sentence())));
         if let Some(reason) = request.reason {
             text.push_str(&line(&format!("Reason: {}", reason.trim())));
+        }
+        for expectation in no_longer_expected(before, after) {
+            text.push_str(&line(&format!("No longer expected here: {}", close(expectation))));
         }
     }
     for standing in unchanged {

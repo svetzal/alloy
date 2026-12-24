@@ -749,6 +749,25 @@ mod deciding {
     }
 
     #[test]
+    fn taking_up_a_declined_intent_shows_which_reason_goes_before_it_is_saved() {
+        const AGAINST: &str = "We ship no business rules.";
+        let world = World::new();
+        let mut window = world.window();
+        window.open_intent(GENERAL);
+        window.click("Not for this codebase");
+        window.fill(Role::MultilineTextInput, "Why", AGAINST);
+        window.click("Record the decision");
+        window.save("Save 2 changes");
+        assert!(world.record("intents.ttl").contains(AGAINST));
+
+        window.click("Adopt here");
+        window.expect(&format!("Removed the reason '{AGAINST}' from '{GENERAL}'."));
+        assert!(!window.shows(AGAINST));
+        window.save("Save 2 changes");
+        assert!(!world.record("intents.ttl").contains(AGAINST));
+    }
+
+    #[test]
     fn an_intent_is_put_off_with_what_would_bring_it_back() {
         let world = World::new();
         let mut window = world.window();

@@ -1671,6 +1671,44 @@ fn a_decision_is_recorded_with_its_reason_and_who_made_it() {
     assert!(world.refused(&["decline", "crashes"]).contains("--reason"));
 }
 
+#[test]
+fn a_reversed_decision_says_what_is_no_longer_expected_before_it_is_recorded() {
+    let world = World::described();
+    world.ok(&[
+        "decline",
+        "fails",
+        "--reason",
+        "It is run by hand",
+        "--apply",
+    ]);
+
+    let plan = world.ok(&["adopt", "fails"]);
+    assert!(plan.contains("    No longer expected here: It is run by hand.\n"), "{plan}");
+    let (_, report) = world.json(&["adopt", "fails"]);
+    let one = &report["changed"][0];
+    assert_eq!(one["no_longer_expected"], serde_json::json!(["It is run by hand"]));
+    assert_eq!(one["expectations"], serde_json::json!([]));
+
+    world.ok(&["adopt", "fails", "--apply"]);
+    assert!(!world.records().contains("It is run by hand"));
+    assert!(!world.ok(&["show", "fails"]).contains("It is run by hand"));
+}
+
+#[test]
+fn a_reason_that_still_holds_is_not_said_to_be_dropped() {
+    let world = World::described();
+    world.ok(&["defer", "fails", "--reason", "Next year.", "--apply"]);
+    // Another reason for the same decision, and then the same words for another decision.
+    for arguments in [
+        ["defer", "fails", "--reason", "It is run by hand."],
+        ["decline", "fails", "--reason", "Next year."],
+    ] {
+        assert!(!world.ok(&arguments).contains("No longer expected"), "{arguments:?}");
+        let (_, report) = world.json(&arguments);
+        assert_eq!(report["changed"][0]["no_longer_expected"], serde_json::json!([]));
+    }
+}
+
 /// The keys that a decision changes, or would change, sorted.
 fn changed(report: &Value) -> Vec<&str> {
     let mut keys: Vec<&str> = report["changed"]

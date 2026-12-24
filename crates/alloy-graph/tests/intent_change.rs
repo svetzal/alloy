@@ -256,6 +256,26 @@ fn a_decision_does_not_change_what_an_intent_asks_and_what_the_codebase_states_f
     assert_ne!(world.model().intent_fingerprint(&intent(RUST)).unwrap(), asked);
 }
 
+#[test]
+fn a_check_from_before_a_decline_counts_again_once_the_intent_is_adopted_after_all() {
+    let mut world = World::new();
+    world.apply(decide(RUST, Decision::Adopted));
+    world.apply(looked(RUST, Outcome::BorneOut, 2));
+    let asked = world.model().intent_fingerprint(&intent(RUST));
+    world.apply(Command::TakeStance {
+        intent: intent(RUST),
+        stance: Decision::Declined,
+        reason: Some("One crate.".into()),
+        by: "Stacey Vetzal".into(),
+        at: noon(3),
+    });
+    assert_eq!(world.standing(RUST).kind, StandingKind::Declined);
+
+    world.apply(decide(RUST, Decision::Adopted));
+    assert_eq!(world.model().intent_fingerprint(&intent(RUST)), asked);
+    assert_eq!(world.standing(RUST).kind, StandingKind::Held);
+}
+
 // The six fields and the scope say what an intent asks. Nothing else does.
 
 /// How an intent that was found held stands after one edit of its atlas

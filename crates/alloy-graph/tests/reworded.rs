@@ -13,7 +13,7 @@ mod common;
 use alloy_graph::{
     Draft, GraphStore, Statement,
     domain::{
-        ClaimKind, DomainModel, Outcome, StandingKind,
+        ClaimKind, Decision, DomainModel, Outcome, StandingKind,
         commands::{Command, IntentField},
     },
     files::{FileGateway, FileKind, MemoryFiles},
@@ -468,7 +468,7 @@ fn what_the_codebase_states_for_an_intent_can_be_reworded_by_a_merge() {
     let mut world = World::new();
     world.apply(Command::TakeStance {
         intent: intent(RUST),
-        stance: alloy_graph::domain::Decision::Adopted,
+        stance: Decision::Adopted,
         reason: None,
         by: "Stacey Vetzal".into(),
         at: "2026-12-01T12:00:00Z".parse().unwrap(),
@@ -492,6 +492,34 @@ fn what_the_codebase_states_for_an_intent_can_be_reworded_by_a_merge() {
     assert_eq!(world.stands(), CHANGED);
     let intents = common::sample().join(".intent/intents.ttl");
     assert_eq!(world.files.kind(&intents), Some(FileKind::File));
+}
+
+#[test]
+fn a_reversed_decision_takes_the_old_words_of_its_reasons_along() {
+    let mut world = World::new();
+    let decide = |stance, reason: Option<&str>| Command::TakeStance {
+        intent: intent(RUST),
+        stance,
+        reason: reason.map(str::to_owned),
+        by: "Stacey Vetzal".into(),
+        at: "2026-12-01T12:00:00Z".parse().unwrap(),
+    };
+    world.apply(decide(Decision::Declined, Some("Prices never change.")));
+    let first = world.model().standing(&intent(RUST)).unwrap().expectations[0].iri.clone();
+    let second = world
+        .apply(Command::AddLocalReason {
+            intent: intent(RUST),
+            text: "Prices are fixed.".into(),
+            kind: ClaimKind::Expectation,
+        })
+        .unwrap();
+    world.merge_by_hand(&first, &second, &[]);
+    let intents = common::sample().join(".intent/intents.ttl");
+    assert!(world.files.read(&intents).unwrap().contains("k:wordingAtMerge"));
+
+    world.apply(decide(Decision::Adopted, None));
+    let records = world.files.read(&intents).unwrap();
+    assert!(!records.contains("Prices") && !records.contains("claim:local"), "{records}");
 }
 
 // Whether a failed check has drifted uses the same comparison.
