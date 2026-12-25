@@ -30,7 +30,7 @@ one, here or in a front end.
 
 ## Code
 
-- `unsafe_code` is denied.
+- `unsafe_code` is forbidden.
 - `time.rs` is the one place that writes a time or a date to a record and reads it back.
   It is stricter than the date library: a time is RFC 3339, in UTC when it is written.
   Never use `parse` of `jiff` for a record. It takes forms that other readers refuse.
