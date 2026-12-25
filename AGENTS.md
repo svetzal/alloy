@@ -225,6 +225,7 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 ### Delivery
 
 - Assemble guidance from authoritative sources
+- Build on the current stable Rust
 - Cache Rust CI dependencies and build artifacts
 - Deliver in vertical slices
 - Deliver small independent increments
@@ -235,7 +236,6 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 - Make build configuration explicit
 - Match context binding to change rate
 - Preserve the declared Rust edition and resolver
-- Preserve the minimum supported Rust version
 - Work directly on the main line
 - Write descriptive commit messages
 

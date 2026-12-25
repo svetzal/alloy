@@ -181,7 +181,7 @@ Commit: "round totals as requested"
 
 ### Escalate high-impact invariant changes
 
-Pause and request authorization before raising MSRV, switching editions or runtimes, widening unsafe or FFI, changing default features, removing public items, or adding materially risky dependencies.
+Pause and request authorization before raising the Rust version that a library promises its users, switching editions or runtimes, widening unsafe or FFI, changing default features, removing public items, or adding materially risky dependencies.
 
 - What goes wrong otherwise: An agent treats a locally convenient change as routine even though it widens unsafe code, changes compatibility, or adds material dependency risk.
 - What it gives: Humans retain authority over compatibility, safety, and supply-chain decisions with broad consequences.
@@ -273,6 +273,17 @@ Give each kind of knowledge one authoritative home, assemble task context throug
 - What it costs: Reference-based assembly introduces navigation and requires source links to remain accurate and discoverable.
 - How it is judged: For each material decision in assembled context, reviewers can identify one authoritative source and all other appearances are pointers or generated projections.
 - In the catalogue: `craftsperson/assemble-guidance-from-authoritative-sources`
+
+### Build on the current stable Rust
+
+Declare the current stable Rust in rust-version. When a new one comes out, raise rust-version, any pinned toolchain and CI together, in a change of its own. Only a library that promises its users an older Rust keeps to that version, and its maintainers decide when to raise it.
+
+- What goes wrong otherwise: The declared version, the toolchain and CI drift apart, or a promise to support an older Rust that nobody needs holds the language and the dependencies back.
+- What it gives: Everyone who builds the project uses one known Rust version, with the language, the lints and the fixes of today.
+- What it costs: Each new Rust brings some work, and nobody can build the project with an older compiler.
+- How it is judged: The project builds and tests on the Rust version that it declares.
+- How it is judged: The gates build and test the project on the Rust version that each rust-version declares, and no rust-toolchain.toml puts another in its place.
+- In the catalogue: `craftsperson/rust/preserve-msrv`
 
 ### Cache Rust CI dependencies and build artifacts
 
@@ -400,17 +411,6 @@ Treat the declared Rust edition and workspace resolver as invariants, including 
 - How it is judged: Feature changes leave edition and resolver declarations unchanged unless explicitly authorized.
 - How it is judged: A workspace whose packages have edition 2024 resolves its dependencies with resolver 3.
 - In the catalogue: `craftsperson/rust/preserve-edition-and-resolver`
-
-### Preserve the minimum supported Rust version
-
-Detect package.rust-version, preserve it during ordinary work, recommend declaring it when absent, and require authorization before raising it.
-
-- What goes wrong otherwise: New syntax, dependency resolution, or toolchain changes raise the effective MSRV without notice.
-- What it gives: Downstream users can continue building the crate with the project's promised minimum Rust toolchain.
-- What it costs: Supporting an older compiler can restrict language features and dependency upgrades.
-- How it is judged: The project builds and tests on its declared minimum supported Rust version.
-- How it is judged: The gates build and test the project on the Rust version that each rust-version declares, and no rust-toolchain.toml puts another in its place.
-- In the catalogue: `craftsperson/rust/preserve-msrv`
 
 ### Work directly on the main line
 
