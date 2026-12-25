@@ -474,7 +474,7 @@ Run cargo deny check with all its parts: advisories, bans, licenses and sources.
 
 ### Centralize dependency versions across workspaces
 
-Declare versions in workspace.dependencies and have members opt in with dep.workspace = true.
+Declare versions in workspace.dependencies and have members opt in with dep.workspace = true. Put only the features that every member needs in the workspace entry, because a member can add features to it and cannot take any away. Each member names the rest.
 
 - What goes wrong otherwise: Repeated per-crate version declarations drift and encode the same version decision in multiple places.
 - What it gives: Workspace members share one coherent dependency policy and can be upgraded together.
@@ -927,13 +927,13 @@ pub fn purge_cutoff(now: SystemTime) -> SystemTime {
 
 ### Compile public documentation as a quality gate
 
-Run cargo doc --no-deps as an independent documentation build gate.
+Run cargo doc --no-deps as a gate of its own, with warnings denied, so a broken link or a wrong attribute stops the change. What the documentation has to say is for the intent on names and types.
 
 - What goes wrong otherwise: API changes leave rustdoc with broken references, invalid documentation attributes, or documentation-only build failures that ordinary tests miss.
 - What it gives: Users can generate and navigate the crate's public API documentation from the delivered source.
 - What it costs: Building documentation adds CI time and may surface warnings that require work unrelated to runtime behavior.
-- How it is judged: cargo doc --no-deps completes successfully without project-owned rustdoc failures.
-- How it is judged: Every pub item in the library carries a doc comment, or is a module documented by its own //! header, so rustdoc has nothing undocumented to report.
+- How it is judged: cargo doc --no-deps completes without a warning of rustdoc about the project's own code.
+- How it is judged: A gate builds the documentation of the libraries with cargo doc and with its warnings denied, by RUSTDOCFLAGS, by rustdocflags in the settings of cargo, or by the rustdoc lints of the project.
 - In the catalogue: `craftsperson/rust/compile-public-documentation`
 
 ### Document every unsafe contract at the call site
@@ -985,38 +985,7 @@ Assume foreign functions are unsafe and document pointer validity, thread-safety
 - What it costs: Thorough FFI contracts take substantial effort and may still depend on incomplete upstream documentation.
 - How it is judged: Each FFI surface documents its pointer, lifetime, ownership, thread, and memory-model contract.
 - How it is judged: Each function that is declared in an extern block or offered to other languages, and that has raw pointers, has documentation or a comment beside it.
-- Also adopted, and covered by this: Document public contracts.
 - In the catalogue: `craftsperson/rust/document-ffi-assumptions`
-
-Like this:
-
-```rust
-/// Reserves `qty` units of `sku` for the current order.
-///
-/// Returns the reservation id on success.
-///
-/// # Errors
-/// - [`ReserveError::UnknownSku`] if `sku` is not in catalog
-/// - [`ReserveError::Insufficient`] with the available count
-///
-/// Reservations expire after [`RESERVE_TTL`] (15 minutes).
-pub fn reserve(&mut self, sku: &Sku, qty: u32)
-    -> Result<ReservationId, ReserveError> {
-    self.inventory.take(sku, qty).map(|_| self.next_id())
-}
-```
-
-Not like this:
-
-```rust
-/// Reserves stock.
-pub fn reserve(&mut self, sku: &Sku, qty: u32)
-    -> Result<ReservationId, ReserveError> {
-    // failure modes, the 15-minute expiry, and what qty = 0
-    // means are discoverable only by reading this body
-    self.inventory.take(sku, qty).map(|_| self.next_id())
-}
-```
 
 ### Keep mdBook documentation aligned with implementation
 
@@ -1027,6 +996,48 @@ Update book/src whenever public APIs or behavior change, remove obsolete materia
 - What it costs: Documentation synchronization increases the scope and delivery time of otherwise small implementation changes.
 - How it is judged: Affected mdBook pages match the implementation, explain its use in user or business terms, and include practical examples that compile and run.
 - In the catalogue: `craftsperson/rust/keep-mdbook-aligned-with-implementation`
+
+### Let names and types carry the contract
+
+Make a public interface usable from its names and types alone. When it is not, first find a better name or a more precise type. Write documentation only for what a signature cannot show: when it panics or fails in a way that no type says, units and limits, side effects, the order of calls, what a missing value means, and a rationale that is not obvious.
+
+- What goes wrong otherwise: A consumer has to guess what a name or type leaves open, or reads comments that repeat the signature and miss the fact that matters.
+- What it gives: Consumers can use a public interface correctly without reading its implementation.
+- What it costs: A precise name or type takes longer to find than a comment takes to write, a language with fewer types leaves more to documentation, and whether a name says enough is a judgement.
+- How it is judged: A person can use each changed public item correctly from its name, its types and its documentation, without its implementation. No comment only repeats the signature.
+- How it is judged: Clippy refuses a public function that can panic and does not say when under `# Panics`, because no signature shows a panic. Take the panic out where you can, and document it where you cannot.
+- Rules of clippy that carry it: `missing_panics_doc`.
+- In the catalogue: `craftsperson/document-public-contracts`
+
+Like this:
+
+```rust
+/// Holds stock for [`HOLD_TIME`], and then releases it.
+///
+/// A second call for the same order replaces its first hold.
+pub fn reserve(&mut self, order: OrderId, sku: &Sku, units: NonZeroU32)
+    -> Result<ReservationId, ReserveError>;
+
+// No comment: the names say it.
+pub enum ReserveError {
+    UnknownSku,
+    Insufficient { available: u32 },
+}
+```
+
+Not like this:
+
+```rust
+/// Reserves stock.
+///
+/// `id` is the id of the order, `s` is the SKU and `n` is the
+/// quantity, which must not be 0. Returns the id of the
+/// reservation, or an error.
+pub fn reserve(&mut self, id: u64, s: &str, n: u32)
+    -> Result<u64, String>;
+// The comment stands in for names and types, and leaves out
+// what neither can show: the hold ends after 15 minutes.
+```
 
 ## Performance
 

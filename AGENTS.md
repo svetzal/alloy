@@ -271,6 +271,7 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 - Document every unsafe contract at the call site
 - Document FFI memory and concurrency assumptions
 - Keep mdBook documentation aligned with implementation
+- Let names and types carry the contract
 
 ### Performance
 
