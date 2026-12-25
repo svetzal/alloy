@@ -463,13 +463,13 @@ $ git log --oneline -4
 
 ### Audit dependency vulnerabilities and policy
 
-Run cargo audit and cargo deny check as the minimum dependency-security and policy baseline.
+Run cargo deny check with all its parts: advisories, bans, licenses and sources. Set unmaintained = "all" under [advisories] in deny.toml, because by default it says nothing of an unmaintained crate that another crate brings in. Give a reason for each advisory that you ignore.
 
 - What goes wrong otherwise: Transitive dependencies introduce known vulnerabilities, malicious packages, prohibited licenses, or disallowed sources.
 - What it gives: The dependency graph remains free of known advisories and complies with license, source, ban, and duplication policy.
 - What it costs: Policy gates can block delivery on upstream issues outside the project's direct control.
-- How it is judged: cargo audit and cargo deny check complete successfully against the committed dependency graph.
-- How it is judged: The gates run cargo audit and cargo deny check, with its parts on bans, licenses and sources, for a change or on a timetable, and a failure stops them.
+- How it is judged: cargo deny check completes successfully against the committed dependency graph, and the reason for each ignored advisory still holds.
+- How it is judged: The gates run cargo deny check with its parts on advisories, bans, licenses and sources, for a change or on a timetable, and a failure stops them. Its deny.toml has unmaintained = "all", and a reason for each advisory that it ignores.
 - In the catalogue: `craftsperson/rust/audit-dependencies-and-policy`
 
 ### Centralize dependency versions across workspaces
@@ -1150,13 +1150,13 @@ Run cargo fmt --check and align rustfmt style_edition with the project's declare
 
 ### Run a complete default Rust quality gate
 
-Default to cargo fmt --check, Clippy with denied warnings, cargo test, cargo doc, cargo llvm-cov, cargo audit, and cargo deny check.
+Default to cargo fmt --check, Clippy with denied warnings, cargo test, cargo doc, cargo llvm-cov, and cargo deny check.
 
 - What goes wrong otherwise: A narrow test command passes while defects remain in another quality dimension.
 - What it gives: A Rust change is checked for formatting, static correctness, behavior, documentation, coverage, vulnerabilities, and dependency policy before delivery.
 - What it costs: The full gate is slow and requires several auxiliary tools that small projects may not already install.
 - How it is judged: All applicable default commands complete successfully or each omission has a stated repository-specific reason.
-- How it is judged: The gates run cargo fmt --check, Clippy with warnings denied, cargo test, cargo doc, cargo llvm-cov, cargo audit and cargo deny check, or the project writes about each one that they leave out.
+- How it is judged: The gates run cargo fmt --check, Clippy with warnings denied, cargo test, cargo doc, cargo llvm-cov and cargo deny check, or the project writes about each one that they leave out.
 - In the catalogue: `craftsperson/rust/run-complete-default-quality-gate`
 
 ### Run doctests alongside cargo nextest
