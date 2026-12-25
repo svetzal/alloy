@@ -235,7 +235,7 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 - Load task-specific guidance on demand
 - Make build configuration explicit
 - Match context binding to change rate
-- Preserve the declared Rust edition and resolver
+- Move to a new Rust edition deliberately
 - Work directly on the main line
 - Write descriptive commit messages
 

@@ -181,7 +181,7 @@ Commit: "round totals as requested"
 
 ### Escalate high-impact invariant changes
 
-Pause and request authorization before raising the Rust version that a library promises its users, switching editions or runtimes, widening unsafe or FFI, changing default features, removing public items, or adding materially risky dependencies.
+Pause and request authorization before raising the Rust version that a library promises its users, switching runtimes, widening unsafe or FFI, changing default features, removing public items, or adding materially risky dependencies.
 
 - What goes wrong otherwise: An agent treats a locally convenient change as routine even though it widens unsafe code, changes compatibility, or adds material dependency risk.
 - What it gives: Humans retain authority over compatibility, safety, and supply-chain decisions with broad consequences.
@@ -401,14 +401,14 @@ Bind stable, broadly applicable constraints most strongly; activate reusable tas
 - How it is judged: Each guidance source has a loading mechanism whose priority and activation scope are justified by the material's stability, applicability, and authority.
 - In the catalogue: `craftsperson/match-context-binding-to-change-rate`
 
-### Preserve the declared Rust edition and resolver
+### Move to a new Rust edition deliberately
 
-Treat the declared Rust edition and workspace resolver as invariants, including resolver 3 for Rust 2024 workspaces.
+Use the current stable edition and the resolver that belongs to it, which is resolver 3 for Rust 2024. Move to a new edition in a change of its own: run cargo fix --edition, format, and pass every gate. A feature change leaves the edition and the resolver alone. A library that promises its users an older Rust stays on an edition which that Rust has.
 
-- What goes wrong otherwise: An incidental edition or resolver change alters language behavior, dependency selection, or formatting across the workspace.
-- What it gives: The project continues to compile and resolve dependencies under its intentionally selected Rust language and Cargo semantics.
-- What it costs: The project may defer useful edition improvements until they can be handled as a deliberate migration.
-- How it is judged: Feature changes leave edition and resolver declarations unchanged unless explicitly authorized.
+- What goes wrong otherwise: An edition or resolver change that comes along with other work alters the language, the choice of dependencies or the formatting unseen. A project that never moves keeps writing the Rust of years ago.
+- What it gives: The project is on the current Rust edition, with the resolver that belongs to it, and each move to a new one can be reviewed by itself.
+- What it costs: Each move costs a change that touches many files, mostly through formatting.
+- How it is judged: A change of the edition or the resolver is a change of its own, with no feature work in it.
 - How it is judged: A workspace whose packages have edition 2024 resolves its dependencies with resolver 3.
 - In the catalogue: `craftsperson/rust/preserve-edition-and-resolver`
 
