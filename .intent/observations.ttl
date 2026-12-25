@@ -16,41 +16,44 @@
 observation:alloy.craftsperson.cover-edge-cases-and-failure-paths a o:Observation ;
     o:of intent:craftsperson.cover-edge-cases-and-failure-paths ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:0a7e8f9963914369e190af52ffd537ca9c28499f93335c5725c0646ed9bfe12f" ;
     o:answers evidence:packs.rust.craftsperson.cover-edge-cases-and-failure-paths.1 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "none of the 954 test(s) accepts just any failure. A check cannot tell which edge cases and failures matter here, or whether a test covers them." ;
     o:hasMeasure measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.1 ,
-        measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 .
+        measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 ,
+        measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.3 .
 
 measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.1 a o:Measure ;
     o:name "failures not named" ;
     o:value 0 .
 
 measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.2 a o:Measure ;
+    o:name "parsers that only refuse" ;
+    o:value 0 .
+
+measure:alloy.craftsperson.cover-edge-cases-and-failure-paths.3 a o:Measure ;
     o:name "tests" ;
     o:value 954 .
 
 observation:alloy.craftsperson.rust.aggregate-errors-only-at-boundaries a o:Observation ;
     o:of intent:craftsperson.rust.aggregate-errors-only-at-boundaries ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:5306a7ef0bb49f0523fd09c677f61eb6debeb83e4739a7fd1c725b2127d412ed" ;
     o:answers evidence:craftsperson.rust.aggregate-errors-only-at-boundaries.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "A check cannot tell whether the layers inside a program keep the cause of a failure, or whether each error has its source. 4 public function(s) give an error of a general type, in a library beside a program, where a program starts, or as a Box<dyn Error>: is that the edge of the application? (apps/assay/src/commands/mod.rs:62, apps/desktop/src/lib.rs:68, apps/desktop/src/lib.rs:75 and 1 more)." ;
     o:hasMeasure measure:alloy.craftsperson.rust.aggregate-errors-only-at-boundaries.1 ,
         measure:alloy.craftsperson.rust.aggregate-errors-only-at-boundaries.2 ,
@@ -76,16 +79,15 @@ measure:alloy.craftsperson.rust.aggregate-errors-only-at-boundaries.4 a o:Measur
 observation:alloy.craftsperson.rust.audit-dependencies-and-policy a o:Observation ;
     o:of intent:craftsperson.rust.audit-dependencies-and-policy ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:1dffc6ebd59b02823a8a190fbe0c1c7d27d9b2097bee1ea97f71a6c8d9fafe10" ;
     o:answers evidence:craftsperson.rust.audit-dependencies-and-policy.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note ".github/workflows/ci.yml:103 runs `cargo audit`. .github/workflows/ci.yml:106 runs `cargo deny check`. A check cannot tell whether the commands pass, or whether the policy in deny.toml is the right one." ;
     o:hasMeasure measure:alloy.craftsperson.rust.audit-dependencies-and-policy.1 .
 
@@ -96,16 +98,15 @@ measure:alloy.craftsperson.rust.audit-dependencies-and-policy.1 a o:Measure ;
 observation:alloy.craftsperson.rust.avoid-new-async-std-usage a o:Observation ;
     o:of intent:craftsperson.rust.avoid-new-async-std-usage ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:69aaa064ee30a192a25b38ab96e2051abcbf526798afa1a6bc23c08e1a0aca9a" ;
     o:answers evidence:craftsperson.rust.avoid-new-async-std-usage.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "nothing here is asynchronous, so there is no runtime to choose." ;
     o:hasMeasure measure:alloy.craftsperson.rust.avoid-new-async-std-usage.1 ,
         measure:alloy.craftsperson.rust.avoid-new-async-std-usage.2 ,
@@ -126,16 +127,15 @@ measure:alloy.craftsperson.rust.avoid-new-async-std-usage.3 a o:Measure ;
 observation:alloy.craftsperson.rust.cache-rust-ci-artifacts a o:Observation ;
     o:of intent:craftsperson.rust.cache-rust-ci-artifacts ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:8ac0057d10de2e17cd3f802d43586f7e187bd462149bf1fd91191a0d21507f97" ;
     o:answers evidence:craftsperson.rust.cache-rust-ci-artifacts.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "3 job(s) that compile the code have a cache for it. A check cannot tell whether the cache is hit, or whether it saves time." ;
     o:hasMeasure measure:alloy.craftsperson.rust.cache-rust-ci-artifacts.1 ,
         measure:alloy.craftsperson.rust.cache-rust-ci-artifacts.2 ,
@@ -156,16 +156,15 @@ measure:alloy.craftsperson.rust.cache-rust-ci-artifacts.3 a o:Measure ;
 observation:alloy.craftsperson.rust.centralize-curated-lint-policy a o:Observation ;
     o:of intent:craftsperson.rust.centralize-curated-lint-policy ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:95b45ea7d5180d01e88256fdc7414c22ad0cb0d93b9aebfcf948794254d8308b" ;
     o:answers evidence:craftsperson.rust.centralize-curated-lint-policy.2 ;
     o:required true ;
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.centralize-curated-lint-policy.1 ,
         measure:alloy.craftsperson.rust.centralize-curated-lint-policy.2 ,
         measure:alloy.craftsperson.rust.centralize-curated-lint-policy.3 ,
@@ -200,16 +199,15 @@ measure:alloy.craftsperson.rust.centralize-curated-lint-policy.6 a o:Measure ;
 observation:alloy.craftsperson.rust.centralize-workspace-dependencies a o:Observation ;
     o:of intent:craftsperson.rust.centralize-workspace-dependencies ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:1c2f389929e704f1c0dbdb87d16ddac2f1a9ed9e8aa481eaf512af0fe45b7f89" ;
     o:answers evidence:craftsperson.rust.centralize-workspace-dependencies.2 ;
     o:required true ;
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "each of the 11 dependencies that crates share has its version in [workspace.dependencies]." ;
     o:hasMeasure measure:alloy.craftsperson.rust.centralize-workspace-dependencies.1 ,
         measure:alloy.craftsperson.rust.centralize-workspace-dependencies.2 .
@@ -225,16 +223,15 @@ measure:alloy.craftsperson.rust.centralize-workspace-dependencies.2 a o:Measure 
 observation:alloy.craftsperson.rust.compile-public-documentation a o:Observation ;
     o:of intent:craftsperson.rust.compile-public-documentation ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:962028ca5ab8785b337b6ebec5bb2a13ab72653aab7c15bc6e5a1055a97a5eaa" ;
     o:answers evidence:craftsperson.rust.compile-public-documentation.2 ;
     o:required true ;
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.compile-public-documentation.1 ,
         measure:alloy.craftsperson.rust.compile-public-documentation.2 ,
         measure:alloy.craftsperson.rust.compile-public-documentation.3 ,
@@ -264,16 +261,15 @@ measure:alloy.craftsperson.rust.compile-public-documentation.5 a o:Measure ;
 observation:alloy.craftsperson.rust.detect-memory-and-race-faults-with-sanitizers a o:Observation ;
     o:of intent:craftsperson.rust.detect-memory-and-race-faults-with-sanitizers ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:c8e151a9b352b3a2aacb37d5e883a7c759db351d7b9917835c9d8607595b509a" ;
     o:answers evidence:craftsperson.rust.detect-memory-and-race-faults-with-sanitizers.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "there is no unsafe code here that touches memory." ;
     o:hasMeasure measure:alloy.craftsperson.rust.detect-memory-and-race-faults-with-sanitizers.1 ,
         measure:alloy.craftsperson.rust.detect-memory-and-race-faults-with-sanitizers.2 .
@@ -289,16 +285,15 @@ measure:alloy.craftsperson.rust.detect-memory-and-race-faults-with-sanitizers.2 
 observation:alloy.craftsperson.rust.detect-undefined-behavior-with-miri a o:Observation ;
     o:of intent:craftsperson.rust.detect-undefined-behavior-with-miri ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:408cb553b2e523e4abdfb58a0d011bf21af21915bf92ca9d744ba2222945977f" ;
     o:answers evidence:craftsperson.rust.detect-undefined-behavior-with-miri.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "there is no unsafe code here that touches memory." ;
     o:hasMeasure measure:alloy.craftsperson.rust.detect-undefined-behavior-with-miri.1 ,
         measure:alloy.craftsperson.rust.detect-undefined-behavior-with-miri.2 .
@@ -314,16 +309,15 @@ measure:alloy.craftsperson.rust.detect-undefined-behavior-with-miri.2 a o:Measur
 observation:alloy.craftsperson.rust.document-every-unsafe-contract a o:Observation ;
     o:of intent:craftsperson.rust.document-every-unsafe-contract ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:e2caefec3cfaa4e92ca7b7d8cab657cbbd49e4c3c36e4d2f9c0c682713665d94" ;
     o:answers evidence:craftsperson.rust.document-every-unsafe-contract.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "The settings of every package switch on undocumented_unsafe_blocks of Clippy. Only settings were read, so this cannot tell whether the code passes, or where the code switches a rule off." ;
     o:hasMeasure measure:alloy.craftsperson.rust.document-every-unsafe-contract.1 ,
         measure:alloy.craftsperson.rust.document-every-unsafe-contract.2 ,
@@ -349,16 +343,15 @@ measure:alloy.craftsperson.rust.document-every-unsafe-contract.4 a o:Measure ;
 observation:alloy.craftsperson.rust.document-ffi-assumptions a o:Observation ;
     o:of intent:craftsperson.rust.document-ffi-assumptions ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:ce54c8be0ac722b07b601de57af3eb8fff5f0e756b5bb2e0713c186177ac1742" ;
     o:answers evidence:craftsperson.rust.document-ffi-assumptions.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "no file here declares a function of another language, or offers it one." ;
     o:hasMeasure measure:alloy.craftsperson.rust.document-ffi-assumptions.1 .
 
@@ -369,16 +362,15 @@ measure:alloy.craftsperson.rust.document-ffi-assumptions.1 a o:Measure ;
 observation:alloy.craftsperson.rust.encapsulate-unsafe-behind-safe-apis a o:Observation ;
     o:of intent:craftsperson.rust.encapsulate-unsafe-behind-safe-apis ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:81c1a2e7a48910c661dd196d34bb84dfbd820bf058a18c9fbfe2ef47c26f4abc" ;
     o:answers evidence:craftsperson.rust.encapsulate-unsafe-behind-safe-apis.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "there is no unsafe code here that touches memory." ;
     o:hasMeasure measure:alloy.craftsperson.rust.encapsulate-unsafe-behind-safe-apis.1 ,
         measure:alloy.craftsperson.rust.encapsulate-unsafe-behind-safe-apis.2 ,
@@ -399,16 +391,15 @@ measure:alloy.craftsperson.rust.encapsulate-unsafe-behind-safe-apis.3 a o:Measur
 observation:alloy.craftsperson.rust.enforce-zero-curated-warnings a o:Observation ;
     o:of intent:craftsperson.rust.enforce-zero-curated-warnings ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:5ce1d8b8c66e3d87bbf8023223de502cd686c7bf1093a0c7ddb917d5301d90ea" ;
     o:answers evidence:craftsperson.rust.enforce-zero-curated-warnings.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note ".github/workflows/ci.yml:35 runs `cargo clippy --workspace --all-targets --all-features -- -D warnings`. A check cannot tell whether Clippy passes, or whether the lints were chosen well." ;
     o:hasMeasure measure:alloy.craftsperson.rust.enforce-zero-curated-warnings.1 ,
         measure:alloy.craftsperson.rust.enforce-zero-curated-warnings.2 ,
@@ -429,16 +420,15 @@ measure:alloy.craftsperson.rust.enforce-zero-curated-warnings.3 a o:Measure ;
 observation:alloy.craftsperson.rust.follow-rust-2024-unsafe-rules a o:Observation ;
     o:of intent:craftsperson.rust.follow-rust-2024-unsafe-rules ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:14a96ee13109fea44ddfafe85b2ab1fa9077181ad1c8ceeeba635d4800b4b062" ;
     o:answers evidence:craftsperson.rust.follow-rust-2024-unsafe-rules.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "Where no setting switches on missing_unsafe_on_extern, unsafe_attr_outside_unsafe or unsafe_op_in_unsafe_fn, rustc does so by itself. Only settings were read, so this cannot tell whether the code passes, or where the code switches a rule off." ;
     o:hasMeasure measure:alloy.craftsperson.rust.follow-rust-2024-unsafe-rules.1 ,
         measure:alloy.craftsperson.rust.follow-rust-2024-unsafe-rules.2 ,
@@ -464,16 +454,15 @@ measure:alloy.craftsperson.rust.follow-rust-2024-unsafe-rules.4 a o:Measure ;
 observation:alloy.craftsperson.rust.fuzz-adversarial-input-surfaces a o:Observation ;
     o:of intent:craftsperson.rust.fuzz-adversarial-input-surfaces ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:cc7de912e664a7ac1d43f5d08a0910a0f8c6ca9553f8ef2d21bc35ffc9635477" ;
     o:answers evidence:craftsperson.rust.fuzz-adversarial-input-surfaces.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "A check cannot tell whether each surface that reads input from outside has a target, or whether the targets run long enough. it is not seen that a gate runs the fuzz targets of crates/alloy-graph/fuzz/Cargo.toml: this check cannot follow `cargo run --quiet -p assay -- check`." ;
     o:hasMeasure measure:alloy.craftsperson.rust.fuzz-adversarial-input-surfaces.1 ,
         measure:alloy.craftsperson.rust.fuzz-adversarial-input-surfaces.2 .
@@ -489,16 +478,15 @@ measure:alloy.craftsperson.rust.fuzz-adversarial-input-surfaces.2 a o:Measure ;
 observation:alloy.craftsperson.rust.isolate-functional-core-from-effects a o:Observation ;
     o:of intent:craftsperson.rust.isolate-functional-core-from-effects ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:4a40fbb5b026d1ca10fc4083ac3aa067dc79f69af045abe8bee69be24e836f4b" ;
     o:answers evidence:craftsperson.rust.isolate-functional-core-from-effects.2 ;
     o:required true ;
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.isolate-functional-core-from-effects.1 ,
         measure:alloy.craftsperson.rust.isolate-functional-core-from-effects.2 ,
         measure:alloy.craftsperson.rust.isolate-functional-core-from-effects.3 ,
@@ -523,16 +511,15 @@ measure:alloy.craftsperson.rust.isolate-functional-core-from-effects.4 a o:Measu
 observation:alloy.craftsperson.rust.keep-blocking-work-out-of-async-tasks a o:Observation ;
     o:of intent:craftsperson.rust.keep-blocking-work-out-of-async-tasks ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:ab5ff306af097282452faef624ed622c5fd5ddf6e6a5ba83ce84828b75c0e7c7" ;
     o:answers evidence:craftsperson.rust.keep-blocking-work-out-of-async-tasks.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "no file here has async code." ;
     o:hasMeasure measure:alloy.craftsperson.rust.keep-blocking-work-out-of-async-tasks.1 ,
         measure:alloy.craftsperson.rust.keep-blocking-work-out-of-async-tasks.2 .
@@ -548,16 +535,15 @@ measure:alloy.craftsperson.rust.keep-blocking-work-out-of-async-tasks.2 a o:Meas
 observation:alloy.craftsperson.rust.prefer-fakes-at-boundaries a o:Observation ;
     o:of intent:craftsperson.rust.prefer-fakes-at-boundaries ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:5ed136df88079ff96417a09a32e10caf794855ef5b2a1f5e1f087e197dce0ad3" ;
     o:answers evidence:craftsperson.rust.prefer-fakes-at-boundaries.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "3 of 6 owned trait(s) have a fake. A check cannot tell whether the tests use the fakes well, or whether a trait without one needs it." ;
     o:hasMeasure measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.1 ,
         measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.2 .
@@ -573,16 +559,15 @@ measure:alloy.craftsperson.rust.prefer-fakes-at-boundaries.2 a o:Measure ;
 observation:alloy.craftsperson.rust.preserve-async-runtime a o:Observation ;
     o:of intent:craftsperson.rust.preserve-async-runtime ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:49b0bc45b5b54226aad849485c3f7fe9391adfd91daeec77a63e57534ffdbba7" ;
     o:answers evidence:craftsperson.rust.preserve-async-runtime.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "no package here depends on an async runtime." ;
     o:hasMeasure measure:alloy.craftsperson.rust.preserve-async-runtime.1 .
 
@@ -593,16 +578,15 @@ measure:alloy.craftsperson.rust.preserve-async-runtime.1 a o:Measure ;
 observation:alloy.craftsperson.rust.preserve-edition-and-resolver a o:Observation ;
     o:of intent:craftsperson.rust.preserve-edition-and-resolver ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:a893ed3c0caf3d1ff9b0cdd4b7792ee2b132e10077f2976d68eb93bc160d9a83" ;
     o:answers evidence:craftsperson.rust.preserve-edition-and-resolver.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "dependencies are resolved with resolver 3. A check sees only the code as it is now. It cannot tell whether a change moved the edition or the resolver, or who agreed to that." ;
     o:hasMeasure measure:alloy.craftsperson.rust.preserve-edition-and-resolver.1 ,
         measure:alloy.craftsperson.rust.preserve-edition-and-resolver.2 .
@@ -618,16 +602,15 @@ measure:alloy.craftsperson.rust.preserve-edition-and-resolver.2 a o:Measure ;
 observation:alloy.craftsperson.rust.preserve-feature-semantics a o:Observation ;
     o:of intent:craftsperson.rust.preserve-feature-semantics ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:bb051344635235fd49dfde803a874f9dedb4aee85d8b8d04bd13e2f8cdb1e5f1" ;
     o:answers evidence:craftsperson.rust.preserve-feature-semantics.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "no library here can be published and has features." ;
     o:hasMeasure measure:alloy.craftsperson.rust.preserve-feature-semantics.1 ,
         measure:alloy.craftsperson.rust.preserve-feature-semantics.2 .
@@ -643,16 +626,15 @@ measure:alloy.craftsperson.rust.preserve-feature-semantics.2 a o:Measure ;
 observation:alloy.craftsperson.rust.preserve-msrv a o:Observation ;
     o:of intent:craftsperson.rust.preserve-msrv ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:cdcbdb3e339ce1a68780805d9bfd388a31863ddccddb7965ec43920d93304238" ;
     o:answers evidence:craftsperson.rust.preserve-msrv.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "A check cannot tell whether the build passes, or whether somebody agreed to a rust-version that was raised. .github/workflows/ci.yml:67 runs `cargo test --workspace --locked` with the toolchain ${{ steps.msrv.outputs.version }}: is that Rust 1.100?" ;
     o:hasMeasure measure:alloy.craftsperson.rust.preserve-msrv.1 ,
         measure:alloy.craftsperson.rust.preserve-msrv.2 ,
@@ -673,16 +655,15 @@ measure:alloy.craftsperson.rust.preserve-msrv.3 a o:Measure ;
 observation:alloy.craftsperson.rust.preserve-public-api-semantics a o:Observation ;
     o:of intent:craftsperson.rust.preserve-public-api-semantics ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:fea0cd2fc75c8da9fbe2821eb772b7ede0ef5cfc12df83971dd7c1d14c44cd49" ;
     o:answers evidence:craftsperson.rust.preserve-public-api-semantics.2 ;
     o:required true ;
     o:found o:doesNotApply ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "no library here can be published." ;
     o:hasMeasure measure:alloy.craftsperson.rust.preserve-public-api-semantics.1 ,
         measure:alloy.craftsperson.rust.preserve-public-api-semantics.2 ,
@@ -703,16 +684,15 @@ measure:alloy.craftsperson.rust.preserve-public-api-semantics.3 a o:Measure ;
 observation:alloy.craftsperson.rust.prevent-formatting-edition-churn a o:Observation ;
     o:of intent:craftsperson.rust.prevent-formatting-edition-churn ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:463fa5e58f965903d33a19c2829e38ad1fa4a1d73c05126539384a1229a3d163" ;
     o:answers evidence:craftsperson.rust.prevent-formatting-edition-churn.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note ".github/workflows/ci.yml:32 runs `cargo fmt --all --check`. A check cannot tell whether the format is right now, or whether a change reformats code that it is not about." ;
     o:hasMeasure measure:alloy.craftsperson.rust.prevent-formatting-edition-churn.1 ,
         measure:alloy.craftsperson.rust.prevent-formatting-edition-churn.2 .
@@ -728,16 +708,15 @@ measure:alloy.craftsperson.rust.prevent-formatting-edition-churn.2 a o:Measure ;
 observation:alloy.craftsperson.rust.put-gateways-at-effect-boundaries a o:Observation ;
     o:of intent:craftsperson.rust.put-gateways-at-effect-boundaries ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:c8f282beb015494a071bf5c044e2aa7eb6b55da93022458bc17a2452786d35ee" ;
     o:answers evidence:craftsperson.rust.put-gateways-at-effect-boundaries.2 ;
     o:required true ;
     o:found o:borneOut ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:hasMeasure measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.1 ,
         measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.2 ,
         measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.3 ,
@@ -762,16 +741,15 @@ measure:alloy.craftsperson.rust.put-gateways-at-effect-boundaries.4 a o:Measure 
 observation:alloy.craftsperson.rust.run-complete-default-quality-gate a o:Observation ;
     o:of intent:craftsperson.rust.run-complete-default-quality-gate ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:4775dd097e0deddf066204b3c2d0a83226f318fa57a62d55b45bb43e83882019" ;
     o:answers evidence:craftsperson.rust.run-complete-default-quality-gate.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note ".github/workflows/ci.yml:32 runs `cargo fmt --all --check`. .github/workflows/ci.yml:35 runs `cargo clippy --workspace --all-targets --all-features -- -D warnings`. .github/workflows/ci.yml:38 runs `cargo test --workspace`. .github/workflows/ci.yml:41 runs `cargo doc --workspace --no-deps`. .github/workflows/ci.yml:89 runs `cargo llvm-cov --workspace --fail-under-lines 90`. .github/workflows/ci.yml:103 runs `cargo audit`. .github/workflows/ci.yml:106 runs `cargo deny check`. A check cannot tell whether the commands pass, or whether a reason to leave one out is a good one." ;
     o:hasMeasure measure:alloy.craftsperson.rust.run-complete-default-quality-gate.1 ,
         measure:alloy.craftsperson.rust.run-complete-default-quality-gate.2 .
@@ -787,16 +765,15 @@ measure:alloy.craftsperson.rust.run-complete-default-quality-gate.2 a o:Measure 
 observation:alloy.craftsperson.rust.run-doctests-alongside-nextest a o:Observation ;
     o:of intent:craftsperson.rust.run-doctests-alongside-nextest ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:f8afa06a64d62eb386a1f076eefc6f7db49a632b8a810983984f2f1bbb2d3d16" ;
     o:answers evidence:craftsperson.rust.run-doctests-alongside-nextest.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "A check cannot tell whether the doctests pass, or whether they run for each crate that has them. it is not seen that a gate runs cargo nextest: this check cannot follow `cargo run --quiet -p assay -- check`." ;
     o:hasMeasure measure:alloy.craftsperson.rust.run-doctests-alongside-nextest.1 ,
         measure:alloy.craftsperson.rust.run-doctests-alongside-nextest.2 .
@@ -812,16 +789,15 @@ measure:alloy.craftsperson.rust.run-doctests-alongside-nextest.2 a o:Measure ;
 observation:alloy.craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact a o:Observation ;
     o:of intent:craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:641c899ee191a05903dbc96b51c33f942f43db448229fad0f48e5830ff492e5c" ;
     o:answers evidence:craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "there is a Cargo.lock for the program(s). A check cannot tell whether the Cargo.lock is committed and up to date, or whether the ranges are the right ones." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact.1 ,
         measure:alloy.craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact.2 ,
@@ -847,16 +823,15 @@ measure:alloy.craftsperson.rust.use-lockfiles-and-semver-ranges-by-artifact.4 a 
 observation:alloy.craftsperson.rust.use-purpose-specific-test-layers a o:Observation ;
     o:of intent:craftsperson.rust.use-purpose-specific-test-layers ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:525f6a74d09f36c1ed903367b3d14ae2a0b39082ed647a146bef2ee0f0633945" ;
     o:answers evidence:craftsperson.rust.use-purpose-specific-test-layers.4 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "unit tests and integration tests are both present, and no test that runs by default was found to call the file system, the network, another process, the clock, sleep or randomness. each of the 183 public function(s) that a library offers its callers has a doctest. A check cannot tell whether each behavior is tested in the layer that suits it, or whether the code that a test calls outside the test code reaches outside. 5 of 10 public function(s) have no doctest in a library beside a program, which no other package here depends on. A person decides whether that library is only for its program, and so needs none." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.1 ,
         measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.2 ,
@@ -902,16 +877,15 @@ measure:alloy.craftsperson.rust.use-purpose-specific-test-layers.8 a o:Measure ;
 observation:alloy.craftsperson.rust.use-results-for-recoverable-library-errors a o:Observation ;
     o:of intent:craftsperson.rust.use-results-for-recoverable-library-errors ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:6e4fbd9f03977908fda806f04b1a56369762a07c61abf9ac83594911f164b525" ;
     o:answers evidence:craftsperson.rust.use-results-for-recoverable-library-errors.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "138 public function(s) return a Result, and no expect or unreachable outside test code lacks a stated reason. 6 place(s) rest on a stated reason why the code cannot fail. A check cannot tell whether a stated reason is true, or whether a failure the caller should hear about is dropped or replaced by a default. The settings of every package switch on panic, todo, unimplemented and unwrap_used of Clippy. Only settings were read, so this cannot tell whether the code passes, or where the code switches a rule off." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.1 ,
         measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.2 ,
@@ -957,16 +931,15 @@ measure:alloy.craftsperson.rust.use-results-for-recoverable-library-errors.8 a o
 observation:alloy.craftsperson.rust.use-structured-tracing a o:Observation ;
     o:of intent:craftsperson.rust.use-structured-tracing ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:f7453595e23912a151f11c80c9eba088e9c6ff727ca87c6167612baafb1f3b78" ;
     o:answers evidence:craftsperson.rust.use-structured-tracing.2 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "no diagnostic messages were found, traced or printed. A check cannot tell whether the code has operations that are worth tracing." ;
     o:hasMeasure measure:alloy.craftsperson.rust.use-structured-tracing.1 ,
         measure:alloy.craftsperson.rust.use-structured-tracing.2 ,
@@ -1012,16 +985,15 @@ measure:alloy.craftsperson.rust.use-structured-tracing.8 a o:Measure ;
 observation:alloy.craftsperson.test-observable-behavior a o:Observation ;
     o:of intent:craftsperson.test-observable-behavior ;
     o:inCodebase codebase:alloy ;
-    o:nextAfterRevision "a18c9974f197cecae957d1b5ccc98d3da505e3dc" ;
-    o:treeFingerprint "sha256:c92fd6fbbf2cf1b8db0d978c582b7f1568e64ecbfe36b666a9636220bab80e0d" ;
-    o:atAtlasRevision "45d8b73ca926ac1bc969b70203278082bd178c14" ;
+    o:atRevision "ccd69378176ed39014c7a4e56d432d93d3de4fe9" ;
+    o:atAtlasRevision "dbf85556e449647eb0d8b93d910a38ac3f0113d2" ;
     o:intentFingerprint "sha256:083a721b696a06e34409c05f9f32307182e60ab15d674975704275ba238691cb" ;
     o:answers evidence:packs.rust.craftsperson.test-observable-behavior.1 ;
     o:required true ;
     o:found o:undetermined ;
     o:observedBy agent:assay ;
     o:method o:toolRun ;
-    o:observedAt "2026-12-24T23:22:12Z"^^xsd:dateTime ;
+    o:observedAt "2026-12-25T02:10:51Z"^^xsd:dateTime ;
     o:note "each of the 954 test(s) can fail on an outcome. A check cannot tell whether a test asserts the behavior that matters, or only how the code is built." ;
     o:hasMeasure measure:alloy.craftsperson.test-observable-behavior.1 ,
         measure:alloy.craftsperson.test-observable-behavior.2 .
