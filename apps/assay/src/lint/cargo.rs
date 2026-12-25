@@ -6,7 +6,7 @@
 //! catalogue can write a name with `-` or with `_`, and so can a manifest.
 //!
 //! Everything here works on texts.
-use super::{File, LIMITS, cannot_be_used, commands, few, line_at, listed, shown};
+use super::{File, LIMITS, cannot_be_used, commands, few, line_at, listed, rustc::RUSTC, shown};
 use crate::checks::{Answered, ToJudge};
 use alloy_graph::domain::check::{Location, Verdict, WHERE};
 use serde::Deserialize;
@@ -23,6 +23,10 @@ pub const MANIFEST: &str = "Cargo.toml";
 
 /// The edition of a package that names none.
 const FIRST_EDITION: u16 = 2015;
+
+/// The lint of rustc about any unsafe code. An attribute in the source can undo
+/// it at `deny`, and nothing can at `forbid`.
+const UNSAFE_CODE: &str = "unsafe_code";
 
 /// What is different about one linter. Names of rules have `_` in them.
 pub struct Linter {
@@ -41,6 +45,8 @@ pub struct Linter {
     /// What it does with a rule in an edition when no setting is about it. A newer
     /// edition is never weaker.
     pub by_itself: fn(&str, u16) -> ByItself,
+    /// Its rules that have nothing to judge in a package that forbids unsafe code.
+    pub about_unsafe: &'static [&'static str],
 }
 
 /// What a linter does with a rule that no setting is about.
@@ -143,6 +149,8 @@ enum Rule {
         /// No setting switches it on.
         by_itself: bool,
     },
+    /// The package forbids unsafe code, which is all that the rule is about.
+    NothingToJudge,
 }
 
 /// A manifest that was read.
@@ -155,14 +163,22 @@ struct Read<'a> {
 /// The table that gives a package its levels.
 struct Source<'a> {
     manifest: &'a Read<'a>,
-    levels: &'a Levels,
+    lints: &'a Lints,
     /// The oldest edition of the packages with these levels. What is on in that
     /// one is on in them all.
     edition: u16,
-    heading: String,
-    /// The manifest of the workspace, for a package that says nothing of its own
-    /// while the workspace switches every rule on.
-    could_inherit: Option<&'a Path>,
+    /// Where its tables are: `lints` or `workspace.lints`.
+    tables: &'static str,
+    /// The workspace, for a package that says nothing of its own while the
+    /// workspace leaves no rule at fault.
+    could_inherit: Option<Inheritable<'a>>,
+}
+
+/// A workspace whose levels would do for a package.
+struct Inheritable<'a> {
+    manifest: &'a Path,
+    /// It does so, for one rule or more, by forbidding unsafe code.
+    forbids_unsafe: bool,
 }
 
 fn same_name(rule: &str) -> String {
@@ -231,14 +247,24 @@ impl<'a> Read<'a> {
         Ok(deciding)
     }
 
-    /// How a rule stands with some levels of this manifest.
+    /// The level that these lints give to any unsafe code, when they set one.
+    fn unsafe_code(&self, lints: &Lints) -> Result<Option<Level>, String> {
+        let deciding = self.deciding(&RUSTC, &lints.rust, UNSAFE_CODE)?;
+        Ok(deciding.map(|(_, level)| level))
+    }
+
+    /// How a rule stands with some lints of this manifest.
     fn rule(
         &self,
         linter: &Linter,
-        levels: &Levels,
+        lints: &Lints,
         edition: u16,
         rule: &str,
     ) -> Result<Rule, String> {
+        if linter.about_unsafe.contains(&rule) && self.unsafe_code(lints)? == Some(Level::Forbid) {
+            return Ok(Rule::NothingToJudge);
+        }
+        let levels = (linter.levels)(lints);
         let set = self.deciding(linter, levels, rule)?;
         let by_itself = set.is_none();
         let (mut name, mut level) = match (set, (linter.by_itself)(rule, edition)) {
@@ -278,7 +304,36 @@ impl<'a> Read<'a> {
 
 impl Source<'_> {
     fn rule(&self, linter: &Linter, rule: &str) -> Result<Rule, String> {
-        self.manifest.rule(linter, self.levels, self.edition, rule)
+        self.manifest.rule(linter, self.lints, self.edition, rule)
+    }
+
+    /// What to change so that these rules, which are not set, are no fault.
+    fn fix(&self, linter: &Linter, not_set: &[String]) -> Result<String, String> {
+        if let Some(workspace) = &self.could_inherit {
+            let does = if workspace.forbids_unsafe {
+                "forbids unsafe code"
+            } else {
+                "does"
+            };
+            return Ok(format!(
+                "{} {does}, for a package that takes its lints from the workspace: add workspace = true under [lints].",
+                shown(workspace.manifest)
+            ));
+        }
+        let lines: Vec<String> = not_set.iter().map(|rule| format!("{rule} = \"warn\"")).collect();
+        let tables = self.tables;
+        let add = format!("Add {} under [{tables}.{}]", listed(&lines, "and"), linter.table);
+        let forbid_would_do =
+            not_set.iter().all(|rule| linter.about_unsafe.contains(&rule.as_str()))
+                && self.manifest.unsafe_code(self.lints)?.is_none();
+        Ok(if forbid_would_do {
+            format!(
+                "{add}, or {UNSAFE_CODE} = \"forbid\" under [{tables}.{}] if no code is unsafe.",
+                RUSTC.table
+            )
+        } else {
+            format!("{add}.")
+        })
     }
 }
 
@@ -302,10 +357,10 @@ fn source<'a>(
         own => own.as_ref().and_then(Package::year),
     }
     .unwrap_or(FIRST_EDITION);
-    let around = around.map(|(other, workspace)| (other, (linter.levels)(&workspace.lints)));
+    let around = around.map(|(other, workspace)| (other, &workspace.lints));
     let own = &package.says.lints;
     if own.workspace {
-        let (manifest, levels) = around.ok_or_else(|| {
+        let (manifest, lints) = around.ok_or_else(|| {
             cannot_be_used(
                 package.path,
                 "it takes its lints from a workspace, and no Cargo.toml around it has one",
@@ -313,25 +368,36 @@ fn source<'a>(
         })?;
         return Ok(Source {
             manifest,
-            levels,
+            lints,
             edition,
-            heading: format!("[workspace.lints.{}]", linter.table),
+            tables: "workspace.lints",
             could_inherit: None,
         });
     }
-    let is_on = |manifest: &Read, levels, rule| {
-        matches!(manifest.rule(linter, levels, edition, rule), Ok(Rule::On { .. }))
+    // None when the workspace leaves a rule at fault.
+    let would_do = |(manifest, lints): (&'a Read<'a>, &Lints)| {
+        let mut forbids_unsafe = false;
+        for rule in rules {
+            match manifest.rule(linter, lints, edition, rule) {
+                Ok(Rule::On { .. }) => {}
+                Ok(Rule::NothingToJudge) => forbids_unsafe = true,
+                _ => return None,
+            }
+        }
+        Some(Inheritable {
+            manifest: manifest.path,
+            forbids_unsafe,
+        })
     };
     Ok(Source {
         manifest: package,
-        levels: (linter.levels)(own),
+        lints: own,
         edition,
-        heading: format!("[lints.{}]", linter.table),
+        tables: "lints",
         could_inherit: around
             // Cargo refuses levels beside those of the workspace.
             .filter(|_| own.clippy.is_empty() && own.rust.is_empty())
-            .filter(|(manifest, levels)| rules.iter().all(|rule| is_on(manifest, levels, rule)))
-            .map(|(manifest, _)| manifest.path),
+            .and_then(would_do),
     })
 }
 
@@ -368,7 +434,7 @@ impl Faults {
                         faults.allowed.push(json!({"name": rule, WHERE: place}));
                         Some(line)
                     }
-                    Rule::On { .. } => continue,
+                    Rule::On { .. } | Rule::NothingToJudge => continue,
                 };
                 faults.locations.push(Location {
                     path: path.clone(),
@@ -382,17 +448,7 @@ impl Faults {
                 ));
             }
             if !not_set.is_empty() {
-                let fix = match source.could_inherit {
-                    Some(workspace) => format!(
-                        "{} does, for a package that takes its lints from the workspace: add workspace = true under [lints].",
-                        shown(workspace)
-                    ),
-                    None => {
-                        let lines: Vec<String> =
-                            not_set.iter().map(|rule| format!("{rule} = \"warn\"")).collect();
-                        format!("Add {} under {}.", listed(&lines, "and"), source.heading)
-                    }
-                };
+                let fix = source.fix(linter, &not_set)?;
                 lacking.entry((not_set, fix)).or_default().push(path);
             }
         }
@@ -454,6 +510,97 @@ fn to_judge(linter: &Linter, only_warn: &[String], gates: Vec<Gate>) -> Option<T
     })
 }
 
+/// Why a rule is no fault in some of the packages, in the order it is told.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Reason {
+    NothingToJudge,
+    Set,
+    ByItself,
+}
+
+/// What is in order in the settings.
+#[derive(Default)]
+struct InOrder {
+    /// The rules by reason, and by whether some package forbids unsafe code while
+    /// another does not.
+    reasons: BTreeMap<(Reason, bool), Vec<String>>,
+    only_warn: Vec<String>,
+}
+
+impl InOrder {
+    /// For settings without a fault.
+    fn of(linter: &Linter, sources: &[Source], rules: &BTreeSet<String>) -> Result<Self, String> {
+        let mut in_order = Self::default();
+        for rule in rules {
+            let (mut nothing, mut on, mut warns, mut by_itself) = (false, false, false, false);
+            for source in sources {
+                match source.rule(linter, rule)? {
+                    Rule::NothingToJudge => nothing = true,
+                    Rule::On {
+                        fails,
+                        by_itself: alone,
+                    } => {
+                        on = true;
+                        warns |= !fails;
+                        by_itself |= alone;
+                    }
+                    Rule::NotSet | Rule::Allowed { .. } => {}
+                }
+            }
+            let mut told = |reason| {
+                in_order.reasons.entry((reason, nothing && on)).or_default().push(rule.clone());
+            };
+            if nothing {
+                told(Reason::NothingToJudge);
+            }
+            if on {
+                told(if by_itself {
+                    Reason::ByItself
+                } else {
+                    Reason::Set
+                });
+            }
+            if warns {
+                in_order.only_warn.push(rule.clone());
+            }
+        }
+        Ok(in_order)
+    }
+
+    /// Whether no rule needs its linter, because no package can have unsafe code.
+    fn needs_only_a_compiler(&self) -> bool {
+        self.reasons.keys().all(|reason| *reason == (Reason::NothingToJudge, false))
+    }
+
+    fn evidence(&self, linter: &Linter) -> Vec<String> {
+        let name = linter.name;
+        let sentence = |((reason, mixed), rules): (&(Reason, bool), &Vec<String>)| {
+            let (and, or) = (listed(rules, "and"), listed(rules, "or"));
+            match (reason, mixed) {
+                (Reason::NothingToJudge, false) => format!(
+                    "Every package sets {UNSAFE_CODE} = \"forbid\", so there is no unsafe code for {or} of {name} to judge."
+                ),
+                (Reason::NothingToJudge, true) => format!(
+                    "Where a package sets {UNSAFE_CODE} = \"forbid\", there is no unsafe code for {or} of {name} to judge."
+                ),
+                (Reason::Set, false) => {
+                    format!("The settings of every package switch on {and} of {name}.")
+                }
+                (Reason::Set, true) => {
+                    format!("The settings of every other package switch on {and} of {name}.")
+                }
+                (Reason::ByItself, false) => {
+                    format!("Where no setting switches on {or}, {name} does so by itself.")
+                }
+                (Reason::ByItself, true) => format!(
+                    "Where no setting of another package switches on {or}, {name} does so by itself."
+                ),
+            }
+        };
+        self.reasons.iter().map(sentence).chain([LIMITS.to_owned()]).collect()
+    }
+}
+
 /// Whether the manifests in a folder and below it switch these rules on.
 pub fn look(
     linter: &Linter,
@@ -482,7 +629,7 @@ pub fn look(
         let source = source(linter, package, &manifests, &rules)?;
         // Packages that take their levels from one workspace have one source.
         let known = sources.iter_mut().find(|other| {
-            other.manifest.path == source.manifest.path && other.heading == source.heading
+            other.manifest.path == source.manifest.path && other.tables == source.tables
         });
         match known {
             Some(known) => known.edition = known.edition.min(source.edition),
@@ -507,49 +654,19 @@ pub fn look(
             ..Answered::of(Verdict::NotHeld)
         });
     }
-    let (mut only_warn, mut set, mut by_themselves) = (vec![], vec![], vec![]);
-    for rule in rules {
-        let stands: Vec<Rule> = sources
-            .iter()
-            .map(|source| source.rule(linter, &rule))
-            .collect::<Result<_, _>>()?;
-        if stands.iter().any(|stands| matches!(stands, Rule::On { fails: false, .. })) {
-            only_warn.push(rule.clone());
-        }
-        if stands.iter().any(|stands| {
-            matches!(
-                stands,
-                Rule::On {
-                    by_itself: true,
-                    ..
-                }
-            )
-        }) {
-            by_themselves.push(rule);
-        } else {
-            set.push(rule);
-        }
-    }
-    let mut evidence = vec![];
-    if !set.is_empty() {
-        evidence.push(format!(
-            "The settings of every package switch on {} of {}.",
-            listed(&set, "and"),
-            linter.name
-        ));
-    }
-    if !by_themselves.is_empty() {
-        evidence.push(format!(
-            "Where no setting switches on {}, {} does so by itself.",
-            listed(&by_themselves, "or"),
-            linter.name
-        ));
-    }
-    evidence.push(LIMITS.into());
+    let in_order = InOrder::of(linter, &sources, &rules)?;
+    // Forbid fails whatever compiles the code, so Clippy does not have to run.
+    let runs = if in_order.needs_only_a_compiler() {
+        &RUSTC
+    } else {
+        linter
+    };
     Ok(Answered {
-        evidence,
+        evidence: in_order.evidence(linter),
         signals,
-        to_judge: to_judge(linter, &only_warn, gates(linter, gate_files)).into_iter().collect(),
+        to_judge: to_judge(runs, &in_order.only_warn, gates(runs, gate_files))
+            .into_iter()
+            .collect(),
         ..Answered::of(Verdict::FoundNoFault)
     })
 }

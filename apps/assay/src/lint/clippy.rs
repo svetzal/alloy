@@ -21,6 +21,7 @@ const CLIPPY: Linter = Linter {
     holds: |_, _| false,
     all_warnings: None,
     by_itself: |_, _| ByItself::Off,
+    about_unsafe: &["undocumented_unsafe_blocks"],
 };
 
 /// Whether the manifests in a folder and below it switch these rules on.
@@ -316,5 +317,140 @@ mod tests {
                 }],
             }]
         );
+    }
+
+    const UNDOCUMENTED: &str = "undocumented_unsafe_blocks";
+
+    /// What is said of `undocumented_unsafe_blocks` with a gate of this text.
+    fn undocumented(manifests: &[(&str, &str)], gate: &str) -> Answered {
+        look(
+            &names(&[UNDOCUMENTED]),
+            Path::new(""),
+            &files(manifests),
+            &files(&[("ci.yml", gate)]),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_package_that_forbids_unsafe_code_leaves_a_rule_about_it_nothing_to_judge() {
+        for levels in [
+            "[lints.rust]\nunsafe_code = \"forbid\"",
+            "[lints.rust]\nunsafe-code = \"forbid\"",
+            "[lints.rust]\nunsafe_code = { level = \"forbid\", priority = -1 }",
+            "[lints.rust]\nunsafe_code = \"forbid\"\n[lints.clippy]\nundocumented_unsafe_blocks = \"allow\"",
+        ] {
+            let answered =
+                undocumented(&[("Cargo.toml", &format!("[package]\n{levels}\n"))], DENIES);
+            assert_eq!(answered.verdict, Verdict::FoundNoFault, "{levels}");
+            assert_eq!(
+                answered.evidence,
+                [
+                    "Every package sets unsafe_code = \"forbid\", so there is no unsafe code for undocumented_unsafe_blocks of Clippy to judge.",
+                    super::super::LIMITS,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_weaker_level_for_unsafe_code_settles_nothing() {
+        for level in ["allow", "warn", "deny"] {
+            let manifest = format!("[package]\n[lints.rust]\nunsafe_code = \"{level}\"\n");
+            let answered = undocumented(&[("Cargo.toml", &manifest)], DENIES);
+            assert_eq!(answered.verdict, Verdict::NotHeld, "{level}");
+            // The package chose to let some code be unsafe, so forbid is not offered.
+            assert_eq!(
+                answered.evidence,
+                [
+                    "Cargo.toml does not set undocumented_unsafe_blocks. Add undocumented_unsafe_blocks = \"warn\" under [lints.clippy]."
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn forbidding_unsafe_code_settles_no_other_rule() {
+        let manifest = "[package]\n[lints.rust]\nunsafe_code = \"forbid\"\n";
+        assert_eq!(both(&[("Cargo.toml", manifest)]).unwrap().verdict, Verdict::NotHeld);
+    }
+
+    #[test]
+    fn forbidding_unsafe_code_is_offered_only_where_it_would_settle_all_that_is_missing() {
+        let bare = [("Cargo.toml", "[package]\n")];
+        assert_eq!(
+            undocumented(&bare, DENIES).evidence,
+            [
+                "Cargo.toml does not set undocumented_unsafe_blocks. Add undocumented_unsafe_blocks = \"warn\" under [lints.clippy], or unsafe_code = \"forbid\" under [lints.rust] if no code is unsafe."
+            ]
+        );
+        let more = look(&names(&[UNDOCUMENTED, "panic"]), Path::new(""), &files(&bare), &[]);
+        assert_eq!(
+            more.unwrap().evidence,
+            [
+                "Cargo.toml does not set panic or undocumented_unsafe_blocks. Add panic = \"warn\" and undocumented_unsafe_blocks = \"warn\" under [lints.clippy]."
+            ]
+        );
+    }
+
+    const FORBIDS: &str = "[workspace.lints.rust]\nunsafe_code = \"forbid\"\n";
+    const INHERITS: &str = "[package]\n[lints]\nworkspace = true\n";
+
+    #[test]
+    fn a_member_that_does_not_inherit_forbid_is_a_fault() {
+        let answered = undocumented(
+            &[
+                ("Cargo.toml", FORBIDS),
+                ("a/Cargo.toml", INHERITS),
+                ("b/Cargo.toml", "[package]\n"),
+                ("c/Cargo.toml", "[package]\n[lints.clippy]\npanic = \"deny\"\n"),
+            ],
+            DENIES,
+        );
+        assert_eq!(answered.verdict, Verdict::NotHeld);
+        assert_eq!(
+            answered.evidence,
+            [
+                "c/Cargo.toml does not set undocumented_unsafe_blocks. Add undocumented_unsafe_blocks = \"warn\" under [lints.clippy], or unsafe_code = \"forbid\" under [lints.rust] if no code is unsafe.",
+                "b/Cargo.toml does not set undocumented_unsafe_blocks. Cargo.toml forbids unsafe code, for a package that takes its lints from the workspace: add workspace = true under [lints]."
+            ]
+        );
+        assert_eq!(places(&answered), ["b/Cargo.toml", "c/Cargo.toml"]);
+    }
+
+    #[test]
+    fn packages_can_differ_in_how_they_settle_a_rule() {
+        let answered = undocumented(
+            &[
+                ("Cargo.toml", FORBIDS),
+                ("a/Cargo.toml", INHERITS),
+                (
+                    "b/Cargo.toml",
+                    "[package]\n[lints.clippy]\nundocumented_unsafe_blocks = \"warn\"\n",
+                ),
+            ],
+            "run: cargo test",
+        );
+        assert_eq!(
+            answered.evidence,
+            [
+                "Where a package sets unsafe_code = \"forbid\", there is no unsafe code for undocumented_unsafe_blocks of Clippy to judge.",
+                "The settings of every other package switch on undocumented_unsafe_blocks of Clippy.",
+                super::super::LIMITS,
+            ]
+        );
+        // One package still needs Clippy.
+        assert!(answered.to_judge[0].text.starts_with("Does something run Clippy"));
+    }
+
+    #[test]
+    fn what_forbid_settles_needs_a_compiler_and_not_clippy() {
+        let manifest = [("Cargo.toml", "[package]\n[lints.rust]\nunsafe_code = \"forbid\"\n")];
+        for gate in ["run: cargo test", "run: cargo clippy"] {
+            assert_eq!(undocumented(&manifest, gate).to_judge, [], "{gate}");
+        }
+        let left = undocumented(&manifest, "run: cargo fmt --check").to_judge;
+        assert_eq!(left.len(), 1);
+        assert!(left[0].text.starts_with("Does something run rustc on every change?"));
     }
 }

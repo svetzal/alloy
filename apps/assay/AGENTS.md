@@ -97,6 +97,9 @@ people use it. Keep both true when you change any of them.
   has the defaults and the groups of one version. When `rust-version` goes up, run
   `cargo test -p assay --lib -- --ignored`, which compares them with the installed compiler,
   and change the version in `book/src/guide/linters.md` too.
+- **`unsafe_code = "forbid"` settles a rule that only judges unsafe code.** `about_unsafe` of a
+  `Linter` in `src/lint/cargo.rs` names those rules. Add one only after you try with the compiler
+  that `forbid` refuses all that the rule is about, in every edition.
 - **A prefix is how Ruff selects rules, so it is read.** `src/lint/ruff/known.rs` has every rule
   of one version. The same command compares it, and what `settings.rs` makes of settings, with
   that version of Ruff, through `uvx`. Move to a newer Ruff by changing the version in those two

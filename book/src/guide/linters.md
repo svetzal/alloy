@@ -115,6 +115,7 @@ name can have `-` or `_`. These are not read:
 | What it sees | What it says |
 | --- | --- |
 | A package sets a rule to `allow`, or does not set it | Not held. The note says which rule in which `Cargo.toml`, and what to add |
+| A package [forbids unsafe code](#when-a-package-forbids-unsafe-code), and the rule is only about that | Nothing was found wrong there. The note says why |
 | Every package has every rule on | Nothing was found wrong |
 | There is no package | Does not apply |
 | A `Cargo.toml` cannot be read | No verdict. The reason names the file |
@@ -122,6 +123,26 @@ name can have `-` or `_`. These are not read:
 A line that runs Clippy has `cargo clippy` in it. When a rule is only at `warn`, and no
 such line has `-D warnings`, `-Dwarnings` or `--deny warnings`, `assay` asks whether a
 warning stops a change.
+
+#### When a package forbids unsafe code
+
+Some rules only judge unsafe code: `undocumented_unsafe_blocks` of Clippy, and
+`unsafe_attr_outside_unsafe` and `unsafe_op_in_unsafe_fn` of [rustc](#rustc). A package
+that has none can say so, and does not have to set them:
+
+```toml
+[lints.rust]
+unsafe_code = "forbid"
+```
+
+The compiler then refuses unsafe code, so these rules have nothing to judge there, even
+when one is set to `allow`. The setting counts in `[workspace.lints.rust]` too, for the
+packages that take their lints from the workspace. `deny` does not count, because an
+`#[allow]` in the source can undo it. Nothing in the source can undo `forbid`.
+
+When this settles every rule that an intent asks for, in every package, `assay` does not
+ask whether Clippy runs. It looks for a line that [runs rustc](#rustc), because anything
+that compiles the code refuses the unsafe code in it.
 
 ### Credo
 
@@ -272,6 +293,9 @@ is on when what Cargo passes to rustc leaves it at `warn`, `deny` or `forbid`:
 - From edition 2024 on, code that `missing_unsafe_on_extern` or
   `unsafe_attr_outside_unsafe` is about does not compile. No setting changes that, so
   these two are always on there.
+- Before edition 2024, a package that
+  [forbids unsafe code](#when-a-package-forbids-unsafe-code) still has to set
+  `missing_unsafe_on_extern`. A plain `extern "C" { fn f(); }` compiles there all the same.
 - A group, such as `unused` or `rust_2024_compatibility`, sets every rule in it.
 - When more than one setting is about a rule, the one with the highest `priority` counts.
   With the same priority, the name that is first in the alphabet counts. So
@@ -294,6 +318,7 @@ These are not read:
 | A rule or its group is at `allow`, or `warnings` is and the rule is at `warn` | Not held. The note says which setting in which `Cargo.toml` |
 | No setting is about a rule, and rustc has it off | Not held. The note says what to add |
 | Every package has every rule on, by a setting or by itself | Nothing was found wrong. The note says which rules can be on without a setting |
+| A package [forbids unsafe code](#when-a-package-forbids-unsafe-code), and the rule is only about that | Nothing was found wrong there. The note says why |
 | There is no package | Does not apply |
 | A `Cargo.toml` cannot be read | No verdict. The reason names the file |
 

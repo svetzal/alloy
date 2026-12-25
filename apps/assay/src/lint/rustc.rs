@@ -16,7 +16,7 @@ mod known;
 /// The name that intents use for it.
 pub const NAME: &str = "rustc";
 
-const RUSTC: Linter = Linter {
+pub const RUSTC: Linter = Linter {
     name: "rustc",
     table: "rust",
     levels: |lints| &lints.rust,
@@ -35,6 +35,9 @@ const RUSTC: Linter = Linter {
     holds: known::holds,
     all_warnings: Some("warnings"),
     by_itself,
+    // Not `missing_unsafe_on_extern`: a plain `extern` block compiles under
+    // `forbid` before edition 2024, and never from then on.
+    about_unsafe: &["unsafe_attr_outside_unsafe", "unsafe_op_in_unsafe_fn"],
 };
 
 /// What these are about does not compile from edition 2024 on, whatever the
@@ -121,7 +124,7 @@ mod tests {
             assert_eq!(
                 answered.evidence,
                 [
-                    "Cargo.toml does not set unsafe_op_in_unsafe_fn. Add unsafe_op_in_unsafe_fn = \"warn\" under [lints.rust]."
+                    "Cargo.toml does not set unsafe_op_in_unsafe_fn. Add unsafe_op_in_unsafe_fn = \"warn\" under [lints.rust], or unsafe_code = \"forbid\" under [lints.rust] if no code is unsafe."
                 ]
             );
         }
@@ -255,7 +258,7 @@ mod tests {
             assert_eq!(
                 answered.evidence,
                 [
-                    "Cargo.toml does not set unsafe_op_in_unsafe_fn. Add unsafe_op_in_unsafe_fn = \"warn\" under [workspace.lints.rust]."
+                    "Cargo.toml does not set unsafe_op_in_unsafe_fn. Add unsafe_op_in_unsafe_fn = \"warn\" under [workspace.lints.rust], or unsafe_code = \"forbid\" under [workspace.lints.rust] if no code is unsafe."
                 ]
             );
         }
@@ -275,7 +278,7 @@ mod tests {
         assert_eq!(
             answered.evidence,
             [
-                "b/Cargo.toml does not set unsafe_op_in_unsafe_fn. Add unsafe_op_in_unsafe_fn = \"warn\" under [lints.rust].",
+                "b/Cargo.toml does not set unsafe_op_in_unsafe_fn. Add unsafe_op_in_unsafe_fn = \"warn\" under [lints.rust], or unsafe_code = \"forbid\" under [lints.rust] if no code is unsafe.",
                 "a/Cargo.toml does not set unsafe_op_in_unsafe_fn. Cargo.toml does, for a package that takes its lints from the workspace: add workspace = true under [lints]."
             ]
         );
@@ -311,5 +314,76 @@ mod tests {
         ] {
             assert_eq!(left(levels, gate), [""; 0], "{levels} {gate}");
         }
+    }
+
+    const FORBIDS: &str = "unsafe_code = \"forbid\"";
+
+    #[test]
+    fn a_package_that_forbids_unsafe_code_leaves_lints_about_it_nothing_to_judge() {
+        for lint in [UNSAFE_OP, "unsafe_attr_outside_unsafe"] {
+            for edition in [2021, 2024] {
+                let answered = package(lint, edition, FORBIDS);
+                assert_eq!(answered.verdict, Verdict::FoundNoFault, "{lint} in {edition}");
+                assert_eq!(
+                    answered.evidence,
+                    [
+                        format!(
+                            "Every package sets unsafe_code = \"forbid\", so there is no unsafe code for {lint} of rustc to judge."
+                        ),
+                        LIMITS.to_owned()
+                    ]
+                );
+            }
+            assert_eq!(
+                package(lint, 2021, "unsafe_code = \"deny\"").verdict,
+                Verdict::NotHeld,
+                "{lint}"
+            );
+        }
+    }
+
+    /// Before edition 2024, `extern "C" { fn f(); }` compiles under forbid.
+    #[test]
+    fn forbidding_unsafe_code_does_not_settle_a_plain_extern_block() {
+        let lint = "missing_unsafe_on_extern";
+        assert_eq!(package(lint, 2024, FORBIDS).verdict, Verdict::FoundNoFault);
+        assert_eq!(package(lint, 2021, FORBIDS).verdict, Verdict::NotHeld);
+        assert_eq!(
+            package(lint, 2021, "").evidence,
+            [
+                "Cargo.toml does not set missing_unsafe_on_extern. Add missing_unsafe_on_extern = \"warn\" under [lints.rust]."
+            ]
+        );
+    }
+
+    #[test]
+    fn one_package_can_forbid_unsafe_code_where_another_has_a_lint_on_by_itself() {
+        let answered = with_gate(
+            &[UNSAFE_OP],
+            &[
+                (
+                    "a/Cargo.toml",
+                    "[package]\nedition = \"2021\"\n[lints.rust]\nunsafe_code = \"forbid\"\n",
+                ),
+                ("b/Cargo.toml", "[package]\nedition = \"2024\"\n"),
+            ],
+            DENIES,
+        );
+        assert_eq!(
+            answered.evidence,
+            [
+                "Where a package sets unsafe_code = \"forbid\", there is no unsafe code for unsafe_op_in_unsafe_fn of rustc to judge.",
+                "Where no setting of another package switches on unsafe_op_in_unsafe_fn, rustc does so by itself.",
+                LIMITS,
+            ]
+        );
+    }
+
+    #[test]
+    fn forbid_stops_a_change_by_itself_when_something_compiles_the_code() {
+        let manifest = format!("[package]\n[lints.rust]\n{FORBIDS}\n");
+        let left = |gate| with_gate(&[UNSAFE_OP], &[("Cargo.toml", &manifest)], gate).to_judge;
+        assert_eq!(left("run: cargo test"), []);
+        assert!(left("")[0].text.starts_with("Does something run rustc on every change?"));
     }
 }
