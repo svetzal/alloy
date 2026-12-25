@@ -12,6 +12,13 @@ use alloy_workbench::key;
 /// each one asks.
 const MOST_IN_FULL: usize = 20;
 
+/// Where an agent starts when nobody told it what to do. An agent that was asked for
+/// the worst fault of a project picked one of its own until the section said this. It
+/// names `assay status`, because that only reads: `assay check` makes temporary files,
+/// and an agent that may only read cannot run it. What was corrected has to be
+/// recorded, or `assay status` gives it to the next agent again.
+const WHERE_TO_START: &str = "Before you look for something to improve, run `assay status`. It lists the adopted intents that the code does not hold, and where. Those come first, before anything that you find yourself. When you have corrected one, run `assay check` with its key and `--apply`, and commit the records that it writes together with your change.";
+
 /// Text on one line.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -80,8 +87,11 @@ pub fn section(guidance: &Guidance, details: &str, command: &str) -> Option<Stri
             "Before you design or review a change that one of these touches, read `{details}`. It has the reasons, the costs and how each intent is judged."
         )
     };
-    blocks.push(format!("{pointer}\n{}", section::end()));
-    Some(blocks.join("\n\n"))
+    blocks.push(pointer);
+    if !guidance.adopted.is_empty() {
+        blocks.push(WHERE_TO_START.into());
+    }
+    Some(format!("{}\n{}", blocks.join("\n\n"), section::end()))
 }
 
 fn lines(guides: &[Guide], line: impl Fn(&Guide) -> String) -> String {
@@ -305,6 +315,16 @@ mod tests {
     }
 
     #[test]
+    fn with_nothing_adopted_there_is_nothing_to_correct_first() {
+        let guidance = Guidance {
+            declined: vec![guide("Trace it all.", None)],
+            ..Guidance::default()
+        };
+        let text = section(&guidance, "details.md", "smelt").unwrap();
+        assert!(!text.contains("assay status"), "{text}");
+    }
+
+    #[test]
     fn a_name_that_cannot_say_what_the_codebase_decided_has_more_beside_it() {
         let mut guides = many(MOST_IN_FULL + 1);
         guides[0].own_strategy = true;
@@ -331,7 +351,7 @@ mod tests {
         );
         assert!(
             text.ends_with(
-                "\n\nDecided against, so do not bring in: Trace it all.\n\nA name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `details.md` by its name, and read that part. Some apply to every change, whatever it touches, such as those about checks to run and about finishing the work. Read those parts too. Each part has what to do, the reasons, the costs and how the intent is judged.\n<!-- smelt:end -->"
+                "\n\nDecided against, so do not bring in: Trace it all.\n\nA name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `details.md` by its name, and read that part. Some apply to every change, whatever it touches, such as those about checks to run and about finishing the work. Read those parts too. Each part has what to do, the reasons, the costs and how the intent is judged.\n\nBefore you look for something to improve, run `assay status`. It lists the adopted intents that the code does not hold, and where. Those come first, before anything that you find yourself. When you have corrected one, run `assay check` with its key and `--apply`, and commit the records that it writes together with your change.\n<!-- smelt:end -->"
             ),
             "{text}"
         );

@@ -322,4 +322,6 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 Decided against, so do not bring in: Record dependency audit provenance for high assurance.
 
 A name does not say enough to act on. Before you design, make or review a change, pick the intents above that it touches, find each one in `.intent/guidance.md` by its name, and read that part. Some apply to every change, whatever it touches, such as those about checks to run and about finishing the work. Read those parts too. Each part has what to do, the reasons, the costs and how the intent is judged.
+
+Before you look for something to improve, run `assay status`. It lists the adopted intents that the code does not hold, and where. Those come first, before anything that you find yourself. When you have corrected one, run `assay check` with its key and `--apply`, and commit the records that it writes together with your change.
 <!-- smelt:end -->

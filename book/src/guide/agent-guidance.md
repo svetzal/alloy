@@ -13,7 +13,13 @@ catalogue. [The reference](../reference/smelt.md) has every command.
 An agent reads this file in every session, so the section is short: one line for
 each adopted intent, with its title, what to do, and the paths when the codebase
 narrowed it. One more line names what the codebase decided against, so that an
-agent does not bring it back. The last line says when to read the details.
+agent does not bring it back. Another line says when to read the details.
+
+The last line says where to start when nobody named the work, such as in a nightly run
+that improves the code: with `assay status`, and the adopted intents that the code does
+not hold. Without it, an agent picks a fault of its own choice. `assay status` reads the
+records and runs no check, so it also works for an agent that may not write. It says what
+the records say, so keep them up to date with `assay check --apply`.
 
 With more than 20 adopted intents, the section has only their titles, by category.
 It tells the agent to read the part of the details about each intent that a change

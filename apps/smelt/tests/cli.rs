@@ -289,6 +289,8 @@ This codebase has adopted these intents. Keep to them in every change.
 Decided against, so do not bring in: Use structured tracing.
 
 Before you design or review a change that one of these touches, read `.intent/guidance.md`. It has the reasons, the costs and how each intent is judged.
+
+Before you look for something to improve, run `assay status`. It lists the adopted intents that the code does not hold, and where. Those come first, before anything that you find yourself. When you have corrected one, run `assay check` with its key and `--apply`, and commit the records that it writes together with your change.
 <!-- smelt:end -->
 "
     );
