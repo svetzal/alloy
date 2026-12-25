@@ -1,4 +1,4 @@
-//! What rustc 1.100 does with its lints when no setting says so, as
+//! What rustc 1.101 does with its lints when no setting says so, as
 //! `rustc -W help` tells it. Both change with the version of rustc.
 //!
 //! A test that runs on purpose compares this with the installed compiler:
@@ -110,6 +110,7 @@ const WARNS: &[&str] = &[
     "noop_method_call",
     "opaque_hidden_inferred_bound",
     "overlapping_range_endpoints",
+    "partial_stack_protector",
     "path_statements",
     "private_bounds",
     "private_interfaces",
@@ -136,6 +137,7 @@ const WARNS: &[&str] = &[
     "uncommon_codepoints",
     "unconditional_recursion",
     "uncovered_param_in_projection",
+    "unevaluated_default_field_value",
     "unexpected_cfgs",
     "unfulfilled_lint_expectations",
     "ungated_async_fn_track_caller",
@@ -202,12 +204,14 @@ const DENIES: &[&str] = &[
     "invalid_runtime_symbol_definitions",
     "invalid_type_param_default",
     "legacy_derive_helpers",
+    "let_underscore_drop_guard",
     "let_underscore_lock",
     "long_running_const_eval",
     "macro_expanded_macro_exports_accessed_by_absolute_paths",
     "mutable_transmutes",
     "named_asm_labels",
     "never_type_fallback_flowing_into_unsafe",
+    "no_link_attributes",
     "no_mangle_const_items",
     "out_of_scope_macro_calls",
     "overflowing_literals",
@@ -222,6 +226,7 @@ const DENIES: &[&str] = &[
     "undropped_manually_drops",
     "uninhabited_static",
     "unknown_crate_types",
+    "unstable_imports",
     "useless_deprecated",
     "varargs_without_pattern",
     "x86_softfloat_sse",
@@ -231,6 +236,7 @@ const DENIES: &[&str] = &[
 /// whatever ends at `warn`.
 const GROUPS: &[(&str, &[&str])] = &[
     ("deprecated_safe", &["deprecated_safe_2024"]),
+    ("edition_future_compatibility", &["unmarked_unchecked_type_aliases"]),
     (
         "future_incompatible",
         &[
@@ -254,7 +260,9 @@ const GROUPS: &[(&str, &[&str])] = &[
             "legacy_derive_helpers",
             "macro_expanded_macro_exports_accessed_by_absolute_paths",
             "method_call_on_diverging_infer_var",
+            "no_link_attributes",
             "out_of_scope_macro_calls",
+            "partial_stack_protector",
             "patterns_in_fns_without_body",
             "proc_macro_derive_resolution_fallback",
             "pub_use_of_private_extern_crate",
@@ -265,6 +273,7 @@ const GROUPS: &[(&str, &[&str])] = &[
             "semicolon_in_expressions_from_non_local_macros",
             "uncovered_param_in_projection",
             "uninhabited_static",
+            "unstable_imports",
             "unstable_name_collisions",
             "unstable_syntax_pre_expansion",
             "unsupported_calling_conventions",
@@ -441,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "integration: needs rustc 1.100"]
+    #[ignore = "integration: needs rustc 1.101"]
     fn this_is_what_the_compiler_says_of_itself() {
         for edition in [2015, 2018, 2021, 2024] {
             let told = Command::new("rustc")

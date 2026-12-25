@@ -163,7 +163,7 @@ cargo run --quiet -p assay -- check
 
 `.github/workflows/ci.yml` runs all but the last on every push and PR to `main`. It also
 runs the tests on the oldest Rust that Alloy builds with, which is `rust-version` in the
-root `Cargo.toml`. Ask Stacey Vetzal before you raise it.
+root `Cargo.toml`. That is the current stable Rust: raise it when a new one comes out.
 
 `.github/workflows/docs.yml` deploys the book to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the

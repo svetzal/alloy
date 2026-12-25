@@ -279,7 +279,7 @@ is on when what Cargo passes to rustc leaves it at `warn`, `deny` or `forbid`:
   `priority = -1`. Nothing goes over `forbid`.
 - `warnings` gives its level to every rule that ends at `warn`, whatever its priority.
 
-The defaults and the groups are those of rustc 1.100, and `assay` does not look at which
+The defaults and the groups are those of rustc 1.101, and `assay` does not look at which
 version a project uses. Name a rule in the settings, and its verdict does not depend on
 the version.
 

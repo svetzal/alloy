@@ -184,7 +184,7 @@ mod tests {
         );
     }
 
-    /// Each of these was tried with cargo and rustc 1.100.
+    /// Each of these was tried with cargo and rustc 1.101.
     #[test]
     fn the_setting_that_cargo_passes_on_last_decides() {
         for (levels, on) in [

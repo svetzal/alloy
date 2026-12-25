@@ -17,7 +17,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 # The oldest Rust that Alloy builds with. CI tests with it too.
-rust-version = "1.100"
+rust-version = "1.101"
 license = "LicenseRef-Proprietary"
 publish = false
 
