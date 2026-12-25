@@ -938,13 +938,13 @@ Run cargo doc --no-deps as a gate of its own, with warnings denied, so a broken 
 
 ### Document every unsafe contract at the call site
 
-Require a SAFETY comment on every unsafe block that states required invariants and why they hold at that call site.
+Forbid unsafe code in a package that needs none, so that there is no contract to document. Elsewhere, require a SAFETY comment on every unsafe block that states required invariants and why they hold at that call site.
 
 - What goes wrong otherwise: Unsafe code depends on implicit assumptions that drift or become false during later changes.
 - What it gives: Reviewers and maintainers can verify the invariants that make each unsafe operation sound.
 - What it costs: Safety comments add maintenance burden and can become misleading if not updated with code changes.
 - How it is judged: Every unsafe block is immediately accompanied by a specific SAFETY rationale covering its invariants.
-- How it is judged: Clippy refuses an unsafe block or an unsafe impl without a SAFETY comment.
+- How it is judged: Clippy refuses an unsafe block or an unsafe impl without a SAFETY comment. A package that sets unsafe_code to forbid holds this without the rule.
 - Rules of clippy that carry it: `undocumented_unsafe_blocks`.
 - Also adopted, and covered by this: Use comments to preserve rationale.
 - In the catalogue: `craftsperson/rust/document-every-unsafe-contract`
