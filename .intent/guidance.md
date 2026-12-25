@@ -1434,12 +1434,12 @@ Encode durable invariants in the persistence layer and use transactions or atomi
 - How it is judged: Persistence tests exercise conflicting, partial, and retried writes and demonstrate that durable invariants still hold.
 - In the catalogue: `craftsperson/protect-persistent-data-integrity`
 
-### Use Result for recoverable library failures
+### Use Result for recoverable failures
 
-Return Result<T, E> for recoverable failures and do not stop the process for them outside tests. Where the code cannot fail, write expect or unreachable with a message that states why, such as "non-empty, checked above".
+In libraries and programs, return Result<T, E> for recoverable failures and do not stop the process for them outside tests. A program hands such a failure up to its entry point, which reports it and sets the exit code. Where the code cannot fail, write expect or unreachable with a message that states why, such as "non-empty, checked above".
 
 - What goes wrong otherwise: Recoverable conditions are expressed through unwrap, expect, or panic and become uncontrolled crashes.
-- What it gives: Library callers can handle expected failure modes without process termination.
+- What it gives: The caller of a library can handle expected failure modes, and a program can report them and end in an orderly way.
 - What it costs: Fallible APIs require propagation and handling code at call sites.
 - How it is judged: Outside test code, nothing stops the process for a failure the caller could handle, and every stated reason why code cannot fail is true.
 - How it is judged: Public functions that can fail return Result. Outside test code, the message of every expect and unreachable is written in place and says why the code cannot fail, not only what went wrong.

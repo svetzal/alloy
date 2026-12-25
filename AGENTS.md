@@ -304,7 +304,7 @@ This codebase has adopted these intents. Keep to them in every change. The list 
 - Move data to the task that owns it
 - Preserve the project's async runtime
 - Protect persistent data integrity
-- Use Result for recoverable library failures
+- Use Result for recoverable failures
 - Use structured tracing for observability
 
 ### Testing
