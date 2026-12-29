@@ -1,0 +1,72 @@
+name: Integration tests
+
+# The tests marked `#[ignore = "integration: .."]`, which need a real process, git, disk or
+# network. The gates do not run them, so they run here every night and before a release. The
+# ones in `apps/desktop/tests/screens.rs` are left out: they need a GPU, and a person looks
+# at what they draw.
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  programs:
+    name: Programs, git and the file system
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Some of the tests are about what one version of the compiler says.
+      - name: Read rust-version from Cargo.toml
+        id: rust
+        run: |
+          version="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          components: clippy
+
+      - name: Set up uv, for the tests that ask Ruff
+        uses: astral-sh/setup-uv@v7
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Tools and libraries
+        run: >
+          cargo test --locked -p assay -p smelt -p alloy-graph -p alloy-workbench --
+          --ignored --skip every_record_of_a_catalogue_can_be_edited_and_put_back
+
+      - name: Desktop app
+        run: cargo test --locked -p alloy-desktop --test program -- --ignored
+
+  catalogue:
+    name: Every edit on a real catalogue
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/checkout@v5
+        with:
+          repository: svetzal/guidelines
+          path: catalogue
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Edit each record and put it back
+        run: cargo test --release --locked -p alloy-graph --test catalogue_edits -- --ignored
+        env:
+          ALLOY_EDIT_TRIAL: ${{ github.workspace }}/catalogue

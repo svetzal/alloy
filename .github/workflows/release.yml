@@ -37,9 +37,15 @@ jobs:
             exit 1
           fi
 
+  integration:
+    name: Integration tests
+    uses: ./.github/workflows/integration.yml
+    permissions:
+      contents: read
+
   build:
     name: Build ${{ matrix.platform }}
-    needs: verify
+    needs: [verify, integration]
     strategy:
       fail-fast: false
       matrix:

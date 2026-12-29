@@ -76,11 +76,11 @@ alloy/
 ├── apps/
 │   ├── assay/              # Rust CLI (`assay` command): checks code, keeps .intent/
 │   │   ├── src/            # checks, commands, output
-│   │   ├── tests/          # each command run in memory, and the program on purpose
+│   │   ├── tests/          # each command run in memory, and the program every night
 │   │   └── AGENTS.md       # rules of the tool
 │   ├── smelt/              # Rust CLI (`smelt` command): guidance for coding agents
 │   │   ├── src/            # the section, the words, the files
-│   │   ├── tests/          # each command run in memory, and the program on purpose
+│   │   ├── tests/          # each command run in memory, and the program every night
 │   │   └── AGENTS.md       # rules of the tool
 │   └── desktop/            # desktop app (`alloy-desktop`), in egui
 │       ├── assets/         # the typeface and its licence
@@ -99,7 +99,7 @@ alloy/
 │       └── AGENTS.md       # what belongs there
 ├── book/                   # mdBook, published to GitHub Pages
 │   └── src/                # user guide, reference, design/, and spec/: PRODUCT SPEC (read-only)
-├── .github/workflows/      # ci.yml (Rust gate + book check), docs.yml, release.yml
+├── .github/workflows/      # ci.yml (Rust gate + book check), integration.yml, docs.yml, release.yml
 ├── Cargo.toml              # cargo workspace: members, version of the apps, lints, profiles
 ├── deny.toml               # policy for the dependencies: licenses, advisories, versions
 ├── Cargo.lock              # one lock file for every Rust crate
@@ -165,9 +165,15 @@ cargo run --quiet -p assay -- check
 runs the tests on the oldest Rust that Alloy builds with, which is `rust-version` in the
 root `Cargo.toml`. That is the current stable Rust: raise it when a new one comes out.
 
+`.github/workflows/integration.yml` runs the tests marked `#[ignore = "integration: .."]`
+every night and before a release. They need a real process, git, disk or network, so the
+gates leave them out. Correct a failure there before other work. It leaves out the screens
+of the desktop app, which need a GPU and a person to look at them. To start it by hand:
+`gh workflow run integration.yml`.
+
 `.github/workflows/docs.yml` deploys the book to GitHub Pages.
 `.github/workflows/release.yml` is tag-triggered (`v*`): it verifies the
-tag matches the workspace version in the root `Cargo.toml`, cross-compiles
+tag matches the workspace version in the root `Cargo.toml`, runs the integration tests, cross-compiles
 `assay` and `smelt` for macOS (arm64/x64), Linux x64, and Windows x64, attaches
 them (both in one archive for each Unix platform) plus a `SHA256SUMS.txt` to a GitHub Release, mirrors them to
 `s3://alloy-releases/`, and updates `Formula/alloy.rb` in the shared

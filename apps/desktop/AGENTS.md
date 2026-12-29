@@ -28,8 +28,8 @@ you change that.
 | `src/pages/` | The pages, the dialogs and the bar of unsaved changes. A check on the overview is a function in `overview.rs` that returns a `Check`, listed in `checks` |
 | `tests/window.rs` | What the window does, used as a person uses it |
 | `tests/start.rs` | What it opens for the folder it is started in and for its options, and how it refuses to start |
-| `tests/program.rs` | The program itself, and the window on a real disk with git. It runs only on purpose |
-| `tests/screens.rs` | The window as PNG files. It runs only on purpose |
+| `tests/program.rs` | The program itself, and the window on a real disk with git. It runs every night, and not in the gates |
+| `tests/screens.rs` | The window as PNG files. It runs only when somebody starts it, because it needs a GPU |
 | `tests/common/` | A catalogue and a codebase on a computer in memory (`World`), and the window on them (`Window`) |
 
 ## Rules
