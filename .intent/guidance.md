@@ -463,13 +463,13 @@ $ git log --oneline -4
 
 ### Audit dependency vulnerabilities and policy
 
-Run cargo deny check with all its parts: advisories, bans, licenses and sources. Set unmaintained = "all" under [advisories] in deny.toml, because by default it says nothing of an unmaintained crate that another crate brings in. Give a reason for each advisory that you ignore.
+Run cargo deny check with all its parts: advisories, bans, licenses and sources. Set unmaintained = "all" and unsound = "all" under [advisories] in deny.toml, because by default it says nothing of such a crate when another crate brings it in. Give a reason for each advisory that you ignore.
 
 - What goes wrong otherwise: Transitive dependencies introduce known vulnerabilities, malicious packages, prohibited licenses, or disallowed sources.
 - What it gives: The dependency graph remains free of known advisories and complies with license, source, ban, and duplication policy.
 - What it costs: Policy gates can block delivery on upstream issues outside the project's direct control.
 - How it is judged: cargo deny check completes successfully against the committed dependency graph, and the reason for each ignored advisory still holds.
-- How it is judged: The gates run cargo deny check with its parts on advisories, bans, licenses and sources, for a change or on a timetable, and a failure stops them. Its deny.toml has unmaintained = "all", and a reason for each advisory that it ignores.
+- How it is judged: The gates run cargo deny check with its parts on advisories, bans, licenses and sources, for a change or on a timetable, and a failure stops them. Its deny.toml has unmaintained = "all" and unsound = "all", and a reason for each advisory that it ignores.
 - In the catalogue: `craftsperson/rust/audit-dependencies-and-policy`
 
 ### Centralize dependency versions across workspaces
@@ -1659,11 +1659,11 @@ fn subscribe_normalizes_then_inserts() {
 
 ### Use purpose-specific Rust test layers
 
-Use inline unit tests for pure logic, tests/*.rs for wiring and cross-module behavior, and a doctest on every public function of a library to show how to call it. Mark an example no_run where it would do I/O. No test that cargo test runs by default does I/O, in src or in tests/. A test that needs a real tool, process or file system is in tests/*.rs, carries #[ignore = "integration: <what it needs>"], and runs on purpose with cargo test -- --ignored, never in the gates.
+Use inline unit tests for pure logic, tests/*.rs for wiring and cross-module behavior, and a doctest on every public function of a library to show how to call it. Mark an example no_run where it would do I/O. No test that cargo test runs by default does I/O, in src or in tests/. A test that needs a real tool, process or file system is in tests/*.rs, carries #[ignore = "integration: <what it needs>"], and runs with cargo test -- --ignored every night and before a release, never in the gates. One that costs money, or needs an account or a device that the timetable does not have, says so in its reason and runs when someone starts it.
 
 - What goes wrong otherwise: One test style is used for everything, producing either slow suites or gaps in integration and documentation behavior.
 - What it gives: Pure behavior, boundary wiring, cross-module flows, and published examples are each verified at the cheapest useful layer.
-- What it costs: Multiple test layers create more harness structure and can duplicate setup. A fault that only a real tool, process or file system shows is found when someone runs the ignored tests, not on every build. An example on every public function takes work to write and lengthens the build, because doctests are compiled apart from the other tests.
+- What it costs: Multiple test layers create more harness structure and can duplicate setup. A fault that only a real tool, process or file system shows is found in the night or before a release, and not on every build, and somebody has to look at a failure in the night. An example on every public function takes work to write and lengthens the build, because doctests are compiled apart from the other tests.
 - How it is judged: Behavior is covered at the appropriate unit, integration, or doctest layer without redundant implementation coupling.
 - How it is judged: Every public function and method that a library offers its callers has a doctest in its documentation, which cargo test --doc compiles. A change to a public function that has none adds one. An example that would do I/O is marked no_run, and none is marked ignore or text to get past the compiler. A program's own functions need none, because nobody calls them from outside.
 - How it is judged: No test that cargo test runs by default starts a process, opens a socket or terminal, reads or writes a file, temporary files too, reads the environment, sleeps, or uses the real clock or randomness, itself or through the code that it calls. Each decision that an ignored integration test shows is also proven without I/O, with file contents, listings, process output and times passed in as plain data.
