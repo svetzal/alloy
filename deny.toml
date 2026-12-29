@@ -13,6 +13,7 @@ targets = [
 [advisories]
 # Look at the crates that other crates bring in too, not only at Alloy's own.
 unmaintained = "all"
+unsound = "all"
 ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: zbus 6 has it now. accesskit, of the Linux window, still uses the old crate. See issue 6" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: zbus 6 has it now. accesskit, of the Linux window, still uses the old crate. See issue 6" },
